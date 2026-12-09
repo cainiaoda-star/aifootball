@@ -1,12 +1,15 @@
 using System.Diagnostics;
+using System.Globalization;
 using System.Text.Json.Serialization;
 using AiFootBall.Api;
 using AiFootBall.Core.Models;
+using AiFootBall.Core.Models.Candidate;
 using AiFootBall.Core.Options;
 using AiFootBall.Data;
 using AiFootBall.Sources;
 
 var builder = WebApplication.CreateBuilder(args);
+var isolate = string.Equals(Environment.GetEnvironmentVariable("AIFOOTBALL_ISOLATE"), "1", StringComparison.Ordinal);
 
 // 作业清单住在 jobs.json，不在 appsettings.json 里（2026-11-10 拆出来）。
 //
@@ -27,6 +30,8 @@ builder.Configuration.AddJsonFile("jobs.json", optional: false, reloadOnChange: 
 builder.WebHost.ConfigureKestrel(k =>
 {
     var port = int.TryParse(Environment.GetEnvironmentVariable("AIFOOTBALL_PORT"), out var p) ? p : 5088;
+    if (isolate && port == 5088)
+        throw new InvalidOperationException("隔离 API 不能绑定 5088");
     k.ListenLocalhost(port);
 });
 
@@ -63,6 +68,18 @@ builder.Configuration.GetSection("Jobs").Bind(jobsOptions);
 
 // 0 个作业比缺一个作业更隐蔽：调度器照常启动、页面照常打开、日志一行不报，
 // 只是什么都不采。凡是「配置读不到」，都要在这一层就炸掉，不要留到运行时。
+if (isolate)
+{
+    var expectedDb = AcceptDatabase.Requested();
+    if (AcceptDatabase.Forbidden(expectedDb))
+        throw new InvalidOperationException("隔离 API 的库名无效。已创建的 v2 和 v3 不能再连接。");
+    var catalog = new Microsoft.Data.SqlClient.SqlConnectionStringBuilder(connectionString).InitialCatalog;
+    if (!string.Equals(catalog, expectedDb, StringComparison.Ordinal))
+        throw new InvalidOperationException("隔离 API 连接库与指定库不一致");
+    if (jobsOptions.Enabled)
+        throw new InvalidOperationException("隔离 API 必须关闭外部调度");
+}
+
 if (jobsOptions.Jobs.Count == 0)
     throw new InvalidOperationException(
         "jobs.json 里没有任何作业定义（配置节 Jobs:Jobs 为空）。" +
@@ -87,7 +104,8 @@ builder.Services.AddSingleton(sp => new RecommendationService(
     sp.GetRequiredService<OddsCaptureRepository>(),
     sp.GetRequiredService<StandingRepository>(),
     sp.GetRequiredService<SyncLogRepository>(),
-    fitStore: sp.GetRequiredService<MilkModelFitStore>()));
+    fitStore: sp.GetRequiredService<MilkModelFitStore>(),
+    retry: new MilkRetryRepository(sp.GetRequiredService<SqlConnectionFactory>())));
 builder.Services.AddSingleton<UserRepository>();
 builder.Services.AddSingleton<BettingRepository>();
 builder.Services.AddSingleton<AnalysisRepository>();
@@ -132,8 +150,9 @@ builder.Services.AddSingleton(sp => new JobScheduler(
     sp.GetRequiredService<BdHistoryRepository>(),
     sp.GetRequiredService<BettingCardSource>()));
 builder.Services.AddHostedService<SchedulerHostedService>();
-// token 健康守护：连续被人机验证拦截时自动用本机浏览器续期，避免回补空转
-builder.Services.AddHostedService<TokenHealthService>();
+// token 健康守护会打开本机浏览器。隔离验收不挂这一个，避免外部动作。
+if (!isolate)
+    builder.Services.AddHostedService<TokenHealthService>();
 // 最后注册，停止时最先执行：先挡住新拟合，再等已登记的刷新。不改宿主 ShutdownTimeout。
 builder.Services.AddHostedService<MaintenanceStopService>();
 
@@ -157,7 +176,7 @@ app.Services.GetRequiredService<MaintenanceGate>().Notice =
         return null;
     }
 
-    var cookiePath = ResolveCookieFile(app.Environment.ContentRootPath);
+    var cookiePath = isolate ? null : ResolveCookieFile(app.Environment.ContentRootPath);
     var n = BotGuard.LoadPersisted(cookiePath);
     app.Logger.LogInformation(n > 0
         ? "500.com 验证 Cookie 已装载 {Count} 项（{Path}），UA={Ua}"
@@ -172,12 +191,16 @@ app.Services.GetRequiredService<MaintenanceGate>().Notice =
         app.Logger.LogWarning("token 自动续期未启用（找不到 _probe/harvest.mjs），被拦截时需人工执行");
 }
 
-await RecommendationSchema.EnsureAsync(app.Services.GetRequiredService<SqlConnectionFactory>());
+var schemaFactory = app.Services.GetRequiredService<SqlConnectionFactory>();
+if (isolate)
+    await RecommendationSchema.EnsureIsolatedAsync(schemaFactory);
+else
+    await RecommendationSchema.EnsureAsync(schemaFactory);
 
 // 模型预热（2026-11-05）：训练样本涨到 25 万场后，HitProbabilityService 首次拟合要 30~40 秒。
 // 以前这笔时间由「第一个打开页面的请求」承担，表现就是点开大奶榜干等半分钟，还以为页面挂了。
 // 这里在后台先跑一遍，用户来的时候直接命中缓存。失败不影响启动，首个请求会自己重试。
-_ = Task.Run(async () =>
+if (!isolate) _ = Task.Run(async () =>
 {
     var sw = System.Diagnostics.Stopwatch.StartNew();
     try
@@ -980,6 +1003,30 @@ app.MapGet("/api/odds/pressure", () =>
     });
 });
 
+if (isolate)
+{
+    app.MapPost("/api/isolate/jingcai-chains", async (
+        string? date, string? @case, SqlConnectionFactory db, BettingRepository bets, MilkPickRepository milk, CancellationToken ct) =>
+    {
+        if (!AcceptDatabase.Authorized(AcceptDatabase.Requested()))
+            return Results.Text("refused:not-authorized");
+        var sales = DateTime.TryParse(date, CultureInfo.InvariantCulture, DateTimeStyles.None, out var parsed)
+            ? parsed.Date : new DateTime(2026, 11, 20);
+        var text = await JingcaiOfficialSave.RunAcceptance(
+            sales, @case, new SqlJingcaiBoard(db, bets, milk), DecisionDelivery.RuntimeModel(), ct);
+        return Results.Text(text);
+    });
+    app.MapGet("/api/isolate/db", async (SqlConnectionFactory db) =>
+    {
+        await using var conn = await db.OpenAsync();
+        await using var cmd = conn.CreateCommand();
+        cmd.CommandText = "SELECT DB_NAME(), CONVERT(nvarchar(256), SERVERPROPERTY('ServerName'))";
+        await using var reader = await cmd.ExecuteReaderAsync();
+        if (!await reader.ReadAsync()) return Results.Text("missing");
+        return Results.Text(reader.GetString(0) + "\t" + reader.GetString(1));
+    });
+}
+
 app.MapGet("/api/health", (JobScheduler scheduler) =>
 {
     var tick = scheduler.LastTickAt;
@@ -1291,6 +1338,7 @@ app.MapPost("/api/recommend/save", async (RecommendationService svc, Cancellatio
         boardPublishedAt = save.BoardPublishedAt,
         boardStatusError = save.BoardStatusError,
         saved = save.SavedCount,
+        jingcaiChain = svc.LastJingcaiChainStatus,
         jc = save.Boards.GetValueOrDefault(Boards.Jc)?.Count ?? 0,
         bd = save.Boards.GetValueOrDefault(Boards.Bd)?.Count ?? 0,
         sfc = save.Boards.GetValueOrDefault(Boards.Sfc)?.Count ?? 0
@@ -1338,6 +1386,7 @@ app.MapGet("/api/recommend/history", async (BettingRepository repo, string? date
             r.Board, r.MatchNo, r.HomeTeam, r.AwayTeam,
             recResult = r.RecResult?.ToString(), isCoverAll = r.IsCoverAll, actualResult = r.ActualResult?.ToString(),
             r.Confidence, r.Hit, r.Score1, r.Score2, r.Goals1, r.Goals2,
+            recHandicap = r.RecHandicap?.ToString(), handicap = r.Handicap, handicapHit = r.HandicapHit,
             r.ActualScore, r.ActualGoals, r.SignalDesc
         })
     });
@@ -1749,7 +1798,11 @@ static object ToMilkItem(MilkPick p) => new
     display = p.OptionName,
     odds = p.Odds,
     modelProbability = p.ModelProbability,
-    ev = p.Ev,
+    ev = MilkBoardProjection.PageEv(p),
+    modelEv = MilkBoardProjection.PageModelEv(p),
+    baselineEv = MilkBoardProjection.PageBaselineEv(p),
+    calibratedEv = MilkBoardProjection.PageCalibratedEv(p),
+    evNote = MilkBoardProjection.EvNote,
     // 逆市场标记（2026-11-05 加）：前端据此打红标。市场方向过半的注已经在引擎里撤掉了，
     // 能带着这个标记出来的都是弱背离（市场方向 <45%），留给人自己判断。
     divergedFromMarket = p.DivergedFromMarket,
@@ -1767,7 +1820,6 @@ static object ToMilkItem(MilkPick p) => new
     // ——模型在 30 倍档系统性低估 30%，展示模型 EV 会把这注说成 0.658 的垃圾，
     // 而按英冠/英超 3248 场实测是 0.777~0.82，两者对用户的含义完全不同。
     baselineProbability = p.BaselineProbability,
-    baselineEv = p.BaselineEv,
     // 模型低可信（2026-11-07 夜加）：模型概率 < 联赛基线 × 0.70。前端必须把
     // 「模型说 X% / 联赛基线 Y%」两个数字并排展示，并标明这注是「模型低估、按联赛基线看」，
     // 不能让模型单方面的低概率把一注有 3000+ 场历史依据的票说成不值。

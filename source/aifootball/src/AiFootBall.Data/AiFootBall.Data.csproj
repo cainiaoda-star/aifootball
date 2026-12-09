@@ -10,7 +10,8 @@
     <PackageReference Include="Microsoft.Data.SqlClient" Version="7.1.1" />
   </ItemGroup>
 
-  <!-- 数据库脚本以嵌入资源方式随程序集发布，运行时可自动建库 -->
+  <!-- 数据库脚本嵌入程序集。API 启动只执行 RecommendationSchema 列出的增量脚本，不建库、不切库。
+       01/02 是人工部署脚本，只由 DatabaseInitializer 在显式初始化时执行。 -->
   <ItemGroup>
     <EmbeddedResource Include="..\..\db\*.sql" LogicalName="Sql.%(Filename)%(Extension)" />
   </ItemGroup>
@@ -19,6 +20,8 @@
     <TargetFramework>net8.0</TargetFramework>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
+    <DebugType>none</DebugType>
+    <DebugSymbols>false</DebugSymbols>
   </PropertyGroup>
 
 </Project>

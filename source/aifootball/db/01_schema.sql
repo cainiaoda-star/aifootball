@@ -1,4 +1,8 @@
 /* ============================================================
+   人工部署脚本，不是 API 启动迁移。
+   只在有人显式运行 DatabaseInitializer（Collector 初始化）时执行。
+   RecommendationSchema.EnsureAsync 不加载本文件。
+   本文件会 CREATE DATABASE / USE 固定库名；API 启动禁止这样做。
    AiFootBall 数据分析系统 - 数据库结构
    目标库：AiFootBall (SQL Server 2019+)
    说明：脚本幂等，可重复执行

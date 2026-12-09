@@ -1,7 +1,5 @@
-/* 推荐记录：全包不再占用平局，同一板块同一天同一场次只保留一条。可重复执行。 */
-USE AiFootBall;
-GO
-
+/* 推荐记录：全包不再占用平局，同一板块同一天同一场次只保留一条。可重复执行。
+   API 启动迁移只作用在配置连接当前库，不写 USE、不建库。 */
 IF COL_LENGTH(N'dbo.Recommendation', N'SignalLevel') IS NULL
     ALTER TABLE dbo.Recommendation ADD SignalLevel INT NULL;
 GO

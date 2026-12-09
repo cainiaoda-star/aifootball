@@ -50,8 +50,7 @@ public static class MilkPickMath
                 // 缺让球数不在这里硬判：返回 false 等于「没中」，会把这注谎报成未中。
                 // 调用方（SettleAsync）必须先挡——拿不到让球就跳过，留到下一轮再判。
                 if (handicap is not decimal hcp) return false;
-                var net = home - away + (int)decimal.Truncate(hcp);
-                return optionCode == (net > 0 ? "3" : net == 0 ? "1" : "0");
+                return optionCode == HandicapCode(home, away, hcp);
             }
             default:
                 return false;
@@ -122,6 +121,16 @@ public static class MilkPickMath
         "0" => "客胜",
         _ => code
     };
+
+    /// <summary>
+    /// 让球结果代码。主队进球 + k 与客队进球比较：大于是让胜 3，相等是让平 1，小于是让负 0。
+    /// 1:0 且 k=-1 时两边都是 0，让平命中。
+    /// </summary>
+    public static string HandicapCode(int home, int away, decimal handicap)
+    {
+        var diff = home + handicap - away;
+        return diff > 0 ? "3" : diff == 0 ? "1" : "0";
+    }
 
     /// <summary>让球胜平负三档名（竞彩口径：3=让胜、1=让平、0=让负）。</summary>
     public static string HcpName(string code) => code switch

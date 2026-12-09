@@ -93,7 +93,7 @@ public class FitTraceTests
         var version = MilkPickEngine.PickVersion(model);
         var config = MilkPickEngine.FitConfigVersion();
         Assert.EndsWith(config, version, StringComparison.Ordinal);
-        Assert.Equal("w=70/70/50/80/30|bf=on", config);
+        Assert.Equal("w=70/70/50/80/30|bf=on|jq=0/1/2/3/4/5/6/7+", config);
     }
 
     [Fact]
@@ -316,12 +316,67 @@ public class FitTraceTests
             "WINSEV25DATA");
         Assert.False(productionHost.Accepted);
 
-        var named = FitTraceDbGuard.Resolve(
-            "Server=lab\\FITTRACE;Database=AiFootBall_FitTrace_Test;Integrated Security=true",
-            "LAB\\FITTRACE");
+        var retired = FitTraceDbGuard.Resolve(
+            "Server=SQL2025Test;Database=AiFootBall_FitTrace_Test;Integrated Security=true",
+            "SQL2025Test");
+        Assert.False(retired.Accepted);
+        var previous = FitTraceDbGuard.Resolve(
+            "Server=SQL2025Test;Database=AiFootBall_Accept_20261119v2;Integrated Security=true",
+            "SQL2025Test");
+        Assert.False(previous.Accepted);
+        var closed = FitTraceDbGuard.Resolve(
+            "Server=SQL2025Test;Database=AiFootBall_Accept_20261120v3;Integrated Security=true",
+            "SQL2025Test");
+        Assert.False(closed.Accepted);
+        var closedV4 = FitTraceDbGuard.Resolve(
+            "Server=SQL2025Test;Database=AiFootBall_Accept_20261120v4;Integrated Security=true",
+            "SQL2025Test");
+        Assert.False(closedV4.Accepted);
+        var closedV5 = FitTraceDbGuard.Resolve(
+            "Server=SQL2025Test;Database=AiFootBall_Accept_20261120v5;Integrated Security=true",
+            "SQL2025Test");
+        Assert.False(closedV5.Accepted);
+        var closedV6 = FitTraceDbGuard.Resolve(
+            "Server=SQL2025Test;Database=AiFootBall_Accept_20261120v6;Integrated Security=true",
+            "SQL2025Test");
+        Assert.False(closedV6.Accepted);
+        var closedV7 = FitTraceDbGuard.Resolve(
+            "Server=SQL2025Test;Database=AiFootBall_Accept_20261120v7;Integrated Security=true",
+            "SQL2025Test");
+        Assert.False(closedV7.Accepted);
+        var unnamed = FitTraceDbGuard.Resolve(
+            "Server=SQL2025Test;Database=" + FitTraceDbGuard.DatabaseName + ";Integrated Security=true",
+            "SQL2025Test");
+        Assert.False(unnamed.Accepted);
+        var previousToken = Environment.GetEnvironmentVariable("AIFOOTBALL_ACCEPT_AUTHORIZED");
+        Environment.SetEnvironmentVariable("AIFOOTBALL_ACCEPT_AUTHORIZED", FitTraceDbGuard.DatabaseName);
+        FitTraceDecision named;
+        FitTraceDecision loopback;
+        try
+        {
+            named = FitTraceDbGuard.Resolve(
+                "Server=SQL2025Test;Database=" + FitTraceDbGuard.DatabaseName + ";Integrated Security=true",
+                "SQL2025Test");
+            loopback = FitTraceDbGuard.Resolve(
+                "Server=127.0.0.1,1433;Database=" + FitTraceDbGuard.DatabaseName + ";Integrated Security=true",
+                "SQL2025Test");
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable("AIFOOTBALL_ACCEPT_AUTHORIZED", previousToken);
+        }
         Assert.True(named.Accepted);
-        Assert.Equal("LAB\\FITTRACE", named.ExpectedInstance);
-        Assert.Contains("AiFootBall_FitTrace_Test", named.ConnectionString, StringComparison.Ordinal);
+        Assert.Equal("SQL2025Test", named.ExpectedInstance);
+        Assert.Contains(FitTraceDbGuard.DatabaseName, named.ConnectionString, StringComparison.Ordinal);
+        Assert.True(loopback.Accepted);
+        var loopbackOld = FitTraceDbGuard.Resolve(
+            "Server=127.0.0.1,1433;Database=AiFootBall_FitTrace_Test;Integrated Security=true",
+            "SQL2025Test");
+        Assert.False(loopbackOld.Accepted);
+        var loopbackProduction = FitTraceDbGuard.Resolve(
+            "Server=127.0.0.1,1433;Database=" + FitTraceDbGuard.DatabaseName + ";Integrated Security=true",
+            "WINSEV25DATA");
+        Assert.False(loopbackProduction.Accepted);
 
         var sameCatalog = Assert.Throws<InvalidOperationException>(() =>
             FitTraceDbGuard.AssertInstance("WINSEV25DATA", "LAB\\FITTRACE"));
@@ -337,8 +392,7 @@ public class FitTraceTests
             Assert.Equal("", FitTraceDbProbe.ConnectionString);
         }
 
-        var source = File.ReadAllText(Path.Combine(
-            RepoRoot(), "source", "aifootball", "tests", "AiFootBall.Tests", "FitTraceDbTests.cs"));
+        var source = File.ReadAllText(Path.Combine(SourceRoot(), "tests", "AiFootBall.Tests", "FitTraceDbTests.cs"));
         Assert.DoesNotContain("db-credential", source, StringComparison.OrdinalIgnoreCase);
         Assert.DoesNotContain("appsettings", source, StringComparison.OrdinalIgnoreCase);
         Assert.DoesNotContain("AIFOOTBALL_CONN", source, StringComparison.Ordinal);
@@ -367,15 +421,13 @@ public class FitTraceTests
             Assert.Contains(FitTraceDbGuard.ProductionMachine, blocked.Message, StringComparison.Ordinal);
         }
 
-        var probe = File.ReadAllText(Path.Combine(
-            root, "source", "aifootball", "tests", "AiFootBall.Tests", "LegacyBinaryProbe.cs"));
+        var probe = File.ReadAllText(Path.Combine(SourceRoot(), "tests", "AiFootBall.Tests", "LegacyBinaryProbe.cs"));
         Assert.DoesNotContain("Process.Start", probe, StringComparison.Ordinal);
         Assert.DoesNotContain("ProcessStartInfo", probe, StringComparison.Ordinal);
         Assert.DoesNotContain("HttpClient", probe, StringComparison.Ordinal);
         Assert.DoesNotContain("AIFOOTBALL_CONN", probe, StringComparison.Ordinal);
 
-        var db = File.ReadAllText(Path.Combine(
-            root, "source", "aifootball", "tests", "AiFootBall.Tests", "FitTraceDbTests.cs"));
+        var db = File.ReadAllText(Path.Combine(SourceRoot(), "tests", "AiFootBall.Tests", "FitTraceDbTests.cs"));
         Assert.DoesNotContain("LegacyRun_SurvivesDdl_AndRollbackRemovesOnlyTheNewShape", db, StringComparison.Ordinal);
         Assert.DoesNotContain("DROP TABLE dbo.FbMilkModelFitContent", db, StringComparison.Ordinal);
         Assert.DoesNotContain("DROP TABLE IF EXISTS dbo.FbMilkModelFitContent", db, StringComparison.Ordinal);
@@ -386,18 +438,18 @@ public class FitTraceTests
     public void PendingScript_IsNotEmbeddedOrEnsured()
     {
         var root = RepoRoot();
-        var pending = Path.Combine(root, "source", "aifootball", "sql", "pending", "2026-11-15_milk_model_fit.sql");
+        var pending = Path.Combine(SourceRoot(), "sql", "pending", "2026-11-15_milk_model_fit.sql");
         Assert.True(File.Exists(pending));
-        var dbDir = Path.Combine(root, "source", "aifootball", "db");
+        var dbDir = Path.Combine(SourceRoot(), "db");
         Assert.DoesNotContain(Directory.GetFiles(dbDir, "*.sql"),
             path => path.Contains("milk_model_fit", StringComparison.OrdinalIgnoreCase));
 
         var names = typeof(SqlConnectionFactory).Assembly.GetManifestResourceNames();
         Assert.DoesNotContain(names, name => name.Contains("milk_model_fit", StringComparison.OrdinalIgnoreCase));
 
-        var schema = File.ReadAllText(Path.Combine(root, "source", "aifootball", "src", "AiFootBall.Data", "RecommendationSchema.cs"));
-        var picks = File.ReadAllText(Path.Combine(root, "source", "aifootball", "src", "AiFootBall.Data", "MilkPickRepository.cs"));
-        var store = File.ReadAllText(Path.Combine(root, "source", "aifootball", "src", "AiFootBall.Data", "MilkModelFitStore.cs"));
+        var schema = File.ReadAllText(Path.Combine(SourceRoot(), "src", "AiFootBall.Data", "RecommendationSchema.cs"));
+        var picks = File.ReadAllText(Path.Combine(SourceRoot(), "src", "AiFootBall.Data", "MilkPickRepository.cs"));
+        var store = File.ReadAllText(Path.Combine(SourceRoot(), "src", "AiFootBall.Data", "MilkModelFitStore.cs"));
         Assert.DoesNotContain("milk_model_fit", schema, StringComparison.OrdinalIgnoreCase);
         Assert.DoesNotContain("FbMilkModelFit", picks, StringComparison.Ordinal);
         Assert.DoesNotContain("CREATE TABLE", store, StringComparison.OrdinalIgnoreCase);
@@ -446,16 +498,35 @@ public class FitTraceTests
         Odds = 2.1m
     };
 
-    internal static string RepoRoot()
+    internal static string PendingScript()
     {
         var dir = new DirectoryInfo(AppContext.BaseDirectory);
         while (dir is not null)
         {
-            var pending = Path.Combine(dir.FullName, "source", "aifootball", "sql", "pending", "2026-11-15_milk_model_fit.sql");
-            if (File.Exists(pending)) return dir.FullName;
+            var direct = Path.Combine(dir.FullName, "sql", "pending", "2026-11-15_milk_model_fit.sql");
+            if (File.Exists(direct)) return direct;
+            var nested = Path.Combine(dir.FullName, "source", "aifootball", "sql", "pending", "2026-11-15_milk_model_fit.sql");
+            if (File.Exists(nested)) return nested;
             dir = dir.Parent;
         }
-        throw new InvalidOperationException("找不到待审脚本，无法定位仓库根");
+        throw new InvalidOperationException("找不到待审脚本 sql/pending/2026-11-15_milk_model_fit.sql");
+    }
+
+    internal static string SourceRoot()
+    {
+        var script = PendingScript();
+        var pending = Path.GetDirectoryName(script)!;
+        var sql = Path.GetDirectoryName(pending)!;
+        return Path.GetDirectoryName(sql)!;
+    }
+
+    internal static string RepoRoot()
+    {
+        var source = SourceRoot();
+        return Path.GetFileName(source).Equals("aifootball", StringComparison.OrdinalIgnoreCase)
+            && Path.GetFileName(Path.GetDirectoryName(source) ?? "").Equals("source", StringComparison.OrdinalIgnoreCase)
+            ? Path.GetDirectoryName(Path.GetDirectoryName(source))!
+            : source;
     }
 }
 

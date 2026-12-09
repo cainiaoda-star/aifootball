@@ -7,7 +7,7 @@ namespace AiFootBall.Tests;
 /// <summary>
 /// 大奶推荐引擎（2026-11-04 改向）。
 /// 关键约束：半全场九档都发，2026-11-16 起不再卡 4~8 倍，只看「能中」；
-/// 比分重新出票，不再卡赔率区间；总进球 4.0~10 倍、5 球档不发；
+/// 比分重新出票，不再卡赔率区间；总进球八档候选 0、1、2、3、4、5、6、7+，不再卡赔率区间；
 /// 排序按 EV，EV 上限 2.5（超过的是模型在冷门格子上编概率）。
 /// </summary>
 public class MilkPickTests
@@ -468,12 +468,12 @@ public class MilkPickTests
         var rec = Rec(1);
         var full = new List<JcOddsHistoryPoint>();
         for (var i = 0; i < 8; i++) full.Add(Pt(1, JcPlayTypes.Jq, i.ToString(), 4.0m));
-        var partial = new List<JcOddsHistoryPoint> { Pt(1, JcPlayTypes.Jq, "2", 4.0m) };
+        var partial = new List<JcOddsHistoryPoint> { Pt(1, JcPlayTypes.Jq, "3", 4.0m) };
 
         var pFull = MilkPickEngine.Build(new[] { rec }, new Dictionary<long, List<JcOddsHistoryPoint>> { [1] = full }, model)
-            .Single(p => p.PlayType == JcPlayTypes.Jq && p.OptionCode == "2").ModelProbability;
+            .Single(p => p.PlayType == JcPlayTypes.Jq && p.OptionCode == "3").ModelProbability;
         var pPartial = MilkPickEngine.Build(new[] { rec }, new Dictionary<long, List<JcOddsHistoryPoint>> { [1] = partial }, model)
-            .Single(p => p.PlayType == JcPlayTypes.Jq && p.OptionCode == "2").ModelProbability;
+            .Single(p => p.PlayType == JcPlayTypes.Jq && p.OptionCode == "3").ModelProbability;
 
         // 完整快照会掺盘口（8 档 @4.0 去水后每档 19.9%），缺档快照退回纯模型，两者必须不同。
         // 早前缺档时用「快照 Σ1/赔率」当分母，会把仅剩几档的隐含概率放大到离谱，这是烂注上榜的机制。

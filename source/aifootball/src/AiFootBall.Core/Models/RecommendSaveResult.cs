@@ -13,6 +13,10 @@ public sealed class RecommendSaveResult
     public string Verdict { get; init; } = "";
     public string Message { get; init; } = "";
     public string? RunId { get; init; }
+    public int Written { get; init; }
+    public int Voided { get; init; }
+    public int Skipped { get; init; }
+    public int Unused { get; init; }
     public Dictionary<string, List<MatchRecommendation>> Boards { get; init; } = new();
     /// <summary>当前页面对应受注日的成功发布时间；读失败时保持 null，不得伪造 Now。</summary>
     public DateTime? BoardPublishedAt { get; init; }
@@ -40,6 +44,10 @@ public sealed class RecommendSaveResult
                 Verdict = "fresh",
                 Message = milk.Reason,
                 RunId = milk.RunId,
+                Written = milk.Written,
+                Voided = milk.Voided,
+                Skipped = milk.Skipped,
+                Unused = milk.Unused,
                 Boards = boards,
                 // 只用本轮 Publish 回传的时刻；没有则保留事先读到的旧榜时间，绝不 DateTime.Now
                 BoardPublishedAt = milk.PublishedAt ?? priorBoardPublishedAt,
@@ -52,6 +60,10 @@ public sealed class RecommendSaveResult
                 Verdict = milk.PlanMode ?? "skip",
                 Message = milk.Reason,
                 RunId = milk.RunId,
+                Written = milk.Written,
+                Voided = milk.Voided,
+                Skipped = milk.Skipped,
+                Unused = milk.Unused,
                 Boards = boards,
                 BoardPublishedAt = priorBoardPublishedAt,
                 BoardStatusError = boardStatusError
@@ -73,12 +85,25 @@ public sealed class RecommendSaveResult
                 Verdict = milk.PlanMode ?? "failed",
                 Message = milk.Reason,
                 RunId = milk.RunId,
+                Written = milk.Written,
+                Voided = milk.Voided,
+                Skipped = milk.Skipped,
+                Unused = milk.Unused,
                 Boards = boards,
                 BoardPublishedAt = priorBoardPublishedAt,
                 BoardStatusError = boardStatusError
             }
         };
     }
+
+    public static RecommendSaveResult Unrefreshed(string reason)
+        => new()
+        {
+            Published = false,
+            Outcome = "unrefreshed",
+            Verdict = "unrefreshed",
+            Message = reason
+        };
 
     public static RecommendSaveResult FromGate(
         MilkGateResult gate, DateTime? boardPublishedAt, string? boardStatusError = null)

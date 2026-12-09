@@ -170,6 +170,44 @@ public class TeamNameCoreTests
     }
 
     [Fact]
+    public void Alias_BragantinoRb_ResolvesToSenior_NotYouthOrWomen()
+    {
+        // 2026-11-19 周四001。竞彩「布拉干蒂诺RB」与库内完场「巴甘蒂诺」是同一 TeamId，
+        // 去 RB 后的核心名并不相等，所以不能靠核心名兜底。别名只指向一线队写法。
+        Assert.Equal("巴甘蒂诺", TeamAliases.Canonical("布拉干蒂诺RB"));
+        Assert.Equal("布拉干蒂诺RB青年队", TeamAliases.Canonical("布拉干蒂诺RB青年队"));
+        Assert.Equal("布拉干蒂诺女足", TeamAliases.Canonical("布拉干蒂诺女足"));
+        Assert.Equal("布拉干萨", TeamAliases.Canonical("布拉干萨"));
+
+        Assert.Equal(TeamNames.CoreKey("巴甘蒂诺"), TeamNames.CoreKey("布拉干蒂诺RB"));
+        Assert.NotEqual(TeamNames.CoreKey("布拉干蒂诺RB"), TeamNames.CoreKey("布拉干蒂诺RB青年队"));
+        Assert.NotEqual(TeamNames.CoreKey("布拉干蒂诺RB"), TeamNames.CoreKey("布拉干蒂诺女足"));
+        Assert.NotEqual(TeamNames.CoreKey("布拉干蒂诺RB"), TeamNames.CoreKey("布拉干萨"));
+
+        Assert.True(TeamNames.SameIdentity("布拉干蒂诺RB", "巴甘蒂诺"));
+        Assert.False(TeamNames.SameIdentity("布拉干蒂诺RB", "布拉干蒂诺RB青年队"));
+        Assert.False(TeamNames.SameIdentity("布拉干蒂诺RB", "布拉干蒂诺女足"));
+
+        var model = Model(
+            ("巴甘蒂诺", "帕尔梅拉斯"),
+            ("布拉干蒂诺RB青年队", "圣保罗青年队"),
+            ("布拉干蒂诺女足", "圣保罗女足"));
+
+        Assert.Equal("巴甘蒂诺", model.Resolve("巴甲", "布拉干蒂诺RB"));
+        Assert.NotEqual("布拉干蒂诺RB青年队", model.Resolve("巴甲", "布拉干蒂诺RB"));
+        Assert.NotEqual("布拉干蒂诺女足", model.Resolve("巴甲", "布拉干蒂诺RB"));
+        Assert.Equal("布拉干蒂诺RB青年队", model.Resolve("巴青锦", "布拉干蒂诺RB青年队"));
+        Assert.Equal("布拉干蒂诺女足", model.Resolve("巴女甲", "布拉干蒂诺女足"));
+        Assert.Null(model.Resolve("巴甲", "布拉干萨"));
+
+        // 样本都记在 Model() 的日职乙里。一线队 3 场，不能把青年队或女足的 3 场并进来。
+        Assert.Equal(3, model.TeamGames("日职乙", "布拉干蒂诺RB"));
+        Assert.Equal(3, model.TeamGames("日职乙", "巴甘蒂诺"));
+        Assert.Equal(3, model.TeamGames("日职乙", "布拉干蒂诺RB青年队"));
+        Assert.Equal(3, model.TeamGames("日职乙", "布拉干蒂诺女足"));
+    }
+
+    [Fact]
     public void CoreKey_StripsOnlyAsciiMarkers()
     {
         Assert.Equal("大宫松鼠", TeamNames.CoreKey("大宫松鼠RB"));

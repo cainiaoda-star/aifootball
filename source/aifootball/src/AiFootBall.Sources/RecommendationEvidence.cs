@@ -136,6 +136,8 @@ public static class RecommendationEvidence
         File.WriteAllText(Path.Combine(dir, "fields.json"), JsonSerializer.Serialize(new
         {
             page = "GET /api/recommend 每个 items[] 的字段",
+            officialTicket = false,
+            note = MilkOfficialSnapshot.NotOfficialCalibrationNote,
             pageFields = PageFields,
             database = "dbo.Recommendation 当天已保存的列",
             databaseFields = DatabaseFields
@@ -143,13 +145,17 @@ public static class RecommendationEvidence
         File.WriteAllText(Path.Combine(dir, "page.json"), JsonSerializer.Serialize(new
         {
             capturedAt = now.ToString("yyyy-MM-dd HH:mm:ss"),
+            officialTicket = false,
+            note = MilkOfficialSnapshot.NotOfficialCalibrationNote,
             boards
         }, Json));
         File.WriteAllText(Path.Combine(dir, "database.json"), JsonSerializer.Serialize(new
         {
             capturedAt = now.ToString("yyyy-MM-dd HH:mm:ss"),
+            officialTicket = false,
+            note = MilkOfficialSnapshot.NotOfficialCalibrationNote
+                + " 凌晨 12 点前同时带上前一天已保存的行。推荐在 08:40、11:40、16:40、20:40 落库，终版在停售前 8 分钟（工作日 21:50、周末 22:50）。",
             count = rows.Count,
-            note = "凌晨 12 点前同时带上前一天已保存的行。推荐在 08:40、11:40、16:40、20:40 落库，终版在停售前 8 分钟（工作日 21:50、周末 22:50）。",
             rows
         }, Json));
         Draw(Path.Combine(dir, "slate.png"), now, boards);

@@ -1,5 +1,6 @@
 using AiFootBall.Core.Models;
 using Dapper;
+using System.Text.Json.Serialization;
 
 namespace AiFootBall.Data;
 
@@ -22,7 +23,34 @@ public sealed class MilkPickRepository
     {
         if (_columnsReady) return;
         await conn.ExecuteAsync(new CommandDefinition(
-            @"IF COL_LENGTH('dbo.FbMilkPick','HalfDrawRefined') IS NULL
+            @"-- 2026-11-18：14_milk_pick.sql 的建表和下面原有补列都没有这八列，
+              -- 但 SaveDayAsync 的 INSERT 与 GetDayAsync 的 SELECT 已经按名使用。
+              -- 空库会在 INSERT 报列不存在。这里补的是产品自愈，不表示已经核对过生产库。
+              -- 生产上列已存在时 COL_LENGTH 不为 NULL，语句跳过。
+              -- 标记列用本方法里 HalfDrawRefined / HomePriceRich 的 bit NOT NULL DEFAULT(0)。
+              -- 旧行回填 0，表示未标记，不回填概率。
+              -- BaselineProbability 用 14 里 ModelProbability 与本方法 ModelPctPure 的 decimal(6,2) NULL。
+              -- BaselineEv 用 14 里 Ev 的 decimal(8,3) NULL；引擎按 Round(..., 3) 写入。
+              -- ModelVsMarketRatio 的小数位取 MilkPickEngine 的 Round(..., 4)，精度 8 与同表 Ev 相同。
+              -- DivergenceTag 只收 PriceDivergence.Tag 的四个字面量，最长 undervalued-away / undervalued-home 为 16。
+              -- DivergenceNote 与同方法 AlertReason 一样用 nvarchar(400) NULL。旧行这两列保持 NULL，不回填文本。
+              IF COL_LENGTH('dbo.FbMilkPick','CounterHigh') IS NULL
+                  ALTER TABLE dbo.FbMilkPick ADD CounterHigh bit NOT NULL CONSTRAINT DF_FbMilkPick_CounterHigh DEFAULT(0);
+              IF COL_LENGTH('dbo.FbMilkPick','BaselineProbability') IS NULL
+                  ALTER TABLE dbo.FbMilkPick ADD BaselineProbability decimal(6,2) NULL;
+              IF COL_LENGTH('dbo.FbMilkPick','BaselineEv') IS NULL
+                  ALTER TABLE dbo.FbMilkPick ADD BaselineEv decimal(8,3) NULL;
+              IF COL_LENGTH('dbo.FbMilkPick','ModelLowConfidence') IS NULL
+                  ALTER TABLE dbo.FbMilkPick ADD ModelLowConfidence bit NOT NULL CONSTRAINT DF_FbMilkPick_LowConf DEFAULT(0);
+              IF COL_LENGTH('dbo.FbMilkPick','ModelOverconfident') IS NULL
+                  ALTER TABLE dbo.FbMilkPick ADD ModelOverconfident bit NOT NULL CONSTRAINT DF_FbMilkPick_OverConf DEFAULT(0);
+              IF COL_LENGTH('dbo.FbMilkPick','DivergenceTag') IS NULL
+                  ALTER TABLE dbo.FbMilkPick ADD DivergenceTag nvarchar(16) NULL;
+              IF COL_LENGTH('dbo.FbMilkPick','DivergenceNote') IS NULL
+                  ALTER TABLE dbo.FbMilkPick ADD DivergenceNote nvarchar(400) NULL;
+              IF COL_LENGTH('dbo.FbMilkPick','ModelVsMarketRatio') IS NULL
+                  ALTER TABLE dbo.FbMilkPick ADD ModelVsMarketRatio decimal(8,4) NULL;
+              IF COL_LENGTH('dbo.FbMilkPick','HalfDrawRefined') IS NULL
                   ALTER TABLE dbo.FbMilkPick ADD HalfDrawRefined bit NOT NULL CONSTRAINT DF_FbMilkPick_HalfDrawRefined DEFAULT(0);
               IF COL_LENGTH('dbo.FbMilkPick','FatigueTag') IS NULL
                   ALTER TABLE dbo.FbMilkPick ADD FatigueTag nvarchar(60) NULL;
@@ -76,21 +104,22 @@ public sealed class MilkPickRepository
                   CREATE UNIQUE INDEX UX_FbMilkPick_Run
                       ON dbo.FbMilkPick (PickDate, RunId, MatchId, PlayType, OptionCode);
               -- 告警去重键（2026-11-08）：Reason 带实时数值，拿它去重等于不去重。
-              IF COL_LENGTH('dbo.FbTurnAlert','SignalCode') IS NULL
+              -- 表不存在时 COL_LENGTH 也是 NULL。必须先确认表在，否则 ALTER 报 4902，注单步骤到不了。
+              IF OBJECT_ID(N'dbo.FbTurnAlert', N'U') IS NOT NULL AND COL_LENGTH('dbo.FbTurnAlert','SignalCode') IS NULL
                   ALTER TABLE dbo.FbTurnAlert ADD SignalCode nvarchar(80) NULL;
-              IF COL_LENGTH('dbo.FbTurnAlert','LastSeenAt') IS NULL
+              IF OBJECT_ID(N'dbo.FbTurnAlert', N'U') IS NOT NULL AND COL_LENGTH('dbo.FbTurnAlert','LastSeenAt') IS NULL
                   ALTER TABLE dbo.FbTurnAlert ADD LastSeenAt datetime2 NULL;
-              IF COL_LENGTH('dbo.FbTurnAlert','PickId') IS NULL
+              IF OBJECT_ID(N'dbo.FbTurnAlert', N'U') IS NOT NULL AND COL_LENGTH('dbo.FbTurnAlert','PickId') IS NULL
                   ALTER TABLE dbo.FbTurnAlert ADD PickId bigint NULL;
-              IF COL_LENGTH('dbo.FbTurnAlert','PlayType') IS NULL
+              IF OBJECT_ID(N'dbo.FbTurnAlert', N'U') IS NOT NULL AND COL_LENGTH('dbo.FbTurnAlert','PlayType') IS NULL
                   ALTER TABLE dbo.FbTurnAlert ADD PlayType varchar(10) NULL;
-              IF COL_LENGTH('dbo.FbTurnAlert','OptionCode') IS NULL
+              IF OBJECT_ID(N'dbo.FbTurnAlert', N'U') IS NOT NULL AND COL_LENGTH('dbo.FbTurnAlert','OptionCode') IS NULL
                   ALTER TABLE dbo.FbTurnAlert ADD OptionCode varchar(20) NULL;
               -- 告警软删除（2026-11-10）：原来信号一消失就 DELETE 整行，
               -- 于是「这注在 18:30 触发过高危、19:10 又消失了」这件事在库里完全不留痕。
               -- 撤注判据因此永远无法回测：要回答「撤对了没有」，必须先能重建
               -- 「出票时它到底有没有高危告警」，而那个信息只在被删掉的那一刻存在过。
-              IF COL_LENGTH('dbo.FbTurnAlert','ClearedAt') IS NULL
+              IF OBJECT_ID(N'dbo.FbTurnAlert', N'U') IS NOT NULL AND COL_LENGTH('dbo.FbTurnAlert','ClearedAt') IS NULL
                   ALTER TABLE dbo.FbTurnAlert ADD ClearedAt datetime2 NULL;",
             cancellationToken: ct));
         _columnsReady = true;
@@ -133,7 +162,7 @@ public sealed class MilkPickRepository
 
     /// <param name="runId">本轮标识（2026-11-13 第二轮）。传 null 表示无轮次的历史补档，行为与旧版一致。</param>
     public async Task<int> SaveDayAsync(
-        DateTime pickDate, IReadOnlyList<MilkPick> picks, string? runId, CancellationToken ct = default)
+        DateTime pickDate, IReadOnlyList<MilkPick> picks, string? runId, CancellationToken ct = default, bool replaceUnsettled = true)
     {
         var d = pickDate.Date;
         await using var conn = await _factory.OpenAsync(ct);
@@ -166,13 +195,14 @@ public sealed class MilkPickRepository
         //
         // 本轮内部仍要 DELETE：同一轮重跑（重试、补写）时避免重复行。
         // runId=null 是历史补档口径，保持旧行为（整日清未开赛行）。
-        await conn.ExecuteAsync(new CommandDefinition(
-            @"DELETE FROM dbo.FbMilkPick
-              WHERE PickDate=@d AND Hit IS NULL AND SettledAt IS NULL
-                AND ISNULL(Voided,0)=0
-                AND MatchTime > DATEADD(minute, 5, SYSDATETIME())
-                AND (@run IS NULL OR RunId=@run)",
-            new { d, run = string.IsNullOrWhiteSpace(runId) ? null : runId }, tx, cancellationToken: ct));
+        if (replaceUnsettled)
+            await conn.ExecuteAsync(new CommandDefinition(
+                @"DELETE FROM dbo.FbMilkPick
+                  WHERE PickDate=@d AND Hit IS NULL AND SettledAt IS NULL
+                    AND ISNULL(Voided,0)=0
+                    AND MatchTime > DATEADD(minute, 5, SYSDATETIME())
+                    AND (@run IS NULL OR RunId=@run)",
+                new { d, run = string.IsNullOrWhiteSpace(runId) ? null : runId }, tx, cancellationToken: ct));
 
         var rows = 0;
         foreach (var p in picks)
@@ -934,8 +964,8 @@ public sealed class MilkPickRepository
     /// <summary>
     /// 榜面选轮的公共片段（2026-11-13 第三轮）。
     ///
-    /// 语义：给定受注日，取**最近一个成功发布**的轮次；没有新口径的轮次时退回 null，
-    /// 由调用方按「旧口径（RunId IS NULL）」处理历史数据。
+    /// 语义：给定受注日，取**最近一个成功发布**的轮次。没有成功轮时 @run 为 null。
+    /// 榜面谓词要求 @run IS NOT NULL，因此返回空榜。不得再把 RunId 为空的升级前行读成榜。
     /// 排序用 `StartedAt` 而不是 `RunId` 字符串——RunId 只是标识，不是状态。
     /// </summary>
     private const string PublishedRunSql =
@@ -946,12 +976,8 @@ public sealed class MilkPickRepository
                 WHERE rd.SalesDate = @d AND r.Status = 'success'
                 ORDER BY r.StartedAt DESC, rd.RunId DESC);";
 
-    /// <summary>行级判据：这一行是否属于「该受注日的最新成功轮」，或属于旧口径（RunId IS NULL）。</summary>
-    private const string PublishedRowSql =
-        @"(p.RunId IS NULL OR EXISTS (
-              SELECT 1 FROM dbo.FbMilkRunDate rd
-              JOIN dbo.FbMilkRun r ON r.RunId = rd.RunId
-              WHERE rd.RunId = p.RunId AND rd.SalesDate = p.PickDate AND r.Status = 'success'))";
+    /// <summary>行级判据：这一行自己的轮次对它的受注日是 success。空 RunId 与失败轮都不算官方票。</summary>
+    private const string PublishedRowSql = MilkOfficialReadSql.SuccessOnly;
 
     /// <summary>
     /// 「上过榜的一注」= 按业务键去重后的一行（2026-11-13 第四轮）。
@@ -970,11 +996,8 @@ public sealed class MilkPickRepository
     ///   · **撤注 = 末份**，但**已冻结的注以台账为准**（2026-11-13 第五轮）：
     ///     台账是「照榜单买会怎样」的凭证，结算即终态——结算之后再来一轮把同一注标成撤注，
     ///     不该让这一注从战绩里消失（隔离库已复现：报表说撤注、台账说已下注，两边对不上）。
-    ///   · 只认「属于某个成功发布轮」的行 + 升级前 `RunId IS NULL` 的历史行，
-    ///     失败轮/采集不完整轮写进去的孤儿行不参与统计。
-    ///
-    /// 升级前已经在库里的已开赛、已结算、已撤注、已冻结记录全部满足 `RunId IS NULL`，
-    /// 所以它们一定被包含在内——这是「切换轮次不许让历史消失」的地方。
+    ///   · 只认「属于某个成功发布轮」的行。失败轮、未发布轮不进中/失。
+    ///   · 升级前 `RunId IS NULL` 的行留在库里作审计，标成非官方、非在榜，不进本 CTE。
     /// </summary>
     private static string BoardedOneCte(bool withPaper)
     {
@@ -1053,7 +1076,7 @@ public sealed class MilkPickRepository
     ///
     /// 2026-11-13 第二轮：闸表改成按轮追加、保留历史（一行不再互相覆盖），
     /// 所以读的时候必须钉住最新一轮，否则同一场会出现三四行、Verdict 各不相同。
-    /// 当日一行 RunId 都没有（旧口径的历史补档）时退回「全部」，保持老页面行为。
+    /// 没有成功轮时不退回全部：失败轮的诊断不是榜。
     /// </summary>
     public async Task<List<MilkDirectionDiagnosis>> GetGateAsync(DateTime gateDate, CancellationToken ct = default)
     {
@@ -1074,9 +1097,30 @@ public sealed class MilkPickRepository
                      AsianDirection, AsianOpen, AsianClose, ExchangeDirection, RatioHome, RatioAway,
                      Verdict, AlertCode, AlertNote, BlockedPicks, BlockedBest, BlockedBestProbability
               FROM dbo.FbMilkGate
-              WHERE GateDate=@d AND (@run IS NULL OR RunId=@run)
+              WHERE GateDate=@d AND @run IS NOT NULL AND RunId=@run
               ORDER BY CASE WHEN Verdict='diverge' THEN 0 ELSE 1 END, MatchTime, MatchNo",
             new { d }, cancellationToken: ct))).ToList();
+    }
+
+    /// <summary>
+    /// 某一成功轮、某一受注日已经落库的官方票面。
+    /// FbMilkPick.Odds 是 decimal(8,2)，读回值就是库里的数。
+    /// 不读最新成功榜，也不读当前挂单价。
+    /// </summary>
+    public const string OfficialFaceSql =
+        """
+        SELECT MatchNo, MatchId, HomeTeam, AwayTeam, PlayType, OptionCode, OptionName, Odds
+        FROM dbo.FbMilkPick
+        WHERE RunId=@run AND PickDate=@d
+        ORDER BY PickId
+        """;
+
+    public async Task<List<MilkPick>> GetOfficialFaceAsync(DateTime pickDate, string runId, CancellationToken ct = default)
+    {
+        await using var conn = await _factory.OpenAsync(ct);
+        var rows = await conn.QueryAsync<MilkPick>(new CommandDefinition(
+            OfficialFaceSql, new { d = pickDate.Date, run = runId }, cancellationToken: ct));
+        return rows.ToList();
     }
 
     /// <summary>
@@ -1096,22 +1140,24 @@ public sealed class MilkPickRepository
         await EnsureColumnsAsync(conn, ct);
         await EnsureRunSchemaAsync(conn, ct);
         var rows = (await conn.QueryAsync<MilkPickRow>(new CommandDefinition(
-            // ★ 2026-11-13 第三轮：**只读该受注日最新一个成功发布轮**。
-            // 四张表保留历史之后，同一天库里会躺着好几轮的注单，不带这个条件就会
-            // 把失败轮、被替换轮的行一起显示出来（同一场出现三四行、赔率各不相同）。
-            // 没有成功轮次（历史日期、旧口径）时 @run 为 NULL，退回「整日全读」。
+            // 只读该受注日最新成功轮。没有成功轮时 @run 为 null，一行都不返回。
+            // 失败轮未采用行、升级前 RunId 为空的行都不进榜。
             PublishedRunSql +
             @"SELECT PickId, PickDate, MatchId, MatchNo, LeagueName, HomeTeam, AwayTeam, MatchTime,
                      PlayType, OptionCode, OptionName, Odds, ModelProbability, Ev, CounterHigh,
                      BaselineProbability, BaselineEv, ModelLowConfidence, ModelOverconfident,
-                     DivergenceTag, DivergenceNote,
+                     DivergenceTag, DivergenceNote, Handicap, RunId,
                      HalfDrawRefined, FatigueTag, ModelVsMarketRatio, HomePriceRich, ModelPctPure,
                      ModelVersion,
                      AlertSeverity, AlertReason, Voided, VoidedAt,
                      ActualScore, ActualHalfScore, ActualGoals, Hit, SettledAt
               FROM dbo.FbMilkPick
-              WHERE PickDate=@d AND (@run IS NULL OR RunId=@run)
+              WHERE " + MilkOfficialReadSql.BoardDayWhere + @"
               ORDER BY ModelProbability DESC, Ev DESC", new { d }, cancellationToken: ct))).ToList();
+        foreach (var row in rows)
+            row.OfficialK = row.PlayType == "NSPF"
+                ? SqlJingcaiBoard.ParseNote(row.DivergenceNote).Handicap
+                : null;
 
         // 当前挂单价（2026-11-08 加）：出榜价和现价的差，决定了「榜上写的赔率还能不能买到」。
         //
@@ -1128,7 +1174,10 @@ public sealed class MilkPickRepository
                 .Distinct()
                 .ToList();
 
-            if (keys.Count > 0)
+            var historyReady = await conn.ExecuteScalarAsync<int>(new CommandDefinition(
+                "SELECT CASE WHEN OBJECT_ID(N'dbo.FbJcOddsHistory', N'U') IS NULL THEN 0 ELSE 1 END",
+                cancellationToken: ct)) == 1;
+            if (keys.Count > 0 && historyReady)
             {
                 var dp = new DynamicParameters();
                 var ors = new List<string>(keys.Count);
@@ -1254,10 +1303,9 @@ WHERE t.TradeDate=@d
     /// 会不会因为榜面改成按最新轮读取而消失」。
     /// 做法是把两种口径并排算出来，让差异可见，而不是靠推理保证：
     ///   old    逐行统计（升级前的老口径：不去重、不看轮次）
-    ///   new    上过榜的一注（本次口径：按业务键去重 + 只认成功发布轮 / 升级前 NULL 行）
-    ///   legacy 升级前 `RunId IS NULL` 且已结算的行数，以及它在新口径里的存活数
-    /// `old - new` 应当恰好等于「多副本重复数」——多出来的不是历史丢失，而是同一注被记了几次。
-    /// 若 `legacy` 与 `legacyInNew` 不等，说明历史真的被吞了，核对要报错。
+    ///   new    上过榜的一注（本次口径：按业务键去重 + 只认成功发布轮）
+    ///   legacy 升级前 `RunId IS NULL` 的行数。它们不是官方票，新口径里应为 0。
+    /// `legacy` 大于 `legacyInNew` 是预期：空 RunId 留在库里，但不进中/失。
     ///
     /// 不写库，可在生产库直接跑。
     /// </summary>
@@ -1467,50 +1515,24 @@ WHERE t.TradeDate=@d
         await EnsureColumnsAsync(conn, ct);
 
         var pending = (await conn.QueryAsync<MilkPendingRow>(new CommandDefinition(
-            @"SELECT p.PickId, p.PlayType, p.OptionCode,
-                     COALESCE(p.Handicap, m.Handicap) AS Handicap,
-                     m.HomeScore, m.AwayScore, m.HalfHomeScore, m.HalfAwayScore
-              FROM dbo.FbMilkPick p
-              JOIN dbo.FbMatch m ON m.MatchId = p.MatchId
-              WHERE p.Hit IS NULL
-                AND m.HomeScore IS NOT NULL AND m.AwayScore IS NOT NULL
-                AND (m.Status = 3 OR m.MatchTime <= DATEADD(minute, -150, GETDATE()))",
+            SettlePendingSql,
             new { }, cancellationToken: ct))).ToList();
 
         var settled = 0;
         foreach (var row in pending)
         {
-            bool? hit;
-            if (row.PlayType == JcPlayTypes.Bq)
-            {
-                if (row.HalfHomeScore is not int hh || row.HalfAwayScore is not int ha) continue;
-                hit = MilkPickMath.IsHit(row.PlayType, row.OptionCode,
-                    row.HomeScore!.Value, row.AwayScore!.Value, hh, ha);
-            }
-            else if (row.PlayType == JcPlayTypes.Nspf && row.Handicap is not decimal)
-            {
-                // 让球胜平负拿不到让球数就**不许判**。判 false 等于把这注记成未中，
-                // 直接污染命中率；跳过只损失一轮及时性，下一轮读到了自然补上。
-                // 与半全场缺半场比分同一个处理方式。
-                continue;
-            }
-            else
-            {
-                hit = MilkPickMath.IsHit(row.PlayType, row.OptionCode,
-                    row.HomeScore!.Value, row.AwayScore!.Value, null, null, row.Handicap);
-            }
+            if (row.HomeScore is not int home || row.AwayScore is not int away) continue;
+            var decision = OfficialTicketFace.Settle(row.PlayType, row.OptionCode, row.DivergenceNote,
+                home, away, row.HalfHomeScore, row.HalfAwayScore);
+            if (decision.Hit is not bool hit) continue;
 
-            var score = $"{row.HomeScore}:{row.AwayScore}";
+            var score = $"{home}:{away}";
             var half = row.HalfHomeScore is int h1 && row.HalfAwayScore is int h2 ? $"{h1}:{h2}" : null;
-            var goals = row.HomeScore + row.AwayScore;
+            var goals = home + away;
 
             settled += await conn.ExecuteAsync(new CommandDefinition(
-                @"UPDATE dbo.FbMilkPick
-                  SET Hit=@hit, ActualScore=@score, ActualHalfScore=@half, ActualGoals=@goals,
-                      Handicap=COALESCE(Handicap, @hcp),
-                      SettledAt=SYSDATETIME()
-                  WHERE PickId=@id",
-                new { hit, score, half, goals, hcp = row.Handicap, id = row.PickId }, cancellationToken: ct));
+                SettleUpdateSql,
+                new { hit, score, half, goals, id = row.PickId }, cancellationToken: ct));
         }
 
         // 取消场次（Status=2）永远等不到赛果：写死「取消」终态退出 pending。
@@ -1915,6 +1937,7 @@ WHERE t.TradeDate=@d
               LEFT JOIN dbo.FbMilkPick p
                      ON p.PickDate = c.PickDate AND p.MatchId = c.MatchId
                     AND p.OptionCode = c.OptionCode AND p.CounterHigh = 1
+                    AND " + MilkOfficialReadSql.LatestSuccessOnly + @"
               WHERE c.PickDate = @d
               ORDER BY c.Odds DESC", new { d }, cancellationToken: ct))).ToList();
     }
@@ -1968,26 +1991,44 @@ WHERE t.TradeDate=@d
                      CAST(CASE WHEN mb.MatchId IS NULL THEN 0 ELSE 1 END AS bit) AS OnMainBoard
               FROM rev r
               JOIN dbo.FbMatch m ON m.MatchId = r.MatchId
-              LEFT JOIN (SELECT DISTINCT MatchId, OptionCode
-                         FROM dbo.FbMilkPick
-                         WHERE PickDate = @d AND CounterHigh = 1) ch
+              LEFT JOIN (SELECT DISTINCT p.MatchId, p.OptionCode
+                         FROM dbo.FbMilkPick p
+                         WHERE p.PickDate = @d AND p.CounterHigh = 1
+                           AND " + MilkOfficialReadSql.LatestSuccessOnly + @"
+                     ) ch
                      ON ch.MatchId = r.MatchId AND ch.OptionCode = r.OptionCode
-              LEFT JOIN (SELECT DISTINCT MatchId
-                         FROM dbo.FbMilkPick
-                         WHERE PickDate = @d) mb
+              LEFT JOIN (SELECT DISTINCT p.MatchId
+                         FROM dbo.FbMilkPick p
+                         WHERE p.PickDate = @d
+                           AND " + MilkOfficialReadSql.LatestSuccessOnly + @"
+                     ) mb
                      ON mb.MatchId = r.MatchId
               WHERE LTRIM(RTRIM(r.MatchNo)) LIKE @wd + '%'
               ORDER BY r.Odds DESC",
             new { d, wd }, cancellationToken: ct))).ToList();
     }
 
+    internal const string SettlePendingSql =
+        @"SELECT p.PickId, p.PlayType, p.OptionCode, p.DivergenceNote,
+                 m.HomeScore, m.AwayScore, m.HalfHomeScore, m.HalfAwayScore
+          FROM dbo.FbMilkPick p
+          JOIN dbo.FbMatch m ON m.MatchId = p.MatchId
+          WHERE p.Hit IS NULL
+            AND m.HomeScore IS NOT NULL AND m.AwayScore IS NOT NULL
+            AND (m.Status = 3 OR m.MatchTime <= DATEADD(minute, -150, GETDATE()))";
+
+    internal const string SettleUpdateSql =
+        @"UPDATE dbo.FbMilkPick
+          SET Hit=@hit, ActualScore=@score, ActualHalfScore=@half, ActualGoals=@goals,
+              SettledAt=SYSDATETIME()
+          WHERE PickId=@id AND Hit IS NULL";
+
     private sealed class MilkPendingRow
     {
         public long PickId { get; set; }
         public string PlayType { get; set; } = "";
         public string OptionCode { get; set; } = "";
-        /// <summary>出注时的让球数（缺失回退 FbMatch.Handicap），只给让球胜平负判定用。</summary>
-        public decimal? Handicap { get; set; }
+        public string? DivergenceNote { get; set; }
         public int? HomeScore { get; set; }
         public int? AwayScore { get; set; }
         public int? HalfHomeScore { get; set; }
@@ -2058,7 +2099,7 @@ public sealed class MilkBoardStatus
     public string? LastNote { get; init; }
     public string? LastRunId { get; init; }
 
-    /// <summary>跨日跳过：不发布成功，也不算失败告警。</summary>
+    /// <summary>跨日跳过：不发布，页面必须显示「本轮未刷新」，不得写成非失败的普通横幅。</summary>
     public bool LastAttemptSkipped =>
         string.Equals(LastStatus, "skipped", StringComparison.OrdinalIgnoreCase);
 
@@ -2196,6 +2237,15 @@ public sealed class MilkPickRow
     /// NULL = 该行在加这一列之前出的，或者当时模型未就绪。
     /// </summary>
     public string? ModelVersion { get; set; }
+    /// <summary>本轮标识。读榜要能对上保存时的 RunId。</summary>
+    public string? RunId { get; set; }
+    /// <summary>
+    /// 正式让球数。只从 DivergenceNote 的 k= 读出。
+    /// Handicap 列为空时这里仍是保存时写入备注的 k，不回填列，也不拿比赛当前盘口代替。
+    /// </summary>
+    public decimal? OfficialK { get; set; }
+    /// <summary>FbMilkPick.Handicap 原列。正式链这一轮不写它，读回应为 null。</summary>
+    public decimal? Handicap { get; set; }
     /// <summary>
     /// 当前挂单价（2026-11-08 加）。不是数据库列——由 <c>GetDayAsync</c> 关联当天最新快照填入。
     ///
@@ -2229,6 +2279,12 @@ public sealed class MilkPickRow
     public string? ActualScore { get; set; }
     public string? ActualHalfScore { get; set; }
     public int? ActualGoals { get; set; }
+    /// <summary>
+    /// 未结算必须输出 JSON null，已结算输出真实布尔值。
+    /// 全局 HttpJson 配置了 WhenWritingNull；缺字段会被读成「没有 hit」，与显式 null 不同，
+    /// 正式往返断言要求 TryGetProperty("hit") 且 ValueKind=Null，不得把缺字段当 null 放行。
+    /// </summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.Never)]
     public bool? Hit { get; set; }
     public DateTime? SettledAt { get; set; }
 }

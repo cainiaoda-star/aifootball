@@ -24,8 +24,27 @@ public sealed class MilkSaveOutcome
     public string? PlanMode { get; init; }
     public DateTime? PublishedAt { get; init; }
     public int PickRows { get; init; }
+    public int Written { get; init; }
+    public int Voided { get; init; }
+    public int Skipped { get; init; }
+    public int Unused { get; init; }
 
     public bool Published => Kind == MilkSaveKind.Published;
+
+    public MilkSaveOutcome WithTally(int written, int voided, int skipped, int unused)
+        => new()
+        {
+            Kind = Kind,
+            Reason = Reason,
+            RunId = RunId,
+            PlanMode = PlanMode,
+            PublishedAt = PublishedAt,
+            PickRows = PickRows,
+            Written = written,
+            Voided = voided,
+            Skipped = skipped,
+            Unused = unused
+        };
 
     public static MilkSaveOutcome Ok(string runId, string reason, DateTime publishedAt, int pickRows, string? planMode = null)
         => new()

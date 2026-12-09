@@ -50,6 +50,9 @@ public class RecommendationEvidenceTests
         var pageText = File.ReadAllText(Path.Combine(dir, "page.json"));
         Assert.Contains("勒沃库森", pageText);
         Assert.Contains("58.9", pageText);
+        Assert.Contains("不是大奶官方票", pageText);
+        Assert.Contains("不是大奶官方票", File.ReadAllText(Path.Combine(dir, "fields.json")));
+        Assert.Contains("不是大奶官方票", File.ReadAllText(Path.Combine(dir, "database.json")));
         Assert.Contains("RecResult", File.ReadAllText(Path.Combine(dir, "fields.json")));
     }
 }

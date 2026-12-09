@@ -5,7 +5,9 @@ using Microsoft.Data.SqlClient;
 namespace AiFootBall.Data;
 
 /// <summary>
-/// 数据库初始化器：执行嵌入的 db/*.sql 脚本（按文件名排序），支持 GO 分批。
+/// 人工初始化：连到 master，按文件名执行全部嵌入脚本，其中 01 会 CREATE DATABASE。
+/// 不是 API 启动路径。API 启动只用 <see cref="RecommendationSchema.EnsureAsync"/>，
+/// 不调用本类，不切到 master，也不创建默认库。
 /// </summary>
 public sealed class DatabaseInitializer
 {

@@ -3,6 +3,7 @@ using System.Globalization;
 using System.Text.RegularExpressions;
 using AiFootBall.Core.Models;
 using AiFootBall.Data;
+using AiFootBall.SaveChain;
 using AiFootBall.Sources;
 using Microsoft.Data.SqlClient;
 using Xunit;
@@ -16,7 +17,10 @@ namespace AiFootBall.Tests;
 /// </summary>
 public static class FitTraceDbGuard
 {
-    public const string DatabaseName = "AiFootBall_FitTrace_Test";
+    public const string DatabaseName = AcceptDatabase.Next;
+    public const string PreviousDatabaseName = "AiFootBall_Accept_20261119v2";
+    public const string ClosedDatabaseName = "AiFootBall_Accept_20261120v3";
+    public const string RetiredDatabaseName = "AiFootBall_FitTrace_Test";
     public const string ConnectionVariable = "AIFOOTBALL_FITTRACE_CONN";
     public const string InstanceVariable = "AIFOOTBALL_FITTRACE_INSTANCE";
     public const string ProductionMachine = "WINSEV25DATA";
@@ -38,9 +42,20 @@ public static class FitTraceDbGuard
             return FitTraceDecision.Refuse("连接串无法解析：" + ex.GetType().Name);
         }
 
-        if (!string.Equals(builder.InitialCatalog, DatabaseName, StringComparison.Ordinal))
+        var requested = RequestedDatabase();
+        if (AcceptDatabase.Forbidden(requested) || AcceptDatabase.Forbidden(builder.InitialCatalog))
+            return FitTraceDecision.Refuse("拒绝库 " + builder.InitialCatalog + "。本轮只允许 " + AcceptDatabase.Next + "。");
+        if (!AcceptDatabase.Authorized(requested))
+            return FitTraceDecision.Refuse("新库 " + requested + " 尚未授权，不连接。");
+        if (!string.Equals(builder.InitialCatalog, requested, StringComparison.Ordinal))
             return FitTraceDecision.Refuse(
-                "测试库名必须精确等于 " + DatabaseName + "。当前是「" + builder.InitialCatalog + "」。");
+                "测试库名必须精确等于 " + requested + "。当前是「" + builder.InitialCatalog + "」。");
+        var loopback = IsLoopback(builder.DataSource);
+        if (builder.DataSource.Contains("WINSEV25DATA", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(expectedInstance, "WINSEV25DATA", StringComparison.OrdinalIgnoreCase)
+            || !expectedInstance.Contains("SQL2025Test", StringComparison.OrdinalIgnoreCase)
+            || (!builder.DataSource.Contains("SQL2025Test", StringComparison.OrdinalIgnoreCase) && !loopback))
+            return FitTraceDecision.Refuse("只允许 SQL2025Test 上的本轮新库。127.0.0.1 只有在实例身份核实之后才能使用。");
         if (string.IsNullOrWhiteSpace(builder.DataSource))
             return FitTraceDecision.Refuse("连接串没有目标实例。");
         if (IsDocumentedProductionTarget(builder.DataSource))
@@ -60,11 +75,28 @@ public static class FitTraceDbGuard
                 + "」。仅库名相同不能证明隔离。停止。");
     }
 
+    public static string RequestedDatabase()
+    {
+        var named = Environment.GetEnvironmentVariable("AIFOOTBALL_ACCEPT_DATABASE");
+        return string.IsNullOrWhiteSpace(named) ? DatabaseName : named.Trim();
+    }
+
     public static void AssertDatabase(string? databaseName, string expectedDatabase)
     {
         if (!string.Equals(databaseName, expectedDatabase, StringComparison.Ordinal))
             throw new InvalidOperationException(
                 "库名不符：连接到「" + databaseName + "」，要求「" + expectedDatabase + "」。停止。");
+    }
+
+    public static bool IsLoopback(string dataSource)
+    {
+        var host = dataSource.Trim();
+        var comma = host.IndexOf(',');
+        if (comma >= 0) host = host[..comma];
+        var slash = host.IndexOf('\\');
+        if (slash >= 0) host = host[..slash];
+        return host.Equals("127.0.0.1", StringComparison.OrdinalIgnoreCase)
+            || host.Equals("localhost", StringComparison.OrdinalIgnoreCase);
     }
 
     public static bool IsDocumentedProductionTarget(string dataSource)
@@ -138,12 +170,12 @@ public sealed class FitTraceDbFixture : IAsyncLifetime
                 await master.OpenAsync();
                 var serverName = await ScalarText(master, "SELECT CONVERT(nvarchar(256), SERVERPROPERTY('ServerName'))");
                 FitTraceDbGuard.AssertInstance(serverName, FitTraceDbProbe.ExpectedInstance);
-                await using var create = master.CreateCommand();
-                create.CommandTimeout = 60;
-                create.CommandText =
-                    "IF DB_ID(N'" + FitTraceDbProbe.DatabaseName + "') IS NULL CREATE DATABASE ["
-                    + FitTraceDbProbe.DatabaseName + "];";
-                await create.ExecuteNonQueryAsync();
+                var exists = await ScalarText(master, "SELECT CONVERT(nvarchar(20), DB_ID(@name))",
+                    new SqlParameter("@name", FitTraceDbProbe.DatabaseName));
+                if (!string.IsNullOrEmpty(exists) && Environment.GetEnvironmentVariable("AIFOOTBALL_ACCEPT_CREATED") != "1")
+                    throw new InvalidOperationException("库 " + FitTraceDbProbe.DatabaseName + " 已存在。停止，不复用、不清空。");
+                if (string.IsNullOrEmpty(exists))
+                    throw new InvalidOperationException("库 " + FitTraceDbProbe.DatabaseName + " 不存在。本夹具不建库、不清库。");
             }
 
             Factory = new SqlConnectionFactory(FitTraceDbProbe.ConnectionString);
@@ -185,8 +217,7 @@ public sealed class FitTraceDbFixture : IAsyncLifetime
 
     internal static async Task ApplyPendingScriptAsync(SqlConnection conn)
     {
-        var script = await File.ReadAllTextAsync(Path.Combine(
-            FitTraceTests.RepoRoot(), "source", "aifootball", "sql", "pending", "2026-11-15_milk_model_fit.sql"));
+        var script = await File.ReadAllTextAsync(FitTraceTests.PendingScript());
         foreach (var batch in Regex.Split(script, @"^\s*GO\s*$", RegexOptions.Multiline | RegexOptions.IgnoreCase))
         {
             if (string.IsNullOrWhiteSpace(batch)) continue;
@@ -869,20 +900,8 @@ public class FitTraceDbTests : IClassFixture<FitTraceDbFixture>
 
     private static (string MatchNo, DateTime Kick) SellableMatch()
     {
-        var now = RecommendationSelection.JcSaleHours.Now();
-        var prefixes = new[] { "周一", "周二", "周三", "周四", "周五", "周六", "周日" };
-        var kicks = new[] { now.AddHours(3), now.Date.AddDays(1).AddHours(20) };
-        foreach (var kick in kicks)
-        {
-            if (kick <= DateTime.Now) continue;
-            foreach (var prefix in prefixes)
-            {
-                var no = prefix + "001";
-                if (RecommendationSelection.JcSaleHours.Sellable(no, kick, now))
-                    return (no, kick);
-            }
-        }
-        throw new InvalidOperationException("这一刻没有可售期号，发布入口测试停住。");
+        var slate = SaveChainRunner.ChooseSlate(RecommendationSelection.JcSaleHours.Now());
+        return (slate.Prefix + "001", slate.Kick);
     }
 
     private async Task SeedBoardAsync(
@@ -1505,7 +1524,7 @@ public class FitTraceDbTests : IClassFixture<FitTraceDbFixture>
 
     private static async Task WriteMeasureAsync(string status, double seconds, string note)
     {
-        var dir = Path.Combine(FitTraceTests.RepoRoot(), "source", "aifootball", "tests", "TestResults", "20261115-fit-trace");
+        var dir = Path.Combine(FitTraceTests.SourceRoot(), "tests", "TestResults", "20261115-fit-trace");
         Directory.CreateDirectory(dir);
         await File.WriteAllTextAsync(Path.Combine(dir, "db-measure.txt"),
             status + Environment.NewLine

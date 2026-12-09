@@ -8,7 +8,8 @@ namespace AiFootBall.Sources;
 ///
 /// 用户指示：胜负彩、北单推荐下线，每日只推荐竞彩大奶——
 ///   · 半全场（BQ）：九档都发（含反转档，见 <see cref="HalfFullCombos"/>）。2026-11-16 起不再卡赔率区间，只看「能中」；
-///   · 总进球（JQ）：官方 0~7+ 档，赔率 4.0~<see cref="MaxGoalOdds"/>，5 球档不发；
+///   · 总进球（JQ）：八档全进候选 0、1、2、3、4、5、6、7+（最后一档是 7 球及以上）。2026-11-21 起不再排除 2 球；继续不设赔率上下限；
+
 ///   · 比分（BF）：2026-11-16 起重新出票。不卡赔率区间，也没有每日名额、同场上限或玩法优先，只看「能中」。
 /// 半全场、总进球、让球仍按 <see cref="PlayOrder"/> 排，每场非比分最多 <see cref="PerMatchMaxPicks"/> 注。比分不参与这道排序。
 ///
@@ -83,7 +84,8 @@ public static class MilkPickEngine
     public const decimal BqModelOverMarketMax = 1.6m;
 
     /// <summary>
-    /// 总进球与让平的大奶线，仍是出票闸。比分从 2026-11-16 起不再用它。
+    /// 让平仍用的赔率线。总进球从 2026-11-20 起不再用它，也不再设上限替代。
+    /// 比分从 2026-11-16 起不再用它。
     /// </summary>
     public const decimal MinOptionOdds = 4.0m;
 
@@ -101,17 +103,17 @@ public static class MilkPickEngine
     public static readonly bool EnableScorePicks = true;
 
     /// <summary>
-    /// 总进球赔率上限（2026-11-09 新增）。总进球 2/3/4 球档赔率约 3.5~5.5，
-    /// 6 球以上才会到 10 倍以上，而 6 球以上全库占比不足 8%。设 10 只是拦住极端档，
-    /// 正常出注（实测全部落在 4.0~4.2）不受影响。
+    /// 总进球候选策略版本。2026-11-21 起：八档全进候选 0、1、2、3、4、5、6、7+，
+    /// 最后一档是 7 球及以上；继续不设赔率上下限。写进新票的版本戳。已落库的旧票不回写。
+    /// 八档全纳入候选不等于八档全部推荐。旧规则验收不能证明这一版已通过。
     /// </summary>
-    public const decimal MaxGoalOdds = 10m;
+    public const string GoalCandidateRule = "jq=0/1/2/3/4/5/6/7+";
 
-    /// <summary>
-    /// 不发档：总进球 5 球。竞彩 453 场实测这一档平注回报 0.591，是八档里最差的，
-    /// 明显差于相邻的 4 球（0.757）和 6 球（0.737），属于庄家摆明了要多收的档。
-    /// </summary>
-    public static readonly string[] BannedGoalBuckets = { "5" };
+    /// <summary>总进球可出票的档。7 表示 7 球及以上。八档全在其中。分布存档仍保留全部官方档。</summary>
+    public static readonly string[] GoalCandidateCodes = { "0", "1", "2", "3", "4", "5", "6", "7" };
+
+    public static bool IsGoalCandidate(string code)
+        => GoalCandidateCodes.Contains(code, StringComparer.Ordinal);
 
     /// <summary>
     /// EV 上限。竞彩整体返还率约 85%，任何一注的真实期望都不该接近 2；
@@ -258,7 +260,7 @@ public static class MilkPickEngine
     public static string FitConfigVersion()
         => $"w={(int)(MarketWeightSpf * 100m)}/{(int)(MarketWeightNspf * 100m)}"
            + $"/{(int)(MarketWeightBq * 100m)}/{(int)(MarketWeightJq * 100m)}/{(int)(MarketWeightBf * 100m)}"
-           + $"|bf={(EnableScorePicks ? "on" : "off")}";
+           + $"|bf={(EnableScorePicks ? "on" : "off")}|{GoalCandidateRule}";
 
     /// <summary>
     /// 总进球 0..7 档的**纯模型**概率（下标 7 = 7+ 余量），单位和 <see cref="MilkPick.ModelPctPure"/> 一致（%）。
@@ -509,7 +511,7 @@ public static class MilkPickEngine
     /// **市场准入**（仅总进球用，见 <see cref="UsesModelGates"/>）：这一档的盘口隐含概率
     /// 达到本玩法门槛才买。它替代的是原安全闸的位置，但分子换成了市场——
     /// 判的是「市场认为这档有没有戏」，而不是「模型算到了多少」。
-    /// 门槛仍取 <see cref="ProbabilityFloor"/>（JQ 10%），效果是 0/5/6/7+ 球整档出局。
+    /// 门槛仍取 <see cref="ProbabilityFloor"/>（JQ 10%）。这是概率准入，不是赔率上下限。
     /// </summary>
     internal static bool PassesMarketFloor(MilkPick p)
         => MarketPct(p.Odds, p.PlayType) >= ProbabilityFloor(p.PlayType);
@@ -1651,11 +1653,8 @@ public static class MilkPickEngine
             var jqBands = TotalGoalBands(grid, lh, la);
             foreach (var pt in points.Where(p => p.PlayType == JcPlayTypes.Jq))
             {
-                if (!JcPlayDomain.Contains(JcPlayTypes.Jq, pt.OptionCode)) continue;
+                if (!IsGoalCandidate(pt.OptionCode)) continue;
                 if (!int.TryParse(pt.OptionCode, out var n)) continue;
-                if (pt.Odds < MinOptionOdds) continue;
-                if (pt.Odds > MaxGoalOdds) continue;
-                if (BannedGoalBuckets.Contains(pt.OptionCode, StringComparer.Ordinal)) continue;
                 var p = n >= 7 ? jqBands[7] : n >= 0 ? jqBands[n] : 0m;
                 if (p <= 0) continue;
                 matchPicks.Add(Blended(Option(pt, r), p, pt.Odds, jqOver, pt.PlayType, jqNorm));

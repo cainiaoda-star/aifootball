@@ -1,0 +1,6 @@
+{
+  "name": "milk-retry-check",
+  "type": "milk-retry-check",
+  "cron": "*/5 * * * *",
+  "note": "验收用开发配置。不要写入生产 jobs.json 或 job-schedules.json。与 save-recommendations 共用推荐通道。"
+}

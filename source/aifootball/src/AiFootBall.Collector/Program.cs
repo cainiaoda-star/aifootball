@@ -46,7 +46,8 @@ internal static class Program
             // 2026-11-14 复审：批次闸读 SyncLog（cards-daily / cards:manual）。
             // 漏注则 rec 恒空 → 一律 batch-mismatch，CLI 出榜永久拒，和 Api 行为分叉。
             sync: syncRepo,
-            fitStore: fitStore);
+            fitStore: fitStore,
+            retry: new MilkRetryRepository(factory));
         var progress = new Progress<string>(Console.WriteLine);
 
         try
@@ -279,13 +280,14 @@ internal static class Program
                     var save = await recService.RecommendAllAndSaveAsync();
                     if (!save.Published)
                     {
-                        Console.WriteLine($"未发布[{save.Outcome}/{save.Verdict}] {save.Message}"
-                            + (save.RunId is not null ? $" RunId={save.RunId}" : "")
-                            + (save.BoardStatusError is not null ? $" boardStatus={save.BoardStatusError}" : ""));
-                        // cross-day-skip：退出码 0（未失败），其它未发布为 1
+                        Console.WriteLine(MilkJobEndNote.Format(
+                            false, save.RunId, save.Written, save.Voided, save.Skipped, save.Unused,
+                            save.Message, "无盘口", save.SavedCount));
                         return save.Outcome == "gate-skip" ? 0 : 1;
                     }
-                    Console.WriteLine($"已发布 RunId={save.RunId} {save.Message}");
+                    Console.WriteLine(MilkJobEndNote.Format(
+                        true, save.RunId, save.Written, save.Voided, save.Skipped, save.Unused,
+                        "无", "无盘口", save.SavedCount));
                     var all = save.Boards;
                     foreach (var (b, recs) in all)
                     {

@@ -1,0 +1,17 @@
+{
+  "note": "默认关闭。不要写入生产 jobs.json 或 job-schedules.json。不要新增时刻。启用时采集和保存成对改 true，停用时成对改回 false。MilkBatchGate 的 08:30、11:30、16:30、20:30 不动。",
+  "pairs": [
+    {
+      "collect": { "name": "cards-0910", "cron": "10 9 * * *", "type": "cards", "role": "采集", "at": "09:10", "enabled": false },
+      "save": { "name": "save-0920", "cron": "20 9 * * *", "type": "save-recommendations", "role": "保存", "at": "09:20", "enabled": false }
+    },
+    {
+      "collect": { "name": "cards-1730", "cron": "30 17 * * *", "type": "cards", "role": "采集", "at": "17:30", "enabled": false },
+      "save": { "name": "save-1740", "cron": "40 17 * * *", "type": "save-recommendations", "role": "保存", "at": "17:40", "enabled": false }
+    },
+    {
+      "collect": { "name": "cards-1900", "cron": "0 19 * * *", "type": "cards", "role": "采集", "at": "19:00", "enabled": false },
+      "save": { "name": "save-1910", "cron": "10 19 * * *", "type": "save-recommendations", "role": "保存", "at": "19:10", "enabled": false }
+    }
+  ]
+}

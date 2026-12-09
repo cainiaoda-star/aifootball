@@ -126,6 +126,15 @@ public static class TeamAliases
             ["谢周三"] = "谢菲尔德星期三",
             ["不来梅"] = "云达不莱梅",
 
+            // 2026-11-19（周四001，MatchId 1362504）：竞彩客队写成「布拉干蒂诺RB」，
+            // 同一 TeamId 3343 的完场样本全叫「巴甘蒂诺」（巴甲 233、巴圣锦 74、南俱杯 41、
+            // 巴西杯 20、解放者杯 10、球会友谊 1，2021-01-07 至 2026-11-03）。
+            // 核心名去 RB 后是「布拉干蒂诺」，和「巴甘蒂诺」不是同一串字，子序列也推不出来。
+            // 规范名取样本更多的「巴甘蒂诺」。不指向：
+            //   · 布拉干蒂诺RB青年队（TeamId 38206）、布拉干蒂诺女足（TeamId 76136）
+            //   · 布拉干萨（TeamId 3927，葡杯/葡锦标，另一家俱乐部；对照表低置信候选，已排除）
+            ["布拉干蒂诺RB"] = "巴甘蒂诺",
+
             // 2026-11-08 用户拍板：同一支 AIK 索尔纳（瑞典超）。
             // 库里「AIK索尔纳」205 场（2021 起，最新 2026-11-08）、「索尔纳」55 场（2024-07~2025-08
             // 那段窗口的源换过写法）。规范名取样本更多的「AIK索尔纳」，合并后瑞典超 176 场。
@@ -133,20 +142,29 @@ public static class TeamAliases
             ["索尔纳"] = "AIK索尔纳",
         };
 
-    /// <summary>规范名 → 全部写法（含自身）。查库时用它展开，避免只查到一半历史。</summary>
-    private static readonly Dictionary<string, string[]> Forms = BuildForms();
+    /// <summary>正在生效的别名。没有覆盖文件时与 <see cref="Map"/> 相同。</summary>
+    private static Dictionary<string, string> _live = new(Map, StringComparer.Ordinal);
 
-    private static Dictionary<string, string[]> BuildForms()
+    /// <summary>规范名 → 全部写法（含自身）。查库时用它展开，避免只查到一半历史。</summary>
+    private static Dictionary<string, string[]> _forms = BuildForms(_live);
+
+    private static readonly object Gate = new();
+    private static int _loaded;
+    private static AliasOverlayReport _report = AliasOverlayReport.Absent("尚未读取覆盖文件");
+
+    public const string OverlayFileName = "team-aliases.overlay.txt";
+
+    private static Dictionary<string, string[]> BuildForms(IReadOnlyDictionary<string, string> map)
     {
-        var map = new Dictionary<string, List<string>>(StringComparer.Ordinal);
-        foreach (var (alias, canonical) in Map)
+        var grouped = new Dictionary<string, List<string>>(StringComparer.Ordinal);
+        foreach (var (alias, canonical) in map)
         {
-            if (!map.TryGetValue(canonical, out var list)) map[canonical] = list = new List<string>(2);
+            if (!grouped.TryGetValue(canonical, out var list)) grouped[canonical] = list = new List<string>(2);
             if (!list.Contains(alias, StringComparer.Ordinal)) list.Add(alias);
         }
 
         var result = new Dictionary<string, string[]>(StringComparer.Ordinal);
-        foreach (var (canonical, aliases) in map)
+        foreach (var (canonical, aliases) in grouped)
         {
             var all = new List<string>(aliases.Count + 1) { canonical };
             all.AddRange(aliases);
@@ -155,19 +173,148 @@ public static class TeamAliases
         return result;
     }
 
+    /// <summary>生效表查找。解析和归一都走这里，覆盖层才会进核对闸门。</summary>
+    public static bool TryGet(string? name, out string canonical)
+    {
+        canonical = "";
+        if (string.IsNullOrWhiteSpace(name)) return false;
+        EnsureLoaded();
+        var live = _live;
+        return live.TryGetValue(name.Trim(), out canonical!);
+    }
+
     /// <summary>归一到一个写法。不在表里的原样返回（去空白），保证调用方不必判空表。</summary>
     public static string Canonical(string? name)
     {
         if (string.IsNullOrWhiteSpace(name)) return "";
         var n = name.Trim();
+        EnsureLoaded();
+        var live = _live;
 
         // 两跳保护：万一以后有人写了 A→B、B→C，也能收敛到 C，不会来回震荡
-        for (var hop = 0; hop < 3 && Map.TryGetValue(n, out var next); hop++)
+        for (var hop = 0; hop < 3 && live.TryGetValue(n, out var next); hop++)
         {
             if (string.Equals(next, n, StringComparison.Ordinal)) break;
             n = next;
         }
         return n;
+    }
+
+    /// <summary>
+    /// 程序目录里如果有 <see cref="OverlayFileName"/>，首次归一时读入。
+    /// 没有文件就只用编译表。删掉文件并重启即回到编译表。
+    /// </summary>
+    public static void EnsureLoaded()
+    {
+        if (Volatile.Read(ref _loaded) == 1) return;
+        lock (Gate)
+        {
+            if (_loaded == 1) return;
+            var path = Path.Combine(AppContext.BaseDirectory, OverlayFileName);
+            if (!File.Exists(path))
+            {
+                _report = AliasOverlayReport.Absent(path);
+            }
+            else
+            {
+                try
+                {
+                    _report = ApplyUnlocked(path, File.ReadAllText(path));
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                {
+                    _live = new Dictionary<string, string>(Map, StringComparer.Ordinal);
+                    _forms = BuildForms(_live);
+                    _report = AliasOverlayReport.ReadFailed(path, ex);
+                }
+            }
+            Volatile.Write(ref _loaded, 1);
+        }
+    }
+
+    /// <summary>读一份覆盖文本并替换生效表。编译表本身不变。单测和应急加载都走这里。</summary>
+    public static AliasOverlayReport LoadOverlayText(string path, string text)
+    {
+        lock (Gate)
+        {
+            _report = ApplyUnlocked(path, text);
+            Volatile.Write(ref _loaded, 1);
+            return _report;
+        }
+    }
+
+    public static AliasOverlayReport CurrentOverlay => _report;
+
+    /// <summary>丢掉覆盖，回到编译表。下一次 <see cref="EnsureLoaded"/> 会重新读程序目录。</summary>
+    public static void ResetOverlay()
+    {
+        lock (Gate)
+        {
+            _live = new Dictionary<string, string>(Map, StringComparer.Ordinal);
+            _forms = BuildForms(_live);
+            _report = AliasOverlayReport.Absent("已回退到编译表");
+            Volatile.Write(ref _loaded, 0);
+        }
+    }
+
+    private static AliasOverlayReport ApplyUnlocked(string path, string text)
+    {
+        var live = new Dictionary<string, string>(Map, StringComparer.Ordinal);
+        var accepted = new List<string>();
+        var rejected = new List<string>();
+        var lineNo = 0;
+        foreach (var raw in text.Replace("\r\n", "\n", StringComparison.Ordinal).Split('\n'))
+        {
+            lineNo++;
+            var line = raw.Trim();
+            if (line.Length == 0 || line.StartsWith('#')) continue;
+            var eq = line.IndexOf('=');
+            if (eq <= 0 || eq == line.Length - 1 || line.IndexOf('=', eq + 1) >= 0)
+            {
+                rejected.Add($"第{lineNo}行格式不是「别名=规范名」，已拒绝");
+                continue;
+            }
+            var alias = line[..eq].Trim();
+            var canonical = line[(eq + 1)..].Trim();
+            var reason = RejectReason(alias, canonical, live);
+            if (reason.Length > 0)
+            {
+                rejected.Add($"第{lineNo}行 {alias}={canonical}：{reason}");
+                continue;
+            }
+            if (live.TryGetValue(alias, out var existing) && string.Equals(existing, canonical, StringComparison.Ordinal))
+            {
+                accepted.Add($"{alias}={canonical}（与编译表相同）");
+                continue;
+            }
+            live[alias] = canonical;
+            accepted.Add($"{alias}={canonical}");
+        }
+
+        _live = live;
+        _forms = BuildForms(live);
+        return new AliasOverlayReport(path, accepted, rejected);
+    }
+
+    private static string RejectReason(string alias, string canonical, IReadOnlyDictionary<string, string> live)
+    {
+        if (alias.Length == 0 || canonical.Length == 0) return "名字为空";
+        if (string.Equals(alias, canonical, StringComparison.Ordinal)) return "不许指向自己";
+        if (!string.Equals(TeamNames.HierarchyMark(alias), TeamNames.HierarchyMark(canonical), StringComparison.Ordinal))
+            return "梯队层次不同，拒绝把一线队绑到青年队、女足或其他层次";
+        if (Map.TryGetValue(alias, out var compiled)
+            && !string.Equals(compiled, canonical, StringComparison.Ordinal))
+            return $"与编译表冲突（编译表是 {compiled}），本行不覆盖";
+        if (live.TryGetValue(alias, out var prior)
+            && !string.Equals(prior, canonical, StringComparison.Ordinal))
+            return $"与本文件较早一行冲突（已是 {prior}）";
+        var hop = canonical;
+        for (var i = 0; i < 3 && live.TryGetValue(hop, out var next); i++)
+        {
+            if (string.Equals(next, alias, StringComparison.Ordinal)) return "会形成循环";
+            hop = next;
+        }
+        return "";
     }
 
     /// <summary>
@@ -178,14 +325,55 @@ public static class TeamAliases
     {
         var canonical = Canonical(name);
         if (canonical.Length == 0) return Array.Empty<string>();
-        return Forms.TryGetValue(canonical, out var forms) ? forms : new[] { canonical };
+        var forms = _forms;
+        return forms.TryGetValue(canonical, out var found) ? found : new[] { canonical };
     }
 
-    /// <summary>按键的序数排序，供留痕哈希。不改变 <see cref="Canonical"/>。</summary>
+    /// <summary>按键的序数排序，供留痕哈希。含已加载的覆盖，没有覆盖时等于编译表。</summary>
     public static IEnumerable<(string From, string To)> FingerprintPairs()
-        => Map.OrderBy(kv => kv.Key, StringComparer.Ordinal).Select(kv => (kv.Key, kv.Value));
+    {
+        EnsureLoaded();
+        return _live.OrderBy(kv => kv.Key, StringComparer.Ordinal).Select(kv => (kv.Key, kv.Value));
+    }
 
-    /// <summary>是否登记在案（诊断/单测用）。</summary>
+    /// <summary>是否登记在案（诊断/单测用）。含覆盖层。</summary>
     public static bool IsKnown(string? name)
-        => !string.IsNullOrWhiteSpace(name) && Map.ContainsKey(name.Trim());
+    {
+        if (string.IsNullOrWhiteSpace(name)) return false;
+        EnsureLoaded();
+        return _live.ContainsKey(name.Trim());
+    }
+}
+
+/// <summary>覆盖文件的查核结果。拒绝的行不会进生效表。</summary>
+public sealed class AliasOverlayReport
+{
+    public AliasOverlayReport(string path, IReadOnlyList<string> accepted, IReadOnlyList<string> rejected, string? readError = null)
+    {
+        Path = path;
+        Accepted = accepted;
+        Rejected = rejected;
+        ReadError = readError ?? "";
+    }
+
+    public string Path { get; }
+    public IReadOnlyList<string> Accepted { get; }
+    public IReadOnlyList<string> Rejected { get; }
+    public string ReadError { get; }
+    public bool HasRejection => Rejected.Count > 0;
+    public bool HasReadFailure => ReadError.Length > 0;
+
+    public static AliasOverlayReport Absent(string path) => new(path, Array.Empty<string>(), Array.Empty<string>());
+
+    public static AliasOverlayReport ReadFailed(string path, Exception ex)
+        => new(path, Array.Empty<string>(), Array.Empty<string>(), ex.GetType().Name + ": " + ex.Message);
+
+    public override string ToString()
+    {
+        if (HasReadFailure)
+            return $"覆盖 {Path}；读取失败 {ReadError}；未改编译表；采用 无；拒绝 无";
+        var ok = Accepted.Count == 0 ? "无" : string.Join("；", Accepted);
+        var bad = Rejected.Count == 0 ? "无" : string.Join("；", Rejected);
+        return $"覆盖 {Path}；采用 {ok}；拒绝 {bad}";
+    }
 }

@@ -29,6 +29,17 @@ public sealed class NearKickoffRefreshResult
             Message = "没有需要重算的场次"
         };
 
+    public static NearKickoffRefreshResult Unrefreshed(string message)
+        => new()
+        {
+            Stale = 0,
+            Refreshed = false,
+            Saved = 0,
+            Outcome = "unrefreshed",
+            Verdict = "unrefreshed",
+            Message = message
+        };
+
     public static NearKickoffRefreshResult FromSave(int stale, RecommendSaveResult save)
         => new()
         {

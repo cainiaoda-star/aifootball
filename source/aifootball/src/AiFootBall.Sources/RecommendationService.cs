@@ -1,4 +1,5 @@
 using AiFootBall.Core.Models;
+using AiFootBall.Core.Models.Candidate;
 using AiFootBall.Data;
 
 namespace AiFootBall.Sources;
@@ -49,12 +50,15 @@ public sealed class RecommendationService
     private readonly SyncLogRepository? _sync;
     private readonly RecommendSaveHooks? _hooks;
     private readonly MilkModelFitStore? _fitStore;
+    private readonly IMilkRetryStore? _retry;
+    private static readonly AsyncLocal<bool> RetryExecution = new();
 
     public RecommendationService(BettingCardSource cardSource, BettingRepository repo, JcOddsRepository jcOdds,
         HitProbabilityService? hit = null, MilkScanService? milk = null, TicketRepository? tickets = null,
         MilkPickRepository? milkPicks = null, OddsCaptureRepository? oddsCapture = null,
         StandingRepository? standings = null, SyncLogRepository? sync = null,
-        RecommendSaveHooks? hooks = null, MilkModelFitStore? fitStore = null)
+        RecommendSaveHooks? hooks = null, MilkModelFitStore? fitStore = null,
+        IMilkRetryStore? retry = null)
     {
         _cardSource = cardSource;
         _repo = repo;
@@ -68,10 +72,57 @@ public sealed class RecommendationService
         _sync = sync;
         _hooks = hooks;
         _fitStore = fitStore;
+        _retry = retry;
     }
 
     /// <summary>构造点核对用：批次闸依赖 SyncLog；Api/Collector 都必须注入。</summary>
     public bool HasSyncLog => _sync is not null;
+
+    /// <summary>夹具时钟。null 时用 <see cref="DateTime.Now"/>。不访问源站、不连库。</summary>
+    public Func<DateTime>? Clock { get; set; }
+
+    /// <summary>
+    /// 夹具也走进程内 20 分钟重试。生产路径在 hooks 为空时本来就会走。
+    /// 同槽自动重试依赖同进程的下一次保存或 T-60；进程重启会丢失状态；原 cron 单独不能保证重试。
+    /// </summary>
+    public bool HonorSlotRetry { get; set; }
+
+    /// <summary>夹具快照目录。null 时成功/失败快照仍写开发树的 evidence\milk-official，且 hooks 不为空时不写。</summary>
+    public string? SnapshotRoot { get; set; }
+
+    /// <summary>夹具替换采集、源站与 SyncLog。设置后 <see cref="EvaluateMilkBatchGateAsync"/> 不碰仓库、不打源站。</summary>
+    public MilkGateProbe? GateProbe { get; set; }
+
+    /// <summary>外部竞彩名单。设置后过闸后的保存不再调用 RecommendAsync，也不打源站。生产为 null。</summary>
+    public Func<CancellationToken, Task<List<MatchRecommendation>>>? JcBoardSource { get; set; }
+
+    /// <summary>保存已经返回、确认写入之前。生产为 null。抛错表示进程在确认前中断，任务保持 leased。</summary>
+    public Action? BeforeRetryConfirm { get; set; }
+
+    /// <summary>本进程领取者。确认和续租都用它，换进程就是另一个领取者。</summary>
+    public string RetryOwner { get; } = Environment.MachineName + ":" + Environment.ProcessId + ":" + Guid.NewGuid().ToString("N");
+
+    /// <summary>确认没有写上时的真实异常。保存结果本身不改。</summary>
+    public string? LastRetryFault { get; private set; }
+
+    /// <summary>正式保存走到共用编排后的状态。候选关闭时是 blocked:public-save-closed，不会发布。</summary>
+    public string LastJingcaiChainStatus { get; private set; } = "";
+
+    /// <summary>本轮已经备好、交给共用编排的正式输入。候选关闭时只用于决策，不落库。</summary>
+    public IReadOnlyList<JingcaiOfficialSave.Input> PreparedJingcaiInputs { get; private set; } = Array.Empty<JingcaiOfficialSave.Input>();
+
+    /// <summary>
+    /// 夹具替换大奶落库。设置后 <see cref="SaveMilkForFixtureAsync"/> 与过闸后的保存都不访问仓库。
+    /// 发布与否仍经 <see cref="RecommendSaveResult.FromMilkOutcome"/>。
+    /// </summary>
+    public Func<List<MatchRecommendation>?, CancellationToken, Task<MilkSaveOutcome>>? SaveMilkSubstitute { get; set; }
+
+    private DateTime Now() => Clock?.Invoke() ?? DateTime.Now;
+
+    /// <summary>无外网、无生产库的保存入口。未设置替身时就是正式 <c>SaveMilkAsync</c>。</summary>
+    public Task<MilkSaveOutcome> SaveMilkForFixtureAsync(
+        List<MatchRecommendation>? jcRecs, CancellationToken ct = default)
+        => SaveMilkAsync(jcRecs, ct);
 
     /// <summary>采样竞彩四类玩法固定奖金，写入 FbJcOddsHistory 时间序列。</summary>
     public async Task<CollectionResult> SampleJcOddsAsync(CancellationToken ct = default)
@@ -392,7 +443,10 @@ public sealed class RecommendationService
             ? await BdSpAsync(ct)
             : new Dictionary<long, BdMarketOdds>();
 
-        var now = DateTime.Now;
+        // 生产不注入 Clock，开赛和在售仍分别用本机时间与北京时间。
+        // 验收注入 Clock 后，这两处跟保存入口用同一个业务时钟，不再夹进墙钟。
+        var now = Clock is null ? DateTime.Now : Now();
+        var saleAt = Clock is null ? RecommendationSelection.JcSaleHours.Now() : Now();
         var result = new List<MatchRecommendation>();
         foreach (var c in cards)
         {
@@ -404,8 +458,7 @@ public sealed class RecommendationService
                 if (c.MatchTime is not null && c.MatchTime.Value <= now)
                     continue;
                 if (string.Equals(board, Boards.Jc, StringComparison.OrdinalIgnoreCase)
-                    && !RecommendationSelection.JcSaleHours.Sellable(
-                        c.MatchNo, c.MatchTime, RecommendationSelection.JcSaleHours.Now()))
+                    && !RecommendationSelection.JcSaleHours.Sellable(c.MatchNo, c.MatchTime, saleAt))
                     continue;
             }
 
@@ -556,6 +609,9 @@ public sealed class RecommendationService
         if (_hooks?.EvaluateGate is { } eval)
             return await eval(ct);
 
+        if (GateProbe is not null)
+            return await EvaluateProbedGateAsync(GateProbe, ct);
+
         var runAt = DateTime.Now;
         DateTime? cap = null;
         var complete = false;
@@ -572,6 +628,28 @@ public sealed class RecommendationService
         catch (Exception ex)
         {
             captureError = $"{ex.GetType().Name}: {ex.Message}";
+        }
+
+        // 开售后 cap 仍是前一日，且源站已经有竞彩在售场：补写一次再重读。
+        // 09:00 前不打源站。返回 0 场不写 CapturedAt，也不再打第二次。
+        if (captureError is null && MilkJcRecapture.ShouldFetch(runAt, cap))
+        {
+            try
+            {
+                var fetched = await _cardSource.FetchJcDetailedAsync(ct);
+                if (MilkJcRecapture.ShouldWrite(fetched.Records.Count))
+                {
+                    await _repo.UpsertCardsAsync(fetched.Records, ct);
+                    var (batchAt, issues) = await _repo.GetJcCaptureStateAsync(ct);
+                    cap = batchAt;
+                    complete = issues.Count > 0 && issues.All(i => i.Complete);
+                }
+            }
+            catch (OperationCanceledException) { throw; }
+            catch
+            {
+                // 补采失败不改 cap，闸仍按跨日不发布并告警。不循环再打。
+            }
         }
 
         CardsSyncRec? rec = null;
@@ -601,6 +679,89 @@ public sealed class RecommendationService
                     else if (cap is DateTime c2 && prev is null)
                         // 没有更早成功采集：若 cap 不贴近本轮 rec，视为「未被本轮改写」
                         capUnchanged = !MilkBatchGate.TimesClose(c2, row.FinishedAt);
+                }
+            }
+            catch (OperationCanceledException) { throw; }
+            catch (Exception ex)
+            {
+                syncError = $"{ex.GetType().Name}: {ex.Message}";
+            }
+        }
+
+        return MilkBatchGate.Check(new MilkGateInput
+        {
+            RunAt = runAt,
+            Cap = cap,
+            Rec = rec,
+            Complete = complete,
+            CapUnchangedSinceRec = capUnchanged,
+            CaptureError = captureError,
+            SyncError = syncError
+        });
+    }
+
+    private async Task<MilkGateResult> EvaluateProbedGateAsync(MilkGateProbe probe, CancellationToken ct)
+    {
+        var runAt = Now();
+        DateTime? cap = null;
+        var complete = false;
+        string? captureError = null;
+        try
+        {
+            var read = await probe.ReadCapture(ct);
+            cap = read.Cap;
+            complete = read.Complete;
+            captureError = read.Error;
+        }
+        catch (OperationCanceledException) { throw; }
+        catch (Exception ex)
+        {
+            captureError = $"{ex.GetType().Name}: {ex.Message}";
+        }
+
+        if (captureError is null && MilkJcRecapture.ShouldFetch(runAt, cap))
+        {
+            try
+            {
+                if (probe.FetchJc is null)
+                    throw new InvalidOperationException("FetchJc-not-injected");
+                var fetched = await probe.FetchJc(ct);
+                if (MilkJcRecapture.ShouldWrite(fetched.Records.Count))
+                {
+                    if (probe.UpsertJc is not null)
+                        await probe.UpsertJc(fetched.Records, ct);
+                    var again = await probe.ReadCapture(ct);
+                    cap = again.Cap;
+                    complete = again.Complete;
+                }
+            }
+            catch (OperationCanceledException) { throw; }
+            catch
+            {
+                // 补采失败不改 cap，不循环再打。
+            }
+        }
+
+        CardsSyncRec? rec = null;
+        var capUnchanged = false;
+        string? syncError = null;
+        if (probe.ReadSync is null)
+        {
+            syncError = "SyncLogRepository-not-injected";
+        }
+        else
+        {
+            try
+            {
+                var sync = await probe.ReadSync(ct);
+                rec = sync.Rec;
+                syncError = sync.Error;
+                if (rec is not null && string.IsNullOrWhiteSpace(syncError))
+                {
+                    if (cap is DateTime c && sync.PreviousFinishedAt is DateTime p)
+                        capUnchanged = MilkBatchGate.TimesClose(c, p);
+                    else if (cap is DateTime c2 && sync.PreviousFinishedAt is null)
+                        capUnchanged = !MilkBatchGate.TimesClose(c2, rec.FinishedAt);
                 }
             }
             catch (OperationCanceledException) { throw; }
@@ -693,7 +854,26 @@ public sealed class RecommendationService
     /// ★ <see cref="RecommendSaveResult.Published"/> 只认 <see cref="SaveMilkAsync"/> 真实落库结论。</summary>
     public async Task<RecommendSaveResult> RecommendAllAndSaveAsync(CancellationToken ct = default)
     {
-        var salesDate = DateTime.Today;
+        var now = Now();
+        var salesDate = Clock is null ? DateTime.Today : now.Date;
+        if (_retry is not null)
+        {
+            var held = await HoldForPersistentRetry(now, salesDate, ct);
+            if (held is not null) return held;
+        }
+        else if (_hooks is null || HonorSlotRetry)
+        {
+            var retry = MilkSlotRetryStore.Decide(now);
+            if (retry is MilkSlotRetry.Decision.Wait or MilkSlotRetry.Decision.StopUnrefreshed)
+            {
+                var held = RecommendSaveResult.Unrefreshed(MilkSlotRetry.Message(retry));
+                await TryWriteOfficialSnapshot(held, salesDate);
+                return held;
+            }
+            if (retry == MilkSlotRetry.Decision.Retry)
+                MilkSlotRetryStore.MarkRetryStarted(now);
+        }
+
         var (boardStatus, boardStatusError) = await TryReadBoardStatusAsync(salesDate, ct);
         var priorPublishedAt = boardStatus?.PublishedAt;
 
@@ -701,7 +881,9 @@ public sealed class RecommendationService
         if (gate.Band != MilkGateBand.Allow)
         {
             await RecordGateRejectionAsync(gate, ct);
-            return RecommendSaveResult.FromGate(gate, priorPublishedAt, boardStatusError);
+            var blocked = RecommendSaveResult.FromGate(gate, priorPublishedAt, boardStatusError);
+            await TryWriteOfficialSnapshot(blocked, salesDate);
+            return blocked;
         }
 
         // 替身仍返回 MilkSaveOutcome，入口必须走 FromMilkOutcome（不得直接宣称 Published）
@@ -709,6 +891,16 @@ public sealed class RecommendationService
         {
             var (hookBoards, hookMilk) = await afterGate(ct);
             return RecommendSaveResult.FromMilkOutcome(hookMilk, hookBoards, priorPublishedAt, boardStatusError);
+        }
+
+        if (SaveMilkSubstitute is not null)
+        {
+            var lostLease = await EnsureRetryLeaseAsync(now, salesDate, ct);
+            if (lostLease is not null) return lostLease;
+            var fixtureMilk = await SaveMilkAsync(null, ct);
+            var savedFromFixture = RecommendSaveResult.FromMilkOutcome(
+                fixtureMilk, new Dictionary<string, List<MatchRecommendation>>(), priorPublishedAt, boardStatusError);
+            return await NoteMilkFailure(now, salesDate, savedFromFixture, ct);
         }
 
         var all = new Dictionary<string, List<MatchRecommendation>>();
@@ -722,7 +914,9 @@ public sealed class RecommendationService
 
         foreach (var board in new[] { Boards.Jc })
         {
-            var recs = await RecommendAsync(board, null, ct);
+            var recs = JcBoardSource is not null
+                ? await JcBoardSource(ct)
+                : await RecommendAsync(board, null, ct);
             raw[board] = recs;
             foreach (var r in recs)
                 if (r.RecHandicap is char pick && r.MatchNo is not null)
@@ -793,24 +987,198 @@ public sealed class RecommendationService
 
         await _repo.SaveRecommendationsAsync(toSave, ct);
 
-        // 大奶推荐与出票：Published 只认 SaveMilk 回传
+        var lost = await EnsureRetryLeaseAsync(now, salesDate, ct);
+        if (lost is not null) return lost;
+
+        // 旧算法仍由上面的 ForDisplay 与 SaveRecommendationsAsync、以及 SaveMilkAsync 落库。
+        // 那是观察榜，本轮不删。新链只接收 SaveMilkAsync 备好的全档盘口，
+        // 交给同一个 Execute。候选关闭时 Execute 只给出选项，不提交，所以不会和旧算法双写。
         var milk = await SaveMilkAsync(raw.GetValueOrDefault(Boards.Jc), ct);
-        return RecommendSaveResult.FromMilkOutcome(milk, all, priorPublishedAt, boardStatusError);
+        LastJingcaiChainStatus = await JingcaiOfficialSave.RunPrepared(
+            PreparedJingcaiInputs, JingcaiClosedBoard.Instance, ct);
+        var saved = RecommendSaveResult.FromMilkOutcome(milk, all, priorPublishedAt, boardStatusError);
+        return await NoteMilkFailure(now, salesDate, saved, ct);
     }
 
     /// <summary>
-    /// T−60min 重算：只对「马上要开赛、但最后一版数据还早于赛前 60 分钟」的场次重算一遍。
+    /// 独立检查入口。不依赖 T-60 有场，也不依赖下一次固定保存。
+    /// 数据库不可用时返回未刷新，不改用进程内字典。
+    /// </summary>
+    public async Task<RecommendSaveResult> RunDueRetryAsync(CancellationToken ct = default)
+    {
+        LastRetryFault = null;
+        if (_retry is null)
+            return RecommendSaveResult.Unrefreshed(MilkRetryRules.NotInjected);
+        var now = Now();
+        var sales = now.Date;
+        var slot = MilkBatchGate.SlotOf(now);
+        try
+        {
+            await _retry.CloseFinishedAsync(now, slot, ct);
+            var until = now.Add(MilkRetryRules.Lease);
+            var claimed = await _retry.ClaimAsync(now, sales, slot, RetryOwner, until, ct)
+                ?? await _retry.RecoverExpiredLeaseAsync(now, sales, slot, RetryOwner, until, ct);
+            if (claimed is null)
+                return RecommendSaveResult.Unrefreshed(MilkRetryRules.NoneDue);
+            RecommendSaveResult save;
+            RetryExecution.Value = true;
+            try
+            {
+                save = await RecommendAllAndSaveAsync(ct);
+            }
+            finally
+            {
+                RetryExecution.Value = false;
+            }
+            if (save.Message == MilkRetryRules.LeaseLost
+                || save.Message.StartsWith(MilkRetryRules.UnavailablePrefix, StringComparison.Ordinal))
+                return save;
+            try
+            {
+                BeforeRetryConfirm?.Invoke();
+                var note = save.Published
+                    ? "重试保存成功"
+                    : (string.IsNullOrWhiteSpace(save.Message) ? save.Outcome : save.Message);
+                await _retry.ConfirmAsync(claimed.TaskId, RetryOwner, Now(), save.Published, save.RunId, Truncate(note), ct);
+                return save;
+            }
+            catch (OperationCanceledException) { throw; }
+            catch (Exception ex)
+            {
+                LastRetryFault = ex.GetType().Name + ": " + ex.Message;
+                return save;
+            }
+        }
+        catch (OperationCanceledException) { throw; }
+        catch (Exception ex)
+        {
+            return RecommendSaveResult.Unrefreshed(MilkRetryRules.Unavailable(ex));
+        }
+    }
+
+    private async Task<RecommendSaveResult?> HoldForPersistentRetry(
+        DateTime now, DateTime salesDate, CancellationToken ct)
+    {
+        try
+        {
+            var row = await _retry!.GetAsync(salesDate, MilkBatchGate.SlotOf(now), ct);
+            if (row is null) return null;
+            if (row.Status == MilkRetryRules.Pending && now < row.NotBefore)
+                return await Hold(salesDate, MilkSlotRetry.Message(MilkSlotRetry.Decision.Wait));
+            if (row.Status == MilkRetryRules.Pending)
+                return await Hold(salesDate, MilkRetryRules.DueNotClaimed);
+            if (row.Status == MilkRetryRules.Leased)
+            {
+                if (RetryExecution.Value && string.Equals(row.Owner, RetryOwner, StringComparison.Ordinal))
+                    return null;
+                return await Hold(salesDate, MilkRetryRules.ClaimedByOther);
+            }
+            if (row.Status == MilkRetryRules.Stopped)
+                return await Hold(salesDate, MilkSlotRetry.Message(MilkSlotRetry.Decision.StopUnrefreshed));
+            return null;
+        }
+        catch (OperationCanceledException) { throw; }
+        catch (Exception ex)
+        {
+            return await Hold(salesDate, MilkRetryRules.Unavailable(ex));
+        }
+    }
+
+    private async Task<RecommendSaveResult?> EnsureRetryLeaseAsync(
+        DateTime now, DateTime salesDate, CancellationToken ct)
+    {
+        if (_retry is null || !RetryExecution.Value) return null;
+        try
+        {
+            var held = await _retry.TouchLeaseAsync(
+                salesDate, MilkBatchGate.SlotOf(now), RetryOwner, now, now.Add(MilkRetryRules.Lease), ct);
+            if (held) return null;
+            return await Hold(salesDate, MilkRetryRules.LeaseLost);
+        }
+        catch (OperationCanceledException) { throw; }
+        catch (Exception ex)
+        {
+            return await Hold(salesDate, MilkRetryRules.Unavailable(ex));
+        }
+    }
+
+    private async Task<RecommendSaveResult> NoteMilkFailure(
+        DateTime now, DateTime salesDate, RecommendSaveResult saved, CancellationToken ct)
+    {
+        if (!MilkRetryRules.IsRetryable(saved.Outcome)) return saved;
+        if (_retry is not null)
+        {
+            try
+            {
+                await _retry.RecordFailureAsync(new MilkRetryFailure(
+                    salesDate, MilkBatchGate.SlotOf(now), saved.RunId, now), ct);
+                return saved;
+            }
+            catch (OperationCanceledException) { throw; }
+            catch (Exception ex)
+            {
+                return new RecommendSaveResult
+                {
+                    Published = false,
+                    Outcome = saved.Outcome,
+                    Verdict = saved.Verdict,
+                    Message = saved.Message + " " + MilkRetryRules.Unavailable(ex),
+                    RunId = saved.RunId,
+                    Written = saved.Written,
+                    Voided = saved.Voided,
+                    Skipped = saved.Skipped,
+                    Unused = saved.Unused,
+                    Boards = saved.Boards,
+                    BoardPublishedAt = saved.BoardPublishedAt,
+                    BoardStatusError = saved.BoardStatusError
+                };
+            }
+        }
+        if (_hooks is null || HonorSlotRetry)
+            MilkSlotRetryStore.RecordFailure(now);
+        return saved;
+    }
+
+    private async Task<RecommendSaveResult> Hold(DateTime salesDate, string message)
+    {
+        var held = RecommendSaveResult.Unrefreshed(message);
+        try { await TryWriteOfficialSnapshot(held, salesDate); }
+        catch (OperationCanceledException) { throw; }
+        catch { /* 快照失败不把库故障说成发布成功 */ }
+        return held;
+    }
+
+    private static string Truncate(string note)
+        => note.Length <= 400 ? note : note[..400];
+
+    /// <summary>
+    /// T−60min 重算。数据源是仍在售的竞彩场，不是 dbo.Recommendation。
     ///
     /// 固定保存时点（08:40 / 11:40 / 16:40 / 20:40 + 停售前 8 分钟的终版：工作日 21:50、周末 22:50）都是全量重算，
-    /// 20:40 那次对当晚早些时候开赛的比赛可能已经晚了。规则文本说的是「终盘」，实际用的是早盘价。
-    ///
-    /// 返回结构化结果（含 Outcome/Verdict）；调度层按 gate-skip / reject / milk-* 分别记账，
-    /// 不得把非发布一律压成 false 后记 FAILED。
+    /// 20:40 那次对当晚早些时候开赛的比赛可能已经晚了。
+    /// 18:00 开赛的 55–85 分钟窗口大约是 16:35–17:05。17:40 不在这个窗口里。
+    /// 18:00 前的补档靠以后单独批准的 17:40，不靠本作业。临场作业启用，不等于 18:00 前一定会出大奶。
+    /// 保存仍过 MilkBatchGate，并且同一出榜槽核对失败最多重试一次。
     /// </summary>
     public async Task<NearKickoffRefreshResult> RefreshNearKickoffAsync(CancellationToken ct = default)
     {
+        if (_retry is not null)
+        {
+            // 持久化重试已注入时，T-60 只按临场场次进入保存，不因 Decision.Retry 进入保存。
+            var due = await _repo.CountNearKickoffStaleAsync(ct: ct);
+            if (due <= 0) return NearKickoffRefreshResult.Idle();
+            var persisted = await RecommendAllAndSaveAsync(ct);
+            return NearKickoffRefreshResult.FromSave(due, persisted);
+        }
+        var now = DateTime.Now;
+        var decision = MilkSlotRetryStore.Decide(now);
         var stale = await _repo.CountNearKickoffStaleAsync(ct: ct);
-        if (stale <= 0) return NearKickoffRefreshResult.Idle();
+        if (!NearKickoffWindow.ShouldEnterSave(decision, stale))
+        {
+            if (decision is MilkSlotRetry.Decision.Wait or MilkSlotRetry.Decision.StopUnrefreshed)
+                return NearKickoffRefreshResult.Unrefreshed(MilkSlotRetry.Message(decision));
+            return NearKickoffRefreshResult.Idle();
+        }
 
         var save = await RecommendAllAndSaveAsync(ct);
         return NearKickoffRefreshResult.FromSave(stale, save);
@@ -1072,6 +1440,9 @@ public sealed class RecommendationService
     /// <summary>大奶落库；返回真实 published/skipped/failed（含 RunId）。</summary>
     internal async Task<MilkSaveOutcome> SaveMilkAsync(List<MatchRecommendation>? jcRecs, CancellationToken ct)
     {
+        if (SaveMilkSubstitute is { } substitute)
+            return await substitute(jcRecs, ct);
+
         if (_milkPicks is null || _tickets is null)
             return MilkSaveOutcome.NotConfigured();
 
@@ -1085,7 +1456,7 @@ public sealed class RecommendationService
         // 口径与稳胆一致：**期号说了算**（见 SteadyPickRules.SalesDate）。
         // 「周三005」开球在 11-12 03:00，属于 11-11 那一期，不该记在 11-10 名下。
         // 分组之后，每一期只删自己那天，不同期互不覆盖。
-        var today = DateTime.Today;
+        var today = Now().Date;
 
         // ★ 2026-11-13 第二轮：**「全部被过滤」与「采集失败」必须分开**（用户当天指出）。
         //
@@ -1109,8 +1480,9 @@ public sealed class RecommendationService
         // 之前只把它写进 `FbMilkRun.StartedAt` 和源快照，引擎仍取「此刻最新价」：
         // 采样在 runAt 之后又落一行时，账本核对的是 08:40 的清单、票是用 08:52 的价算的，
         // 两条链路对不上还都自称有依据。现在 `asOf: runAt` 让两边看同一份采样。
-        var runAt = DateTime.Now;
+        var runAt = Now();
         var build = await RecommendMilkWithGateAsync(jcRecs, ct, asOf: runAt);
+        BeforeQuarantine?.Invoke(build);
 
         // ★ 采集状态（2026-11-13 第三轮）：`RawMatches > 0` 只证明「拿到了一些场次」。
         // 部分采集会让 `GetCardsAsync` 的工作集凭空缩小（其余行停在上一批的 CapturedAt），
@@ -1139,6 +1511,14 @@ public sealed class RecommendationService
                          ?? build.ProbSnapshots.FirstOrDefault()?.ModelVersion,
             Capture = capture
         };
+        PreparedJingcaiInputs = JingcaiOfficialSave.FromMarket(
+            build.ProbSnapshots,
+            (jcRecs ?? new List<MatchRecommendation>())
+                .Where(r => r.MatchId is > 0)
+                .Select(r => new JingcaiOfficialSave.MarketMatch(
+                    r.MatchId!.Value, r.MatchNo ?? "", r.MatchTime ?? default, r.Handicap))
+                .ToList(),
+            runAt, run.RunId, run.VersionTag ?? "", DecisionDelivery.ApprovedEvidence);
 
         // ★ 源侧快照（2026-11-14 第七轮）：本轮的「应该算哪些场」由**源侧**给出，不是引擎的输入凭证。
         //
@@ -1152,7 +1532,7 @@ public sealed class RecommendationService
         string? sourceError = null;
         try
         {
-            var beijing = RecommendationSelection.JcSaleHours.Now();
+            var beijing = Clock is null ? RecommendationSelection.JcSaleHours.Now() : Now();
             // `runAt` 就是下面写进 `FbMilkRun.StartedAt` 的那个时刻，源快照按它截止
             // （2026-11-14 第八轮）：不加这个边界，下一轮或事后补采的赔率会补进上一轮的「应有场次」，
             // 于是「那一轮到底该有几场」永远无法复现。
@@ -1177,6 +1557,9 @@ public sealed class RecommendationService
         // 必须发生在组计划之前，否则缺档场的注会先写进榜。
         if (sourceError is null)
             MilkSourceSlate.ParkIncompleteBooks(build, source);
+        var quarantine = MilkRoundQuarantine.Apply(build);
+        var droppedPicks = quarantine.Dropped;
+        var noPublishable = quarantine.NoPublishable;
         var plan = MilkBoardPlan.Create(run, build.Picks, today);
 
         // ★ 顺序（2026-11-13 第三轮，用户明确要求）：先落 running 头 → 再写四类数据 →
@@ -1224,7 +1607,7 @@ public sealed class RecommendationService
                 await _milkPicks.LogAsync("milk:picks", "OK", pickRows,
                     $"[{run.RunId}] {plan.Reason}"
                     + $"，受注日 {string.Join(",", plan.Writes.Select(w => w.SalesDate.ToString("MM-dd")))}"
-                    + $"；本轮写库 {pickRows} 行（旧轮的行保留，榜面只显示本轮）",
+                    + $"；本轮写库 {pickRows} 行（核对通过前不是官方票）",
                     CancellationToken.None);
             }
             catch (OperationCanceledException) { throw; }
@@ -1363,7 +1746,20 @@ public sealed class RecommendationService
                     }
                 }
 
-                var publishedAt = DateTime.Now;
+                if (noPublishable)
+                {
+                    ledgerOk = false;
+                    ledgerDetail = "本轮未刷新：单场隔离后没有可发布场次";
+                }
+                else if (quarantine.RunFatal && ledgerOk)
+                {
+                    ledgerOk = false;
+                    ledgerDetail = string.IsNullOrWhiteSpace(quarantine.FatalDetail)
+                        ? "本轮未刷新：账本级核对失败"
+                        : quarantine.FatalDetail;
+                }
+
+                var publishedAt = Now();
                 outcome = MilkSaveDecision.Conclude(
                     plan, run.RunId, steps,
                     build.Inputs.Count, snapRows, pickRows,
@@ -1439,8 +1835,68 @@ public sealed class RecommendationService
                 await _tickets.UpsertAsync(draft, ct);
         }
 
-        return outcome ?? MilkSaveOutcome.Fail("轮次未开始或未得出结论", run.RunId,
+        var finalOutcome = outcome ?? MilkSaveOutcome.Fail("轮次未开始或未得出结论", run.RunId,
             plan.Mode.ToString().ToLowerInvariant());
+        var published = finalOutcome.Kind == MilkSaveKind.Published;
+        finalOutcome = finalOutcome.WithTally(
+            written: pickRows,
+            voided: 0,
+            skipped: droppedPicks,
+            unused: published ? 0 : pickRows);
+        await TryWriteMilkSnapshotAsync(finalOutcome, today, run.RunId);
+        return finalOutcome;
+    }
+
+    private async Task TryWriteMilkSnapshotAsync(MilkSaveOutcome outcome, DateTime pickDate, string? runId)
+    {
+        if (_hooks is not null && string.IsNullOrEmpty(SnapshotRoot)) return;
+        try
+        {
+            var root = string.IsNullOrEmpty(SnapshotRoot) ? MilkOfficialSnapshot.DefaultRoot() : SnapshotRoot;
+            if (outcome.Published && !string.IsNullOrWhiteSpace(runId))
+                MilkOfficialSnapshot.WritePublished(root, pickDate, runId, await OfficialFaceAsync(pickDate, runId));
+            else
+                MilkOfficialSnapshot.WriteUnrefreshed(
+                    root, pickDate, runId, outcome.Reason,
+                    outcome.Written, outcome.Voided, outcome.Skipped, outcome.Unused);
+        }
+        catch
+        {
+            // 快照写失败不改已经做出的发布结论。
+        }
+    }
+
+    private async Task TryWriteOfficialSnapshot(RecommendSaveResult save, DateTime pickDate)
+    {
+        if (_hooks is not null && string.IsNullOrEmpty(SnapshotRoot)) return;
+        try
+        {
+            var root = string.IsNullOrEmpty(SnapshotRoot) ? MilkOfficialSnapshot.DefaultRoot() : SnapshotRoot;
+            if (save.Published && !string.IsNullOrWhiteSpace(save.RunId))
+                MilkOfficialSnapshot.WritePublished(root, pickDate, save.RunId, await OfficialFaceAsync(pickDate, save.RunId));
+            else
+                MilkOfficialSnapshot.WriteUnrefreshed(
+                    root, pickDate, save.RunId, save.Message,
+                    save.Written, save.Voided, save.Skipped, save.Unused);
+        }
+        catch
+        {
+        }
+    }
+
+    /// <summary>
+    /// 官方票只抄这一轮已经提交的 FbMilkPick。
+    /// Odds 列是 decimal(8,2)，内存里的 3 位赔率不能直接当票面。
+    /// 官方 json 里的数值只有赔率；队名和选项名也用落库后的值。
+    /// </summary>
+    private async Task<List<MilkPick>> OfficialFaceAsync(DateTime pickDate, string runId)
+    {
+        if (_milkPicks is null)
+            throw new InvalidOperationException("已发布但没有注单仓库，不用内存赔率写官方快照。");
+        var stored = await _milkPicks.GetOfficialFaceAsync(pickDate, runId, CancellationToken.None);
+        if (stored.Count == 0)
+            throw new InvalidOperationException("已发布轮没有读到持久化票面，不用内存赔率写 official.json。");
+        return stored;
     }
 
     /// <summary>
@@ -1459,13 +1915,20 @@ public sealed class RecommendationService
     /// 第七轮补的两道判据（都是 11-14 验收暴露出来的）：
     ///   · <see cref="MilkSourceSlate"/>：源侧每一场必须有凭证或带证据的拒绝记录；
     ///     算过的场次还要过「采样不超龄」与「源侧每一档都进了计算」两道；
-    ///   · <see cref="MilkProbScale"/>：每个玩法每列概率合计必须是 100%（BF 小数当百分数即在此拦下）。
+    ///   · <see cref="MilkProbScale"/>：纯模型列和混合列在整组有值时合计 100（容差 0.05）。
+    ///     MarketPct 不要求合计等于 100。带 MatchId 的不归一只停该场。
     ///
-    /// 核对失败一律判 failed（不发布）：这几张表的行数完全由本轮输入决定，
-    /// 「少写一半」与「写坏了」在榜面上的表现一模一样——都是榜上少了几注。
+    /// 账本对不上、没有 MatchId 的致命问题，整轮不发布。
+    /// 单场隔离后一注不剩，也不得发成 0 注成功榜。
     /// </summary>
     /// <summary>测试在快照已经取到、结果尚未抄编号时换缓存。生产为 null。</summary>
     internal Action? AfterMilkSnapshotCaptured { get; set; }
+
+    /// <summary>
+    /// 验收工具在真实构建之后、单场隔离之前调整合成场的存档。
+    /// 生产 API 不设置，保持 null。不替换 <see cref="SaveMilkAsync"/>，也不改隔离规则。
+    /// </summary>
+    public Action<MilkBuildResult>? BeforeQuarantine { get; set; }
 
     /// <summary>测试替掉赔率读取。生产为 null，走仓库。</summary>
     internal Func<IReadOnlyList<long>, CancellationToken, DateTime?, Task<List<JcOddsHistoryPoint>>>? OddsReader { get; set; }
@@ -1577,7 +2040,7 @@ public sealed class RecommendationService
 
         // 概率单位/归一（2026-11-14）：BF 曾把 0~1 的小数写进「%」列，
         // 逐场合计 1.00 对 99.95，任何按这张表算的汇总都会差 100 倍。
-        pre.AddRange(MilkProbScale.Verify(build.ProbSnapshots));
+        pre.AddRange(MilkLedgerIsolation.Blocking(MilkProbScale.Verify(build.ProbSnapshots)));
 
         return MilkRunLedger.Verify(
             new[]

@@ -7,7 +7,7 @@ namespace AiFootBall.Tests;
 /// <summary>
 /// 2026-11-16：半全场不再卡赔率区间，比分重新出票。
 /// 「能中」的定义（概率门槛、期望、基线 EV）保持原样。
-/// 总进球 4~10、不发 5 球，让球只发让平，这三件事也锁在这里。
+/// 总进球八档候选 0、1、2、3、4、5、6、7+（7 为 7 球及以上），不卡赔率区间。让球仍只发让平。
 /// </summary>
 public class MilkBandAndScoreTests
 {
@@ -178,8 +178,8 @@ public class MilkBandAndScoreTests
             {
                 [1] = new()
                 {
+                    Pt(1, JcPlayTypes.Jq, "2", 5.0m),
                     Pt(1, JcPlayTypes.Jq, "3", 3.45m),
-                    Pt(1, JcPlayTypes.Jq, "3", 5.0m),
                     Pt(1, JcPlayTypes.Jq, "5", 6.0m),
                     Pt(1, JcPlayTypes.Jq, "6", 11m),
                     Pt(1, JcPlayTypes.Nspf, "3", 4.5m),
@@ -193,14 +193,54 @@ public class MilkBandAndScoreTests
             StrongHome());
 
         var jq = picks.Where(p => p.PlayType == JcPlayTypes.Jq).Select(p => (p.OptionCode, p.Odds)).ToList();
-        Assert.Contains(("3", 5.0m), jq);
-        Assert.DoesNotContain(jq, p => p.Odds == 3.45m);
-        Assert.DoesNotContain(jq, p => p.OptionCode == "5");
-        Assert.DoesNotContain(jq, p => p.Odds == 11m);
+        Assert.NotEmpty(jq);
+        Assert.Contains(("2", 5.0m), jq);
+        Assert.All(jq, p => Assert.True(MilkPickEngine.IsGoalCandidate(p.OptionCode)));
+        Assert.True(MilkPickEngine.IsGoalCandidate("2"));
+        Assert.True(MilkPickEngine.IsGoalCandidate("5"));
+        Assert.Equal("jq=0/1/2/3/4/5/6/7+", MilkPickEngine.GoalCandidateRule);
 
         var nspf = picks.Where(p => p.PlayType == JcPlayTypes.Nspf).ToList();
         Assert.DoesNotContain(nspf, p => p.OptionCode is "3" or "0");
         Assert.All(nspf, p => Assert.Equal("1", p.OptionCode));
+    }
+
+    [Fact]
+    public void Goal_candidate_covers_all_eight_bins_and_no_longer_rejects_two_by_bin()
+    {
+        Assert.Equal(new[] { "0", "1", "2", "3", "4", "5", "6", "7" }, MilkPickEngine.GoalCandidateCodes);
+        Assert.Equal("jq=0/1/2/3/4/5/6/7+", MilkPickEngine.GoalCandidateRule);
+        foreach (var code in MilkPickEngine.GoalCandidateCodes)
+            Assert.True(MilkPickEngine.IsGoalCandidate(code));
+        Assert.False(MilkPickEngine.IsGoalCandidate("8"));
+        Assert.False(MilkPickEngine.IsGoalCandidate(""));
+
+        var picks = MilkPickEngine.Build(
+            new List<MatchRecommendation> { Rec(2) },
+            new Dictionary<long, List<JcOddsHistoryPoint>>
+            {
+                [2] = new List<JcOddsHistoryPoint>
+                {
+                    Pt(2, JcPlayTypes.Jq, "0", 12m),
+                    Pt(2, JcPlayTypes.Jq, "1", 8m),
+                    Pt(2, JcPlayTypes.Jq, "2", 4.2m),
+                    Pt(2, JcPlayTypes.Jq, "3", 3.8m),
+                    Pt(2, JcPlayTypes.Jq, "4", 5.5m),
+                    Pt(2, JcPlayTypes.Jq, "5", 7.5m),
+                    Pt(2, JcPlayTypes.Jq, "6", 11m),
+                    Pt(2, JcPlayTypes.Jq, "7", 15m),
+                    Pt(2, JcPlayTypes.Spf, "3", 1.40m),
+                    Pt(2, JcPlayTypes.Spf, "1", 4.20m),
+                    Pt(2, JcPlayTypes.Spf, "0", 7.00m)
+                }
+            },
+            StrongHome());
+
+        var jqCodes = picks.Where(p => p.PlayType == JcPlayTypes.Jq).Select(p => p.OptionCode).ToHashSet(StringComparer.Ordinal);
+        Assert.DoesNotContain("8", jqCodes);
+        Assert.True(MilkPickEngine.IsGoalCandidate("2"), "2 球不再因档位被拒绝");
+        foreach (var published in jqCodes)
+            Assert.True(MilkPickEngine.IsGoalCandidate(published));
     }
 
     private static MatchRecommendation Nations(long id, string league = "欧国联") => new()
@@ -286,8 +326,8 @@ public class MilkBandAndScoreTests
                 [1] = new()
                 {
                     Pt(1, JcPlayTypes.Bq, "3-3", 3.50m),
+                    Pt(1, JcPlayTypes.Jq, "2", 5.0m),
                     Pt(1, JcPlayTypes.Jq, "3", 3.45m),
-                    Pt(1, JcPlayTypes.Jq, "3", 5.0m),
                     Pt(1, JcPlayTypes.Jq, "5", 6.0m),
                     Pt(1, JcPlayTypes.Jq, "6", 11m),
                     Pt(1, JcPlayTypes.Nspf, "3", 4.5m),
@@ -299,10 +339,9 @@ public class MilkBandAndScoreTests
 
         Assert.Contains(picks, p => p.PlayType == JcPlayTypes.Bq && p.OptionCode == "3-3");
         var jq = picks.Where(p => p.PlayType == JcPlayTypes.Jq).Select(p => (p.OptionCode, p.Odds)).ToList();
-        Assert.Contains(("3", 5.0m), jq);
-        Assert.DoesNotContain(jq, p => p.Odds == 3.45m);
-        Assert.DoesNotContain(jq, p => p.OptionCode == "5");
-        Assert.DoesNotContain(jq, p => p.Odds == 11m);
+        Assert.NotEmpty(jq);
+        Assert.Contains(("2", 5.0m), jq);
+        Assert.All(jq, p => Assert.True(MilkPickEngine.IsGoalCandidate(p.OptionCode)));
         Assert.DoesNotContain(picks, p => p.PlayType == JcPlayTypes.Nspf && p.OptionCode is "3" or "0");
     }
 }

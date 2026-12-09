@@ -1,4 +1,5 @@
 using AiFootBall.Core.Models;
+using AiFootBall.Sources;
 using Xunit;
 
 namespace AiFootBall.Tests;
@@ -203,7 +204,32 @@ public class MilkBatchGateTests
         Assert.Equal(MilkGateBand.Skip, r.Band);
         Assert.Equal("cross-day-skip", r.Verdict);
         Assert.False(r.Published);
-        Assert.False(r.Alerts);
+        Assert.True(r.Alerts);
+        Assert.Contains("本轮未刷新：开售前无竞彩批次", r.FailReason);
+    }
+
+    [Fact]
+    public void CrossDay_After_Open_Alerts_And_Does_Not_Publish()
+    {
+        var cap = new DateTime(2026, 11, 13, 20, 31, 0);
+        var rec = Daily(cap, 20, "受注场次：竞彩 12 / 北单 5 / 胜负彩 3");
+        var r = MilkBatchGate.Check(new MilkGateInput
+        {
+            RunAt = Day(9, 20),
+            Cap = cap,
+            Rec = rec,
+            Complete = true
+        });
+        Assert.Equal(MilkGateBand.Skip, r.Band);
+        Assert.False(r.Published);
+        Assert.True(r.Alerts);
+        Assert.Contains("本轮未刷新：开售后仍无当日竞彩批次", r.FailReason);
+    }
+
+    [Fact]
+    public void SaleOpen_Matches_JcSaleHours()
+    {
+        Assert.Equal(RecommendationSelection.JcSaleHours.Open, MilkBatchGate.SaleOpen);
     }
 
     [Fact]

@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using AiFootBall.Core.Models;
 using AiFootBall.Core.Options;
 using AiFootBall.Data;
 using NCrontab;
@@ -113,6 +114,7 @@ public sealed class JobScheduler
         ["odds-backfill"] = TimeSpan.FromMinutes(90),
         ["save-recommendations"] = TimeSpan.FromMinutes(30),
         ["refresh-near-kickoff"] = TimeSpan.FromMinutes(30),
+        ["milk-retry-check"] = TimeSpan.FromMinutes(30),
         ["turn-guard"] = TimeSpan.FromMinutes(10),
         ["recommend-evidence"] = TimeSpan.FromMinutes(20),
         ["daily-review"] = TimeSpan.FromMinutes(20),
@@ -340,9 +342,16 @@ public sealed class JobScheduler
                     // 真正取消还堵在通道里/执行中的那一份，否则下面那句「本次未真正执行」是假的
                     try { entry.Pending?.Cancel(); } catch (ObjectDisposedException) { }
                     entry.LastStatus = "STUCK";
-                    entry.LastMessage = executing
-                        ? $"执行超过 {limit.TotalMinutes:0} 分钟未返回，已强制释放运行标志"
-                        : $"排队超过 {limit.TotalMinutes:0} 分钟仍未轮到执行，已取消本次排队";
+                    var startedAt = since.Value;
+                    var slot = MilkBatchGate.SlotOf(startedAt);
+                    entry.LastMessage = (executing ? "[hung] " : "[queued] ")
+                        + "作业=" + entry.Job.Name
+                        + "；来源=" + entry.Job.Type
+                        + "；出榜槽=" + slot.ToString("yyyy-MM-dd HH:mm")
+                        + "；耗时=" + ((int)elapsed.TotalSeconds) + "秒；"
+                        + (executing
+                            ? "原因=执行中超过上限未返回，已强制释放运行标志；没有跳过队名核对，没有发榜"
+                            : "原因=排队仍未轮到执行，已取消本次排队；通道拥堵，不是队名核对失败");
                     entry.Next = entry.Schedule.GetNextOccurrence(now);
                     reclaimed.Add(executing
                         ? $"{entry.Job.Name}（执行卡住 {elapsed.TotalMinutes:0} 分钟）"
@@ -387,11 +396,17 @@ public sealed class JobScheduler
                     // 所以自检只能在 SQL 里按 ASCII 标记筛，不能按中文文案筛。
                     // 有了标记才能回答那个关键问题：这一夜到底有几个作业是真卡死，
                     // 又有几个纯粹是通道拥堵的噪音。两者处置完全不同。
+                    var startedAt = DateTime.Now - elapsed;
+                    var slot = MilkBatchGate.SlotOf(startedAt);
                     await _sync.WriteAsync($"job:{name}", type, "STUCK", 0,
                         (executing ? "[hung] " : "[queued] ")
+                        + "作业=" + name
+                        + "；来源=" + type
+                        + "；出榜槽=" + slot.ToString("yyyy-MM-dd HH:mm")
+                        + "；耗时=" + ((int)elapsed.TotalSeconds) + "秒；"
                         + (executing
-                            ? $"执行中超过上限 {elapsed.TotalMinutes:0} 分钟未返回，已强制释放（可能仍在后台跑，需查该作业是否有不可取消的调用）"
-                            : $"排队 {elapsed.TotalMinutes:0} 分钟仍未轮到执行，已取消本次排队（通道拥堵，非作业本身问题）"),
+                            ? "原因=执行中超过上限未返回，已强制释放（可能仍在后台跑，需查该作业是否有不可取消的调用）；没有跳过队名核对，没有发榜"
+                            : "原因=排队仍未轮到执行，已取消本次排队；通道拥堵，不是队名核对失败"),
                         logCts.Token,
                         // 被强制释放时 Running 已清，用「现在 - 已过去多久」反推起点。
                         startedAt: DateTime.Now - elapsed);
@@ -655,23 +670,27 @@ public sealed class JobScheduler
         }
         catch (OperationCanceledException) when (runCts.IsCancellationRequested)
         {
+            var started = entry.RunningSince ?? DateTime.Now;
+            var fault = JobFaultLog.Timeout(job.Name, job.Type, started, limit, DateTime.Now);
             entry.LastStatus = "TIMEOUT";
-            entry.LastMessage = $"执行超过 {limit.TotalMinutes:0} 分钟未完成，已中止";
-            _log?.Invoke($"[{job.Name}] 执行超时（>{limit.TotalMinutes:0} 分钟），已中止");
-            await LogTimeoutAsync(entry, limit);
+            entry.LastMessage = fault;
+            _log?.Invoke(fault);
+            await LogTimeoutAsync(entry, fault);
             return null;
         }
         catch (Exception ex)
         {
+            var started = entry.RunningSince ?? DateTime.Now;
+            var fault = JobFaultLog.Failure(job.Name, job.Type, started, DateTime.Now, ex);
             entry.LastStatus = "FAILED";
-            entry.LastMessage = ex.Message;
-            _log?.Invoke($"[{job.Name}] 执行异常：{ex.Message}");
+            entry.LastMessage = fault;
+            _log?.Invoke(fault);
             // 抛异常的这条路径以前**一行日志都不写**：ExecuteAsync 末尾那句写日志在
             // throw 之后，永远到不了。于是「作业炸了」只存在于内存和文本日志里，
             // 库里查不到，重启后 lastStatus 还退回上一次的成功。
             // 典型受害者：jc-odds-backfill 04:35 的 SQL 超时，库里没有任何记录。
-            await CompleteQuietlyAsync(entry, "FAILED", null, ex.Message);
-            return CollectionResult.Fail(ex.Message);
+            await CompleteQuietlyAsync(entry, "FAILED", null, fault);
+            return CollectionResult.Fail(fault);
         }
     }
 
@@ -729,6 +748,7 @@ public sealed class JobScheduler
         // 放进同一个串行通道是这里唯一可靠的互斥手段（库上没有唯一约束兜底）。
         "turn-guard",
         "refresh-near-kickoff",
+        "milk-retry-check",
         // 2026-11-09 加：两个结算作业只读库判中、不打任何外部接口，却一直和 water-sample
         // （每轮 110 秒）挤在主通道串行。11-09 早上的实测后果：paper-settle 排队 25 分钟才轮到，
         // 看门狗把「排队」判成 STUCK，页面上一片红；更麻烦的是结算被拖到深夜之后，
@@ -768,12 +788,12 @@ public sealed class JobScheduler
     };
 
     /// <summary>超时中止后回填这一行的结论，方便页面上查。写日志本身失败不再抛出。</summary>
-    private async Task LogTimeoutAsync(Entry entry, TimeSpan limit)
+    private async Task LogTimeoutAsync(Entry entry, string message)
     {
         // 回填而不是新插一行：本轮已经有一条开始记录了，再插一条就变成「两次执行」。
         // 同 STUCK 那条：写日志必须有上限。这里虽然不在主循环里，但它是持着通道跑的，
         // DB 不响应就会把这个通道永久占住，后面排队的作业全部陪葬。
-        await CompleteQuietlyAsync(entry, "TIMEOUT", 0, $"执行超过 {limit.TotalMinutes:0} 分钟未完成，已中止");
+        await CompleteQuietlyAsync(entry, "TIMEOUT", 0, message);
     }
 
     /// <summary>按页面上保存的时间改期。下次触发从现在起按新 cron 计算。</summary>
@@ -1210,6 +1230,31 @@ public sealed class JobScheduler
                 break;
             }
 
+            // 持久化重试检查。不在 jobs.json 里，生产不会因为这次编译就每 5 分钟跑。
+            // 与 save-recommendations、refresh-near-kickoff 共用推荐通道。
+            case "milk-retry-check":
+            {
+                if (_recommendation is null)
+                {
+                    result = CollectionResult.Fail("推荐服务未注入");
+                    break;
+                }
+                try
+                {
+                    var retry = await _recommendation.RunDueRetryAsync(ct);
+                    result = retry.Published
+                        ? CollectionResult.Ok(retry.Written, retry.Message)
+                        : CollectionResult.Skipped(retry.Message);
+                }
+                catch (OperationCanceledException) { throw; }
+                catch (Exception ex)
+                {
+                    result = CollectionResult.Fail(0,
+                        $"重试检查异常（非闸拒绝）：{ex.GetType().Name}: {ex.Message}");
+                }
+                break;
+            }
+
             // 临场转向哨兵：开赛前扫当天已发出的未开赛大奶注，市场方向漂走就报警。
             // 这是「市场在偷偷转向、系统却没喊」的直接补丁（2026-11-05 加）。
             case "turn-guard":
@@ -1413,36 +1458,33 @@ public sealed class JobScheduler
                     result = CollectionResult.Fail("推荐服务未注入");
                     break;
                 }
+                // 采集仍在这个方法里。全档盘口备好后进入 JingcaiOfficialSave.Execute，和隔离验收是同一编排。候选关闭时不落库。
                 var save = await _recommendation.RecommendAllAndSaveAsync(ct);
                 var boardNote = save.BoardPublishedAt is DateTime at
                     ? $"；当前榜面发布时间 {at:yyyy-MM-dd HH:mm:ss}"
                     : (save.BoardStatusError is not null
                         ? $"；榜面状态读取失败（未伪造时间）：{save.BoardStatusError}"
                         : "");
-                if (save.Outcome is "gate-skip" || save.Verdict == "cross-day-skip")
-                {
-                    // 跨日跳过：不冒充发布成功，也不记 FAILED（与页面 lastAttemptSkipped 一致）
-                    result = CollectionResult.Skipped(
-                        $"跨日跳过未发布[{save.Verdict}] {save.Message}{boardNote}");
-                    break;
-                }
-                if (!save.Published)
-                {
-                    // 闸拒绝 / milk-skipped / milk-failed / no-sale：不得写成成功
-                    result = CollectionResult.Fail(0,
-                        $"未发布[{save.Outcome}/{save.Verdict}] {save.Message}"
-                        + (save.RunId is not null ? $"；RunId={save.RunId}" : "")
-                        + boardNote);
-                    break;
-                }
                 var sample = save.SavedCount;
                 var all = save.Boards;
                 var funnel = all.Count == 0
                     ? "无盘口"
                     : string.Join("/", all.Select(kv => $"{kv.Key} {kv.Value.Count}"));
-                result = CollectionResult.Ok(sample, sample == 0
-                    ? $"大奶榜已刷新（RunId={save.RunId}）；今天没有可算的胜平负方向（不影响大奶）；漏斗 {funnel}"
-                    : $"大奶榜已刷新（RunId={save.RunId}）；胜平负方向 {sample} 场只作校准样本，不对外发布；漏斗 {funnel}");
+                var note = MilkJobEndNote.Format(
+                    save.Published, save.RunId, save.Written, save.Voided, save.Skipped, save.Unused,
+                    save.Published ? "无" : save.Message, funnel, sample) + boardNote;
+                if (save.Outcome is "gate-skip" || save.Verdict == "cross-day-skip")
+                {
+                    // 跨日跳过仍记跳过，但结束语必须是告警，不得写成无声成功。
+                    result = CollectionResult.Skipped(note);
+                    break;
+                }
+                if (!save.Published)
+                {
+                    result = CollectionResult.Fail(0, note);
+                    break;
+                }
+                result = CollectionResult.Ok(sample, note);
                 break;
             }
 

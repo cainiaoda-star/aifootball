@@ -22,7 +22,24 @@ public static class LegacyBinaryProbe
     public const string SourcesSha = "712672D4ED2AEB4D9094A9499679492A44568A677905CFAB24EBF8A9A791F521";
 
     public static string PackageDirectory(string repoRoot)
-        => Path.GetFullPath(Path.Combine(repoRoot, "deploy-package", "pending", "football-5c3911c"));
+    {
+        foreach (var start in new[] { AppContext.BaseDirectory, repoRoot })
+        {
+            var dir = new DirectoryInfo(start);
+            while (dir is not null)
+            {
+                var fixture = Path.Combine(dir.FullName, "fixtures", "legacy-82c93bce");
+                var core = Path.Combine(fixture, "AiFootBall.Core.dll");
+                var jobs = Path.Combine(dir.FullName, "fixtures", "jobs.default-off.json");
+                if (File.Exists(core) && File.Exists(jobs)
+                    && !fixture.Contains(Path.Combine("deploy-package", "pending"), StringComparison.OrdinalIgnoreCase)
+                    && !fixture.Contains(Path.Combine("deploy-package", "app"), StringComparison.OrdinalIgnoreCase))
+                    return fixture;
+                dir = dir.Parent;
+            }
+        }
+        throw new InvalidOperationException("验收包内没有 fixtures/legacy-82c93bce。不改用开发机上的 deploy-package。");
+    }
 
     public static void AssertDirectoryAllowed(string directory)
     {
@@ -57,14 +74,14 @@ public static class LegacyBinaryProbe
             throw new InvalidOperationException("连接串无法解析：" + ex.GetType().Name);
         }
 
-        if (!string.Equals(builder.InitialCatalog, FitTraceDbGuard.DatabaseName, StringComparison.Ordinal))
-            throw new InvalidOperationException(
-                "冻结程序只允许库 " + FitTraceDbGuard.DatabaseName + "。");
         if (FitTraceDbGuard.IsDocumentedProductionTarget(builder.DataSource))
             throw new InvalidOperationException("冻结程序拒绝已记录的生产地址。");
         if (string.Equals(Environment.MachineName, FitTraceDbGuard.ProductionMachine, StringComparison.OrdinalIgnoreCase))
             throw new InvalidOperationException(
                 "生产机 " + FitTraceDbGuard.ProductionMachine + " 不启动冻结程序，也不连接。");
+        if (!string.Equals(builder.InitialCatalog, FitTraceDbGuard.DatabaseName, StringComparison.Ordinal))
+            throw new InvalidOperationException(
+                "冻结程序只允许库 " + FitTraceDbGuard.DatabaseName + "。");
     }
 
     /// <summary>只加载 Core 与 Data，确认旧入口还在。不调用它们，也不连接数据库。</summary>

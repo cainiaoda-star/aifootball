@@ -1,0 +1,76 @@
+﻿<?xml version="1.0" encoding="utf-8"?>
+<TestRun id="0dfb2ec2-9266-4af1-805b-0e769da720e6" name="Administrator@WINSEV25DATA 2026-11-21 20:01:23" runUser="WINSEV25DATA\Administrator" xmlns="http://microsoft.com/schemas/VisualStudio/TeamTest/2010">
+  <Times creation="2026-11-21T20:01:23.2727165+08:00" queuing="2026-11-21T20:01:23.2727171+08:00" start="2026-11-21T20:01:21.1060133+08:00" finish="2026-11-21T20:01:23.2911666+08:00" />
+  <TestSettings name="default" id="238c1b59-e712-4df2-a123-1454c18ea120">
+    <Deployment runDeploymentRoot="Administrator_WINSEV25DATA_2026-11-21_20_01_23" />
+  </TestSettings>
+  <Results>
+    <UnitTestResult executionId="51597186-8b0a-4025-be35-249616b137a4" testId="2c1317d4-8710-3b90-bbfc-e4787d568077" testName="AiFootBall.Tests.ResearchEvidenceBridgeTests.File_source_skips_comments_and_rejects_incomplete" computerName="WINSEV25DATA" duration="00:00:00.0611832" startTime="2026-11-21T20:01:22.6824999+08:00" endTime="2026-11-21T20:01:22.6825980+08:00" testType="13cdc9d9-ddb5-4fa4-a97d-d965ccfc6d4b" outcome="Passed" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" relativeResultsDirectory="51597186-8b0a-4025-be35-249616b137a4" />
+    <UnitTestResult executionId="c51a62ae-97fa-4b0f-912a-9b8853df6752" testId="0ac2ae1d-873b-f501-d43a-7cf841a44110" testName="AiFootBall.Tests.ResearchEvidenceBridgeTests.Timing_leak_rejected" computerName="WINSEV25DATA" duration="00:00:00.0273519" startTime="2026-11-21T20:01:22.9869708+08:00" endTime="2026-11-21T20:01:22.9869711+08:00" testType="13cdc9d9-ddb5-4fa4-a97d-d965ccfc6d4b" outcome="Passed" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" relativeResultsDirectory="c51a62ae-97fa-4b0f-912a-9b8853df6752" />
+    <UnitTestResult executionId="791294ba-f80e-4853-aeb2-a42216c7b48e" testId="ce723ed4-bd3e-3bd0-4df3-3b74a56735be" testName="AiFootBall.Tests.ResearchEvidenceBridgeTests.Checkpoint_written_and_resume_idempotent_via_archive" computerName="WINSEV25DATA" duration="00:00:00.0451450" startTime="2026-11-21T20:01:22.9593755+08:00" endTime="2026-11-21T20:01:22.9593761+08:00" testType="13cdc9d9-ddb5-4fa4-a97d-d965ccfc6d4b" outcome="Passed" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" relativeResultsDirectory="791294ba-f80e-4853-aeb2-a42216c7b48e" />
+    <UnitTestResult executionId="8f7af86c-c0da-49ad-b43d-df26729aa2eb" testId="d93ef0a3-56ca-af71-f126-ea6c5413cdcf" testName="AiFootBall.Tests.ResearchEvidenceBridgeTests.Idempotent_skip_and_conflict_hard_reject" computerName="WINSEV25DATA" duration="00:00:00.0605652" startTime="2026-11-21T20:01:23.0971825+08:00" endTime="2026-11-21T20:01:23.0971834+08:00" testType="13cdc9d9-ddb5-4fa4-a97d-d965ccfc6d4b" outcome="Passed" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" relativeResultsDirectory="8f7af86c-c0da-49ad-b43d-df26729aa2eb" />
+    <UnitTestResult executionId="2aaaaf23-ac19-4c61-b76f-b934f24510ed" testId="55b339f7-bfc1-1f7f-839e-d3305128e935" testName="AiFootBall.Tests.ResearchEvidenceBridgeTests.Predict_uses_real_FullSupport_not_forged_probability" computerName="WINSEV25DATA" duration="00:00:00.1580086" startTime="2026-11-21T20:01:22.8385395+08:00" endTime="2026-11-21T20:01:22.8385403+08:00" testType="13cdc9d9-ddb5-4fa4-a97d-d965ccfc6d4b" outcome="Passed" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" relativeResultsDirectory="2aaaaf23-ac19-4c61-b76f-b934f24510ed" />
+    <UnitTestResult executionId="7eeec054-4be4-4617-a2d1-5b96e8a5dfe9" testId="6befc00e-95eb-ccc6-80db-2d8a4f8a69fd" testName="AiFootBall.Tests.ResearchEvidenceBridgeTests.Attach_result_and_status_gaps" computerName="WINSEV25DATA" duration="00:00:00.0752102" startTime="2026-11-21T20:01:22.9139282+08:00" endTime="2026-11-21T20:01:22.9139289+08:00" testType="13cdc9d9-ddb5-4fa4-a97d-d965ccfc6d4b" outcome="Passed" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" relativeResultsDirectory="7eeec054-4be4-4617-a2d1-5b96e8a5dfe9" />
+    <UnitTestResult executionId="30273fa0-5059-4312-b191-f54755d2816c" testId="e1f0833c-91f6-894b-7079-ad7d6921a595" testName="AiFootBall.Tests.ResearchEvidenceBridgeTests.Version_mix_rejected_by_evaluate_window" computerName="WINSEV25DATA" duration="00:00:00.0366915" startTime="2026-11-21T20:01:23.0239185+08:00" endTime="2026-11-21T20:01:23.0239191+08:00" testType="13cdc9d9-ddb5-4fa4-a97d-d965ccfc6d4b" outcome="Passed" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" relativeResultsDirectory="30273fa0-5059-4312-b191-f54755d2816c" />
+    <UnitTestResult executionId="b44e5da2-39a7-43ea-badc-384a04543223" testId="379a79a3-cdc5-c2bd-6af3-18e118c47b10" testName="AiFootBall.Tests.ResearchEvidenceBridgeTests.Compat_rejects_prod_build_tag_window" computerName="WINSEV25DATA" duration="00:00:00.0121972" startTime="2026-11-21T20:01:23.0363211+08:00" endTime="2026-11-21T20:01:23.0363219+08:00" testType="13cdc9d9-ddb5-4fa4-a97d-d965ccfc6d4b" outcome="Passed" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" relativeResultsDirectory="b44e5da2-39a7-43ea-badc-384a04543223" />
+  </Results>
+  <TestDefinitions>
+    <UnitTest name="AiFootBall.Tests.ResearchEvidenceBridgeTests.Timing_leak_rejected" storage="d:\setup\aifootball_迁移包_20261104\wb_aifootball_代码迁移_261104\source\aifootball\tests\aifootball.tests\bin\release\net8.0\aifootball.tests.dll" id="0ac2ae1d-873b-f501-d43a-7cf841a44110">
+      <Execution id="c51a62ae-97fa-4b0f-912a-9b8853df6752" />
+      <TestMethod codeBase="D:\Setup\AiFootball_迁移包_20261104\WB_AiFootball_代码迁移_261104\source\aifootball\tests\AiFootBall.Tests\bin\Release\net8.0\AiFootBall.Tests.dll" adapterTypeName="executor://xunit/VsTestRunner2/netcoreapp" className="AiFootBall.Tests.ResearchEvidenceBridgeTests" name="Timing_leak_rejected" />
+    </UnitTest>
+    <UnitTest name="AiFootBall.Tests.ResearchEvidenceBridgeTests.File_source_skips_comments_and_rejects_incomplete" storage="d:\setup\aifootball_迁移包_20261104\wb_aifootball_代码迁移_261104\source\aifootball\tests\aifootball.tests\bin\release\net8.0\aifootball.tests.dll" id="2c1317d4-8710-3b90-bbfc-e4787d568077">
+      <Execution id="51597186-8b0a-4025-be35-249616b137a4" />
+      <TestMethod codeBase="D:\Setup\AiFootball_迁移包_20261104\WB_AiFootball_代码迁移_261104\source\aifootball\tests\AiFootBall.Tests\bin\Release\net8.0\AiFootBall.Tests.dll" adapterTypeName="executor://xunit/VsTestRunner2/netcoreapp" className="AiFootBall.Tests.ResearchEvidenceBridgeTests" name="File_source_skips_comments_and_rejects_incomplete" />
+    </UnitTest>
+    <UnitTest name="AiFootBall.Tests.ResearchEvidenceBridgeTests.Checkpoint_written_and_resume_idempotent_via_archive" storage="d:\setup\aifootball_迁移包_20261104\wb_aifootball_代码迁移_261104\source\aifootball\tests\aifootball.tests\bin\release\net8.0\aifootball.tests.dll" id="ce723ed4-bd3e-3bd0-4df3-3b74a56735be">
+      <Execution id="791294ba-f80e-4853-aeb2-a42216c7b48e" />
+      <TestMethod codeBase="D:\Setup\AiFootball_迁移包_20261104\WB_AiFootball_代码迁移_261104\source\aifootball\tests\AiFootBall.Tests\bin\Release\net8.0\AiFootBall.Tests.dll" adapterTypeName="executor://xunit/VsTestRunner2/netcoreapp" className="AiFootBall.Tests.ResearchEvidenceBridgeTests" name="Checkpoint_written_and_resume_idempotent_via_archive" />
+    </UnitTest>
+    <UnitTest name="AiFootBall.Tests.ResearchEvidenceBridgeTests.Idempotent_skip_and_conflict_hard_reject" storage="d:\setup\aifootball_迁移包_20261104\wb_aifootball_代码迁移_261104\source\aifootball\tests\aifootball.tests\bin\release\net8.0\aifootball.tests.dll" id="d93ef0a3-56ca-af71-f126-ea6c5413cdcf">
+      <Execution id="8f7af86c-c0da-49ad-b43d-df26729aa2eb" />
+      <TestMethod codeBase="D:\Setup\AiFootball_迁移包_20261104\WB_AiFootball_代码迁移_261104\source\aifootball\tests\AiFootBall.Tests\bin\Release\net8.0\AiFootBall.Tests.dll" adapterTypeName="executor://xunit/VsTestRunner2/netcoreapp" className="AiFootBall.Tests.ResearchEvidenceBridgeTests" name="Idempotent_skip_and_conflict_hard_reject" />
+    </UnitTest>
+    <UnitTest name="AiFootBall.Tests.ResearchEvidenceBridgeTests.Predict_uses_real_FullSupport_not_forged_probability" storage="d:\setup\aifootball_迁移包_20261104\wb_aifootball_代码迁移_261104\source\aifootball\tests\aifootball.tests\bin\release\net8.0\aifootball.tests.dll" id="55b339f7-bfc1-1f7f-839e-d3305128e935">
+      <Execution id="2aaaaf23-ac19-4c61-b76f-b934f24510ed" />
+      <TestMethod codeBase="D:\Setup\AiFootball_迁移包_20261104\WB_AiFootball_代码迁移_261104\source\aifootball\tests\AiFootBall.Tests\bin\Release\net8.0\AiFootBall.Tests.dll" adapterTypeName="executor://xunit/VsTestRunner2/netcoreapp" className="AiFootBall.Tests.ResearchEvidenceBridgeTests" name="Predict_uses_real_FullSupport_not_forged_probability" />
+    </UnitTest>
+    <UnitTest name="AiFootBall.Tests.ResearchEvidenceBridgeTests.Compat_rejects_prod_build_tag_window" storage="d:\setup\aifootball_迁移包_20261104\wb_aifootball_代码迁移_261104\source\aifootball\tests\aifootball.tests\bin\release\net8.0\aifootball.tests.dll" id="379a79a3-cdc5-c2bd-6af3-18e118c47b10">
+      <Execution id="b44e5da2-39a7-43ea-badc-384a04543223" />
+      <TestMethod codeBase="D:\Setup\AiFootball_迁移包_20261104\WB_AiFootball_代码迁移_261104\source\aifootball\tests\AiFootBall.Tests\bin\Release\net8.0\AiFootBall.Tests.dll" adapterTypeName="executor://xunit/VsTestRunner2/netcoreapp" className="AiFootBall.Tests.ResearchEvidenceBridgeTests" name="Compat_rejects_prod_build_tag_window" />
+    </UnitTest>
+    <UnitTest name="AiFootBall.Tests.ResearchEvidenceBridgeTests.Attach_result_and_status_gaps" storage="d:\setup\aifootball_迁移包_20261104\wb_aifootball_代码迁移_261104\source\aifootball\tests\aifootball.tests\bin\release\net8.0\aifootball.tests.dll" id="6befc00e-95eb-ccc6-80db-2d8a4f8a69fd">
+      <Execution id="7eeec054-4be4-4617-a2d1-5b96e8a5dfe9" />
+      <TestMethod codeBase="D:\Setup\AiFootball_迁移包_20261104\WB_AiFootball_代码迁移_261104\source\aifootball\tests\AiFootBall.Tests\bin\Release\net8.0\AiFootBall.Tests.dll" adapterTypeName="executor://xunit/VsTestRunner2/netcoreapp" className="AiFootBall.Tests.ResearchEvidenceBridgeTests" name="Attach_result_and_status_gaps" />
+    </UnitTest>
+    <UnitTest name="AiFootBall.Tests.ResearchEvidenceBridgeTests.Version_mix_rejected_by_evaluate_window" storage="d:\setup\aifootball_迁移包_20261104\wb_aifootball_代码迁移_261104\source\aifootball\tests\aifootball.tests\bin\release\net8.0\aifootball.tests.dll" id="e1f0833c-91f6-894b-7079-ad7d6921a595">
+      <Execution id="30273fa0-5059-4312-b191-f54755d2816c" />
+      <TestMethod codeBase="D:\Setup\AiFootball_迁移包_20261104\WB_AiFootball_代码迁移_261104\source\aifootball\tests\AiFootBall.Tests\bin\Release\net8.0\AiFootBall.Tests.dll" adapterTypeName="executor://xunit/VsTestRunner2/netcoreapp" className="AiFootBall.Tests.ResearchEvidenceBridgeTests" name="Version_mix_rejected_by_evaluate_window" />
+    </UnitTest>
+  </TestDefinitions>
+  <TestEntries>
+    <TestEntry testId="2c1317d4-8710-3b90-bbfc-e4787d568077" executionId="51597186-8b0a-4025-be35-249616b137a4" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" />
+    <TestEntry testId="0ac2ae1d-873b-f501-d43a-7cf841a44110" executionId="c51a62ae-97fa-4b0f-912a-9b8853df6752" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" />
+    <TestEntry testId="ce723ed4-bd3e-3bd0-4df3-3b74a56735be" executionId="791294ba-f80e-4853-aeb2-a42216c7b48e" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" />
+    <TestEntry testId="d93ef0a3-56ca-af71-f126-ea6c5413cdcf" executionId="8f7af86c-c0da-49ad-b43d-df26729aa2eb" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" />
+    <TestEntry testId="55b339f7-bfc1-1f7f-839e-d3305128e935" executionId="2aaaaf23-ac19-4c61-b76f-b934f24510ed" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" />
+    <TestEntry testId="6befc00e-95eb-ccc6-80db-2d8a4f8a69fd" executionId="7eeec054-4be4-4617-a2d1-5b96e8a5dfe9" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" />
+    <TestEntry testId="e1f0833c-91f6-894b-7079-ad7d6921a595" executionId="30273fa0-5059-4312-b191-f54755d2816c" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" />
+    <TestEntry testId="379a79a3-cdc5-c2bd-6af3-18e118c47b10" executionId="b44e5da2-39a7-43ea-badc-384a04543223" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" />
+  </TestEntries>
+  <TestLists>
+    <TestList name="列表中未列出的结果" id="8c84fa94-04c1-424b-9868-57a2d4851a1d" />
+    <TestList name="所有已加载的结果" id="19431567-8539-422a-85d7-44ee4e166bda" />
+  </TestLists>
+  <ResultSummary outcome="Completed">
+    <Counters total="8" executed="8" passed="8" failed="0" error="0" timeout="0" aborted="0" inconclusive="0" passedButRunAborted="0" notRunnable="0" notExecuted="0" disconnected="0" warning="0" completed="0" inProgress="0" pending="0" />
+    <Output>
+      <StdOut>[xUnit.net 00:00:00.00] xUnit.net VSTest Adapter v2.8.2+699d445a1a (64-bit .NET 8.0.33)&#xD;
+[xUnit.net 00:00:00.40]   Discovering: AiFootBall.Tests&#xD;
+[xUnit.net 00:00:00.71]   Discovered:  AiFootBall.Tests&#xD;
+[xUnit.net 00:00:00.72]   Starting:    AiFootBall.Tests&#xD;
+[xUnit.net 00:00:01.27]   Finished:    AiFootBall.Tests&#xD;
+</StdOut>
+    </Output>
+  </ResultSummary>
+</TestRun>

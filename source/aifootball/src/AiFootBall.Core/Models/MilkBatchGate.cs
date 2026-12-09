@@ -9,7 +9,7 @@ public enum MilkGateBand
     AlertNoPublish,
     /// <summary>拒绝，榜面不动。</summary>
     Reject,
-    /// <summary>跨日跳过，不告警不发布。</summary>
+    /// <summary>跨日跳过：不发布，但必须告警。不得用昨日 cap 出票。</summary>
     Skip
 }
 
@@ -99,7 +99,8 @@ public sealed class MilkGateResult
     public DateTime? Cap { get; init; }
 
     public bool Published => Band == MilkGateBand.Allow;
-    public bool Alerts => Band is MilkGateBand.Reject or MilkGateBand.AlertNoPublish;
+    /// <summary>拒绝、告警不发布、跨日跳过都要让人看见。跨日跳过不再无声。</summary>
+    public bool Alerts => Band is MilkGateBand.Reject or MilkGateBand.AlertNoPublish or MilkGateBand.Skip;
 
     public static MilkGateResult Allow(string verdict, DateTime? cap, DateTime? slot)
         => new() { Band = MilkGateBand.Allow, Verdict = verdict, Cap = cap, Slot = slot };
@@ -147,6 +148,9 @@ public static class MilkBatchGate
     public static readonly TimeSpan MaxBatchAge = TimeSpan.FromHours(6);
 
     public static readonly TimeSpan PairTolerance = TimeSpan.FromSeconds(120);
+
+    /// <summary>与 <c>JcSaleHours.Open</c> 同一时刻。Core 不引用 Sources，这里单独写死 09:00。</summary>
+    public static readonly TimeOnly SaleOpen = new(9, 0);
 
     public static readonly TimeOnly[] CardSlots =
     {
@@ -210,9 +214,15 @@ public static class MilkBatchGate
         if (cap > runAt)
             return MilkGateResult.Reject("future-batch", cap, slot, Red("future-batch"));
 
-        // #10 提前：跨受注日不发布、不告警（隔夜重算）
+        // 跨受注日一律不发布。09:00 前是开售前无批次；09:00 后仍跨日是补采也没写出当日竞彩。
         if (cap.Value.Date != runAt.Date)
-            return MilkGateResult.Skip("cross-day-skip", cap, $"cross-day@{cap:yyyy-MM-dd HH:mm:ss}");
+        {
+            var phrase = TimeOnly.FromDateTime(runAt) < SaleOpen
+                ? "本轮未刷新：开售前无竞彩批次"
+                : "本轮未刷新：开售后仍无当日竞彩批次";
+            return MilkGateResult.Skip(
+                "cross-day-skip", cap, $"{phrase} cross-day@{cap:yyyy-MM-dd HH:mm:ss}");
+        }
 
         // #3 rec 空
         if (rec is null)

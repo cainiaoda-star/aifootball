@@ -400,8 +400,10 @@ public sealed class ScorelineModel
         // 队名精确相同就直接认，这一步跟联赛无关，也不会误配（要求完全相同）。
         if (_globalNames.Contains(n)) return n;
 
-        // 人工确认过的别名：中文译名完全不同，规则推不出来（圣吉联合 = 圣吉罗斯）
-        if (TeamAliases.Map.TryGetValue(n, out var known) && _globalNames.Contains(known)) return known;
+        // 人工确认过的别名：中文译名完全不同，规则推不出来（圣吉联合 = 圣吉罗斯）。
+        // 走 Canonical 而不是只查一跳：拟合样本已经按最终规范名合并，解析必须用同一个名字。
+        var known = TeamAliases.Canonical(n);
+        if (!string.Equals(known, n, StringComparison.Ordinal) && _globalNames.Contains(known)) return known;
 
         // 联赛内子序列：竞彩缩的是中间字（布斯巴达 ← 布拉格斯巴达）
         if (_namesByLeague.TryGetValue(lg, out var all))

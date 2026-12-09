@@ -106,10 +106,7 @@ END";
             cancellationToken: ct)) == 1;
 
         var publishedGate = hasRunTables
-            ? @" AND (p.RunId IS NULL OR EXISTS (
-                        SELECT 1 FROM dbo.FbMilkRunDate rd
-                        JOIN dbo.FbMilkRun r ON r.RunId = rd.RunId
-                        WHERE rd.RunId = p.RunId AND rd.SalesDate = p.PickDate AND r.Status = 'success'))"
+            ? " AND " + MilkOfficialReadSql.LatestSuccessOnly
             : string.Empty;
 
         // ★ 2026-11-13 第五轮：**价格取首份，撤注取末份**。

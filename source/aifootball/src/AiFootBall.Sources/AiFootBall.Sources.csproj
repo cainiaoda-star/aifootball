@@ -7,6 +7,7 @@
 
   <ItemGroup>
     <InternalsVisibleTo Include="AiFootBall.Tests" />
+    <InternalsVisibleTo Include="AiFootBall.SaveChain" />
   </ItemGroup>
 
   <ItemGroup>
@@ -20,6 +21,8 @@
     <TargetFramework>net8.0</TargetFramework>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
+    <DebugType>none</DebugType>
+    <DebugSymbols>false</DebugSymbols>
   </PropertyGroup>
 
 </Project>

@@ -1140,15 +1140,11 @@ async function loadBoardStatusBanner(){
     if(!st){ el.style.display='none'; return; }
     const pub = st.publishedAt ? new Date(st.publishedAt).toLocaleString() : '尚无成功发布';
     const day = st.salesDate || recommendDate || '';
-    if(st.lastAttemptFailed){
+    if(st.lastAttemptFailed || st.lastAttemptSkipped){
       el.style.display = 'block';
       el.className = 'board-status-banner warn';
-      el.textContent = '出榜未刷新（' + day + '）：' + (st.lastFailReason || st.lastNote || st.lastStatus || 'failed')
-        + '。当前榜面实际发布时间：' + pub;
-    } else if(st.lastAttemptSkipped){
-      el.style.display = 'block';
-      el.className = 'board-status-banner';
-      el.textContent = '跨日跳过未重写（' + day + '，非失败）。当前榜面发布时间：' + pub;
+      var why = st.lastFailReason || st.lastNote || st.lastStatus || (st.lastAttemptSkipped ? 'skipped' : 'failed');
+      el.textContent = '本轮未刷新（' + day + '）：' + why + '。当前榜面实际发布时间：' + pub;
     } else {
       el.style.display = 'block';
       el.className = 'board-status-banner';
@@ -3354,7 +3350,7 @@ function renderMilkBoard(b, strongOnly){
   let html = `<div class="board" data-board="jc">
     <div class="board-head">
       <span class="badge badge-jc">竞彩大奶</span>
-      <span class="meta">共 <b>${b.total || 0}</b> 场受注 · 大奶 <b>${picks.length}</b> 注 / <b>${rows.length}</b> 场${voidedPicks.length ? ' · <b style="color:#ff8f8f">有临场撤注</b>（见下方撤榜展示区）' : ''} · 主攻半全场（4~15 倍，9 档全发含反转）→ 总进球为辅（4~10 倍，不发 5 球档）→ 让球只发「让平」剧本（强队让胜陷阱，深盘大热只赢1球） · <b>比分已停发</b>：返奖率 0.710 比半全场/总进球低 8.7 个点，且模型进球分布比市场差，属结构性劣势 · 概率 = 模型 70% + 盘口去水 30%${b.saleNote ? ' · ' + esc(b.saleNote) : ''}</span>
+      <span class="meta">共 <b>${b.total || 0}</b> 场受注 · 大奶 <b>${picks.length}</b> 注 / <b>${rows.length}</b> 场${voidedPicks.length ? ' · <b style="color:#ff8f8f">有临场撤注</b>（见下方撤榜展示区）' : ''} · 半全场九档全发含反转，不卡赔率区间，只看能中 → 总进球为辅（八档候选 0、1、2、3、4、5、6、7+，最后一档是 7 球及以上，不卡赔率区间；八档全候选不等于八档全推荐）→ 让球只发「让平」剧本（强队让胜陷阱，深盘大热只赢1球） · <b>比分按能中出票</b>，不卡赔率区间。返奖率 0.710 仍低于半全场和总进球，这是结构性记录，不表示停发 · 概率 = 模型 70% + 盘口去水 30%${b.saleNote ? ' · ' + esc(b.saleNote) : ''}</span>
     </div>
     ${(b.showRows || []).some(r => /欧冠|欧罗巴|欧协联|亚冠/.test(r.leagueName || ''))
       ? '<div class="fn-warn">本日含欧战（欧冠/欧罗巴/欧协联/亚冠）场次：这类赛事球队本赛事样本少（门槛已放宽到 3 场），模型给的概率仍以「联赛均值+主场优势」为主，命中率无保证，仅供参考、谨慎下单。</div>'
@@ -3383,7 +3379,7 @@ function renderMilkBoard(b, strongOnly){
     // 会让用户以为系统今天没干活，而实际上撤榜区里有票——这正是 2026-11-08 那次误会。
     html += voidedPicks.length
       ? `<div class="empty">今天在榜的注已全部撤下（共 ${voidedPicks.length} 注），上方无可下注推荐。撤注明细见下方撤榜展示区。</div>`
-      : `<div class="empty">今天没有够格的大奶。现行门槛（2026-11-09 起）：半全场 4~15 倍、9 档全发含反转档；总进球 4~10 倍、不发 5 球档；让球只发让平剧本。<b>比分已停发</b>——不是因为它最近没中（4 注 0 中在 10% 真实命中率下完全正常），而是比分返奖率只有 0.710，是三个玩法里最低的，属结构性劣势。门槛是按「能不能中」定的，宁缺毋滥。</div>`;
+      : `<div class="empty">今天没有够格的大奶。现行门槛：半全场九档全发含反转，不卡赔率区间，只看能中；总进球八档候选 0、1、2、3、4、5、6、7+（最后一档是 7 球及以上），不卡赔率区间，八档全候选不等于八档全推荐；让球只发让平剧本。<b>比分按能中出票</b>，不卡赔率区间。返奖率 0.710 仍是三个玩法里最低的，这条记录不表示停发。正式外层样本门槛 400 场，达到数量门槛不等于跳过其他校验。门槛仍按能不能中，宁缺毋滥。</div>`;
   } else {
     // 勾选按「注」算：同一场三列玩法各有各的选项和赔率，按场勾会混。
     // 每次重渲染都重建 data 表，勾选集合 _milkPickSet 保留，但要把本轮不存在的清理掉。

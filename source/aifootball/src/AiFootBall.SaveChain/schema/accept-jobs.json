@@ -1,0 +1,13 @@
+{
+  "Jobs": {
+    "Enabled": true,
+    "Jobs": [
+      {
+        "Name": "accept-idle",
+        "Cron": "0 0 1 1 *",
+        "Type": "accept-idle",
+        "Enabled": false
+      }
+    ]
+  }
+}

@@ -52,3 +52,13 @@
 ## 2026-11-06 18:00
 - 工作目录：source/aifootball，origin 指向 gitee.com/vegetable-birds/aifoot.git（分支 main）。
 - git add -A 后 git status --porcelain 为空，无改动，按规则跳过提交与推送，任务正常结束。
+
+## 2026-12-09 12:14 — 阻断（内部生产库 IP，未提交未推送）
+- 待提交改动：103 文件（大量 Milk 模型/仓储/SaveChain 新项目/测试组/db 脚本/evidence、fixtures、复盘、memory 日志）。
+- 分支异常：仓库当前 checkout 在 `cursor/2026-11-21-wait400-first-deploy`（与 main 同指 a992f6a），已切回 main 处理。
+- 敏感核查阻断：3 个文件内嵌内部生产库 IP `192.168.117.128` / `192.168.41.128`：
+  - tests/.../FitTraceDbTests.cs（`IsDocumentedProductionTarget` 明写"documented production targets"，含 `Server=192.168.117.128,1433;Database=AiFootBall_FitTrace_Test`）
+  - tests/.../FitTraceTests.cs（`Server=192.168.117.128,1433` 等连接串）
+  - tools/IsolatedAcceptance/Program.cs（多处 host.Contains("192.168.117.128") 等）
+  - 另 10.1.2.3 / 10.9.9.9 为脱敏测试占位符，无害。
+- 与 11-17 同类（那次是 192.168.1.222）→ 违反「严禁推送敏感文件」，已取消暂存、不提交不推送。待用户决定：加 .gitignore 排除，或脱敏后重试。

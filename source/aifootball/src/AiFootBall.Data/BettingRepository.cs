@@ -42,19 +42,33 @@ public sealed class BettingRepository
         await using var conn = await _factory.OpenAsync(ct);
         foreach (var grp in byCore)
         {
-            var pat = TeamNames.ContainsPattern(grp.Key);
+            // 连续核心名 LIKE 漏掉「RB 夹在汉字中间」的原名。缺口模式只负责把行捞进内存，
+            // 下面的 CoreKey 相等 + SameIdentity 仍决定这行算不算给查询名。
+            var patterns = grp.SelectMany(q => TeamHistoryProbe.LikePatterns(q.Name))
+                .Distinct(StringComparer.Ordinal)
+                .ToList();
+            if (patterns.Count == 0)
+            {
+                foreach (var q in grp) result[q.Name] = 0;
+                continue;
+            }
+            var args = new DynamicParameters();
+            args.Add("months", months);
+            for (var i = 0; i < patterns.Count; i++) args.Add("pat" + i, patterns[i]);
+            var homeLike = TeamHistoryProbe.OrLike("HomeTeamName", patterns.Count);
+            var awayLike = TeamHistoryProbe.OrLike("AwayTeamName", patterns.Count);
             var rows = (await conn.QueryAsync<(string Name, int N)>(new CommandDefinition(
-                @"SELECT name, COUNT(*) AS N FROM (
+                $@"SELECT name, COUNT(*) AS N FROM (
                       SELECT HomeTeamName AS name FROM dbo.FbMatch
                        WHERE Status = 3 AND MatchTime >= DATEADD(month, -@months, SYSDATETIME())
-                         AND HomeTeamName LIKE @pat
+                         AND ({homeLike})
                       UNION ALL
                       SELECT AwayTeamName AS name FROM dbo.FbMatch
                        WHERE Status = 3 AND MatchTime >= DATEADD(month, -@months, SYSDATETIME())
-                         AND AwayTeamName LIKE @pat
+                         AND ({awayLike})
                   ) t
                   GROUP BY name",
-                new { months, pat }, cancellationToken: ct))).ToList();
+                args, cancellationToken: ct))).ToList();
 
             // ★ 身份闸（2026-11-14 第九轮，第十轮收敛为**与解析同一个函数**）：
             // 核心名相同**不等于**同一支队。解析层已经按梯队身份拒绝 `不来梅 → JFV不来梅U19`、
@@ -475,8 +489,9 @@ public sealed class BettingRepository
         await using var conn = await _factory.OpenAsync(ct);
         var rows = (await conn.QueryAsync<MilkPickMark>(new CommandDefinition(
             @"SELECT MatchId, OptionName, Odds, Hit
-              FROM dbo.FbMilkPick
-              WHERE PickDate = @d AND MatchId IS NOT NULL",
+              FROM dbo.FbMilkPick p
+              WHERE p.PickDate = @d AND p.MatchId IS NOT NULL
+                AND " + MilkOfficialReadSql.LatestSuccessOnly,
             new { d = day.Date }, cancellationToken: ct))).ToList();
         return rows
             .GroupBy(r => r.MatchId)
@@ -1441,27 +1456,35 @@ public sealed class BettingRepository
     }
 
     /// <summary>
-    /// 统计「马上要开赛、但上次算推荐用的盘还不算临场盘」的场次数量。
-    ///
-    /// 用途是 T−60min 重算：现在只有 08:40 / 11:40 / 16:40 / 20:40 四个保存时点，
-    /// 16:40 存下的票到 20:00 开赛前发生的变化不会重算，于是「终盘规则」实际是在拿早盘价解释。
-    /// 越临近开赛的盘越值钱，所以这里找出那些最后一版数据早于「开赛前 60 分钟」的场次。
-    ///
-    /// DataAt 是那次预测所依据的盘口采集时间，重算后会被刷成当前时刻，
-    /// 因此同一场不会反复触发。
+    /// 仍在售的竞彩源场里，开赛落在 55–85 分钟、且没有够新的成功大奶轮。
+    /// 不数 dbo.Recommendation。失败轮不算已刷新。
+    /// 18:00 的窗口大约是 16:35–17:05。17:40 不在窗口内，18:00 前的补档不靠 T-60。
     /// </summary>
+    public const string NearKickoffStaleSql =
+        @"SELECT COUNT(DISTINCT c.MatchId)
+          FROM dbo.BettingCard c
+          WHERE c.Board = 'jc'
+            AND c.MatchId IS NOT NULL
+            AND c.CapturedAt = (SELECT MAX(CapturedAt) FROM dbo.BettingCard WHERE Board = 'jc')
+            AND c.MatchTime BETWEEN DATEADD(minute, @from, SYSDATETIME())
+                                AND DATEADD(minute, @to, SYSDATETIME())
+            AND NOT EXISTS (
+                SELECT 1
+                FROM dbo.FbMilkPick p
+                JOIN dbo.FbMilkRunDate rd ON rd.RunId = p.RunId AND rd.SalesDate = p.PickDate
+                JOIN dbo.FbMilkRun r ON r.RunId = rd.RunId AND r.Status = 'success'
+                WHERE p.MatchId = c.MatchId
+                  AND r.PublishedAt >= DATEADD(minute, -@fresh, c.MatchTime))";
+
     public async Task<int> CountNearKickoffStaleAsync(
-        int fromMinutes = 55, int toMinutes = 85, int freshMinutes = 60, CancellationToken ct = default)
+        int fromMinutes = NearKickoffWindow.FromMinutes,
+        int toMinutes = NearKickoffWindow.ToMinutes,
+        int freshMinutes = NearKickoffWindow.FreshMinutes,
+        CancellationToken ct = default)
     {
         await using var conn = await _factory.OpenAsync(ct);
         return await conn.ExecuteScalarAsync<int>(new CommandDefinition(
-            @"SELECT COUNT(*)
-              FROM dbo.Recommendation r
-              WHERE r.MatchTime IS NOT NULL
-                AND r.ActualResult IS NULL
-                AND r.MatchTime BETWEEN DATEADD(minute, @from, SYSDATETIME())
-                                    AND DATEADD(minute, @to, SYSDATETIME())
-                AND (r.DataAt IS NULL OR r.DataAt < DATEADD(minute, -@fresh, r.MatchTime))",
+            NearKickoffStaleSql,
             new { from = fromMinutes, to = toMinutes, fresh = freshMinutes }, cancellationToken: ct));
     }
 

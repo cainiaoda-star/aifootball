@@ -91,6 +91,38 @@ public class TeamAliasesTests
         Assert.False(TeamNames.Same("索尔纳", "赫根"));
     }
 
+    [Fact]
+    public void Overlay_AddsAlias_AndRejectsReserveOrConflict()
+    {
+        try
+        {
+            var report = TeamAliases.LoadOverlayText("memory", """
+                # 应急覆盖。编译表里的布拉干蒂诺RB 不得被改掉。
+                应急甲=应急乙
+                布拉干蒂诺RB=布拉干蒂诺RB青年队
+                布拉干蒂诺RB=布拉干蒂诺女足
+                布拉干蒂诺RB=布拉干萨
+                布拉干蒂诺RB=巴甘蒂诺
+                """);
+
+            Assert.Equal("应急乙", TeamAliases.Canonical("应急甲"));
+            Assert.Equal("巴甘蒂诺", TeamAliases.Canonical("布拉干蒂诺RB"));
+            Assert.Contains(report.Accepted, x => x.StartsWith("应急甲=应急乙", StringComparison.Ordinal));
+            Assert.Contains(report.Accepted, x => x.Contains("布拉干蒂诺RB=巴甘蒂诺", StringComparison.Ordinal));
+            Assert.Contains(report.Rejected, x => x.Contains("青年队", StringComparison.Ordinal));
+            Assert.Contains(report.Rejected, x => x.Contains("女足", StringComparison.Ordinal));
+            Assert.Contains(report.Rejected, x => x.Contains("冲突", StringComparison.Ordinal));
+            Assert.DoesNotContain("布拉干萨", TeamAliases.Canonical("布拉干蒂诺RB"));
+        }
+        finally
+        {
+            TeamAliases.ResetOverlay();
+        }
+
+        Assert.Equal("应急甲", TeamAliases.Canonical("应急甲"));
+        Assert.Equal("巴甘蒂诺", TeamAliases.Canonical("布拉干蒂诺RB"));
+    }
+
     /// <summary>10 场写「AIK索尔纳」、10 场写「索尔纳」，外加 20 场别的队凑够 Fit 的下限。</summary>
     private static ScorelineModel FitSplitTeam()
     {

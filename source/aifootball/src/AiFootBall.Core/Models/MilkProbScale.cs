@@ -22,7 +22,8 @@ namespace AiFootBall.Core.Models;
 ///   · 归一才是判据：一个玩法的全部档位概率**必须**合计 100%（±容差），
 ///     这跟「拿什么单位写的」无关，写错了必然对不上。
 /// 所以校验只看两件事：**概率分布合计是不是 100**、**三列彼此是不是同一把尺**。
-/// 它的结论是「这一轮不许发布」，而不是「记一条警告」。
+/// 带 MatchId 的问题交给 <see cref="MilkLedgerIsolation"/> 停该场，不因此打死其余场。
+/// 没有 MatchId 的问题仍整轮不发布。MarketPct 不参加合计。
 ///
 /// <see cref="MilkProbSnapshot.MarketPct"/> 不参加合计。它的定义是
 /// <c>round(100 ÷ 赔率 ÷ 该玩法固定水位, 3)</c>，固定水位不是本场 Σ(1/赔率)。
@@ -43,7 +44,9 @@ public static class MilkProbScale
     public const decimal Tolerance = 0.05m;
 
     /// <summary>
-    /// 校验一轮的全部存档行。返回的问题进发布闸（有任何一条即不发布）。
+    /// 校验一轮的全部存档行。MarketPct 不做合计等于 100。
+    /// 纯模型列和混合列在整组有值时合计 100，容差 <see cref="Tolerance"/>。
+    /// 单位比 0.9–1.1。场次级问题由 <see cref="MilkLedgerIsolation"/> 停该场。
     /// </summary>
     public static List<MilkLedgerIssue> Verify(IEnumerable<MilkProbSnapshot>? rows)
     {
