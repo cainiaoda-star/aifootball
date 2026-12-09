@@ -126,6 +126,14 @@
 - 未新增 FbDailySkill（无≥3场新规律）。
 - **备忘**：FbMatch 队名字段是 HomeTeamName/AwayTeamName（非 HomeTeam/AwayTeam）；FbMilkPick/FbPaperTrade 自带 HomeTeam/AwayTeam。
 
+### 2026-12-09 12:25（每日竞彩复盘，昨日=12-08 周二）
+- 产出 复盘/2026-12-08_竞彩复盘.md。
+- **重大：昨日三板块（Recommendation/FbMilkPick/FbBdSpfPick/FbPaperTrade）全 0 行，非淡日，是推荐链路停摆 18 天。**
+- 根因：11-21 15:26「1400 产品封存部署」关掉全部 37 项作业（jobs.json Enabled=true 仅 3 个采集项：football-daily/night、jc-odds-sample），此后未恢复。save-recommendations 最后运行 11-21 11:40、bd-spf-pick 11:41、paper-freeze 15:20。
+- 数据停更：Recommendation 最新 11-14；FbBdSpfPick/FbMilkPick 最新 11-21；FbPaperTrade 最新 11-20；欧赔 FbOdds 停 11-21 15:24。
+- 服务 health 正常（build 517ef5e4），采集侧仍在写库，缺的是推荐→出票→结算后半段。
+- 无样本、无信号验证、未落 FbDailySkill。待决策：是否恢复推荐作业（属算法启用，需独立审批）。
+
 ## 下次运行注意
 - 结算 job 若已修复，FbBdSpfPick.Hit 会有值，优先读 Hit 字段而非手动算；仍未修则继续手动按让球盘算。
 - 场55 泰格雷 vs 萨米恩托（11-07 09:00 开赛）需在下个复盘日补结。
