@@ -134,6 +134,13 @@
 - 服务 health 正常（build 517ef5e4），采集侧仍在写库，缺的是推荐→出票→结算后半段。
 - 无样本、无信号验证、未落 FbDailySkill。待决策：是否恢复推荐作业（属算法启用，需独立审批）。
 
+### 2026-12-10 09:31（每日竞彩复盘，昨日=12-09 周三）
+- 产出 复盘/2026-12-09_竞彩复盘.md。
+- 结论：昨日三板块（Recommendation/FbMilkPick/FbBdSpfPick/FbPaperTrade）全 0 行，非淡日，推荐链路停摆第 19 天。
+- SyncLog 核验：12-08 以来仅 4 个采集作业在跑（jc-odds-sample 2min、football-daily/night、football），推荐/出票/结算后半段（save-recommendations/bd-spf-pick/paper-freeze/settle-*/milk:*）自 11-21 零运行。
+- 数据停更：Recommendation 11-14、FbBdSpfPick/FbMilkPick 11-21、FbPaperTrade 11-20、Purchase 11-04（无对账）。
+- 无样本、无信号验证、未落 FbDailySkill。状态与 12-08 完全一致，无恢复迹象。
+
 ## 下次运行注意
 - 结算 job 若已修复，FbBdSpfPick.Hit 会有值，优先读 Hit 字段而非手动算；仍未修则继续手动按让球盘算。
 - 场55 泰格雷 vs 萨米恩托（11-07 09:00 开赛）需在下个复盘日补结。
