@@ -1407,6 +1407,9 @@ public sealed class JobScheduler
             // 自动补采把这个缺口焊死：每天跑一次，只抓「库里没有的期」和「还没开完奖的期」。
             //
             // 期号 = 两位年 + 两位月 + 期序（26091 = 2026 年 9 月第 1 期）。所以只扫本月和上月。
+            //
+            // done 口径（2026-12-14）：见 BdHistoryExpectCompletion —— 稳健截止已过一天，
+            // 且 ResultSp 基本齐全；缺 SP / 异常超远 EndTime 不再误标 done、也不再永久占额度。
             case "bd-history":
             {
                 if (_bdHistory is null || _cards is null)

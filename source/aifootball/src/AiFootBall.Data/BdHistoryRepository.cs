@@ -34,12 +34,61 @@ WHEN NOT MATCHED THEN INSERT
         return n;
     }
 
-    /// <summary>已经收完的期：最后一场截止已超过一天。在售期不算，下次还会重抓。</summary>
+    /// <summary>
+    /// 已经收完的期：稳健截止已超过一天，且开奖 SP 基本齐全。
+    /// 异常超远 EndTime、ResultSp 大面积为空、已完场却无 SP 的期都不算收完，下次还会重抓。
+    /// 判定细则见 <see cref="BdHistoryExpectCompletion"/>。
+    /// </summary>
     public async Task<HashSet<int>> GetExpectsAsync(CancellationToken ct = default)
     {
         await using var conn = await _factory.OpenAsync(ct);
-        return (await conn.QueryAsync<int>(new CommandDefinition(
-            @"SELECT Expect FROM dbo.FbBdHistory GROUP BY Expect
-              HAVING MAX(EndTime) < DATEADD(day, -1, SYSDATETIME())", cancellationToken: ct))).ToHashSet();
+
+        // 按期聚出计数；稳健 MaxEnd 与 IsDone 全走 BdHistoryExpectCompletion，避免 SQL/单测口径漂移。
+        const string aggSql = @"
+SELECT Expect,
+       COUNT(*) AS Cnt,
+       SUM(CASE WHEN ResultSp IS NULL THEN 1 ELSE 0 END) AS NullSp,
+       SUM(CASE WHEN HomeScore IS NOT NULL AND ResultSp IS NULL THEN 1 ELSE 0 END) AS ScoredMissingSp
+FROM dbo.FbBdHistory
+GROUP BY Expect";
+
+        var aggs = (await conn.QueryAsync<ExpectAgg>(new CommandDefinition(aggSql, cancellationToken: ct))).ToList();
+        if (aggs.Count == 0) return new HashSet<int>();
+
+        // 每期全部 EndTime（可空）；体量约十余万行，一天一次可接受。
+        const string endsSql = @"SELECT Expect, EndTime FROM dbo.FbBdHistory";
+        var ends = await conn.QueryAsync<(int Expect, DateTime? EndTime)>(
+            new CommandDefinition(endsSql, cancellationToken: ct));
+
+        var byExpect = new Dictionary<int, List<DateTime?>>();
+        foreach (var (expect, endTime) in ends)
+        {
+            if (!byExpect.TryGetValue(expect, out var list))
+            {
+                list = new List<DateTime?>();
+                byExpect[expect] = list;
+            }
+            list.Add(endTime);
+        }
+
+        var now = DateTime.Now;
+        var done = new HashSet<int>();
+        foreach (var a in aggs)
+        {
+            byExpect.TryGetValue(a.Expect, out var endList);
+            var robust = BdHistoryExpectCompletion.RobustMaxEnd(now, endList ?? (IReadOnlyList<DateTime?>)Array.Empty<DateTime?>());
+            var input = new BdHistoryExpectCompletion.Input(robust, a.Cnt, a.NullSp, a.ScoredMissingSp);
+            if (BdHistoryExpectCompletion.IsDone(now, input))
+                done.Add(a.Expect);
+        }
+        return done;
+    }
+
+    private sealed class ExpectAgg
+    {
+        public int Expect { get; set; }
+        public int Cnt { get; set; }
+        public int NullSp { get; set; }
+        public int ScoredMissingSp { get; set; }
     }
 }
