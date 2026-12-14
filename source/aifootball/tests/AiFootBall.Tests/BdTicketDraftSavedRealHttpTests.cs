@@ -16,6 +16,7 @@ namespace AiFootBall.Tests;
 /// 只连 AiFootBall_BdTicketDev。禁止把 BdTicketDraftHttpEvidenceTests 的自写 MapGet 当成真实接口。
 /// 测试数据用 2099-06-xx，不碰保留证据 TicketId=27 / EvidenceId=3。
 /// </summary>
+[Collection("BdTicketDevHttp")]
 public class BdTicketDraftSavedRealHttpTests : IAsyncLifetime
 {
     public const long PreservedTicketId = 27;

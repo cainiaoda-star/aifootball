@@ -9,6 +9,7 @@ namespace AiFootBall.Tests;
 /// <summary>
 /// 北单票真写库测试：独立库 AiFootBall_BdTicketDev（不是生产 AiFootBall，也不是内存替身）。
 /// </summary>
+[Collection("BdTicketDevHttp")]
 public class BdTicketSqlStoreTests : IAsyncLifetime
 {
     public const string TestDatabase = "AiFootBall_BdTicketDev";

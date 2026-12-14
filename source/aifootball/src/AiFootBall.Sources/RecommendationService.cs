@@ -113,6 +113,12 @@ public sealed class RecommendationService
     /// <summary>外部竞彩名单。设置后过闸后的保存不再调用 RecommendAsync，也不打源站。生产为 null。</summary>
     public Func<CancellationToken, Task<List<MatchRecommendation>>>? JcBoardSource { get; set; }
 
+    /// <summary>
+    /// 测试夹具：北单让球 SP 地图。非空时 <see cref="BdSpAsync"/> 不再打源站。
+    /// 生产为 null。独立库无源站 SP 时，夹具保存接口无法形成 HandicapOdds&gt;1 的串关正路。
+    /// </summary>
+    public Func<CancellationToken, Task<Dictionary<long, BdMarketOdds>>>? BdSpSource { get; set; }
+
     /// <summary>保存已经返回、确认写入之前。生产为 null。抛错表示进程在确认前中断，任务保持 leased。</summary>
     public Action? BeforeRetryConfirm { get; set; }
 
@@ -617,6 +623,10 @@ public sealed class RecommendationService
         await BdSpGate.WaitAsync(ct);
         try
         {
+            // 夹具优先、且不写入静态缓存，避免污染同进程其它用例
+            if (BdSpSource is not null)
+                return await BdSpSource(ct);
+
             if (DateTime.Now - _bdSpAt < TimeSpan.FromMinutes(3)) return _bdSp;
             try
             {
