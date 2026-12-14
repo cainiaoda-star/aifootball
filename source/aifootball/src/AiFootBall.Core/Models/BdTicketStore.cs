@@ -11,7 +11,7 @@ public interface IBdTicketStore
     Task ApplySettlementAsync(long ticketId, BdTicketSettlement.Result result, CancellationToken ct = default);
 }
 
-/// <summary>内存替身：验证保存、读取、按票结算、重复保存。</summary>
+/// <summary>内存替身：验证保存、读取、按票结算、重复保存；VOID 行为对齐 TicketRepository。</summary>
 public sealed class InMemoryBdTicketStore : IBdTicketStore
 {
     private readonly object _gate = new();
@@ -25,7 +25,9 @@ public sealed class InMemoryBdTicketStore : IBdTicketStore
             throw new InvalidOperationException("InMemoryBdTicketStore only accepts Board=bd");
         lock (_gate)
         {
-            var key = (draft.PlanDate.Date, draft.PassType);
+            var day = draft.PlanDate.Date;
+            var key = (day, draft.PassType);
+            long ticketId;
             if (_key.TryGetValue(key, out var existingId))
             {
                 var existing = _byId[existingId];
@@ -40,26 +42,41 @@ public sealed class InMemoryBdTicketStore : IBdTicketStore
                 existing.PrizeAmount = null;
                 existing.SettledAt = null;
                 existing.Legs = MapLegs(existingId, draft.Legs);
-                return Task.FromResult(existingId);
+                ticketId = existingId;
+            }
+            else
+            {
+                ticketId = _nextId++;
+                var rec = new TicketRecord
+                {
+                    TicketId = ticketId,
+                    PlanDate = day,
+                    Board = Boards.Bd,
+                    PassType = draft.PassType,
+                    LegCount = draft.LegCount,
+                    BetCount = draft.BetCount,
+                    Multiple = draft.Multiple,
+                    BetAmount = draft.BetAmount,
+                    Status = "PENDING",
+                    Legs = MapLegs(ticketId, draft.Legs)
+                };
+                _byId[ticketId] = rec;
+                _key[key] = ticketId;
             }
 
-            var id = _nextId++;
-            var rec = new TicketRecord
+            // 与 TicketRepository 一致：同日其它 PENDING 且 PassType 不同的票标 VOID。
+            foreach (var other in _byId.Values)
             {
-                TicketId = id,
-                PlanDate = draft.PlanDate.Date,
-                Board = Boards.Bd,
-                PassType = draft.PassType,
-                LegCount = draft.LegCount,
-                BetCount = draft.BetCount,
-                Multiple = draft.Multiple,
-                BetAmount = draft.BetAmount,
-                Status = "PENDING",
-                Legs = MapLegs(id, draft.Legs)
-            };
-            _byId[id] = rec;
-            _key[key] = id;
-            return Task.FromResult(id);
+                if (other.TicketId == ticketId) continue;
+                if (other.PlanDate.Date != day) continue;
+                if (string.Equals(other.PassType, draft.PassType, StringComparison.Ordinal)) continue;
+                if (other.Status != "PENDING") continue;
+                other.Status = BdTicketSavedRead.VoidStatus;
+                other.SettledAt = DateTime.Now;
+                _key.Remove((day, other.PassType));
+            }
+
+            return Task.FromResult(ticketId);
         }
     }
 
@@ -73,9 +90,46 @@ public sealed class InMemoryBdTicketStore : IBdTicketStore
     {
         lock (_gate)
         {
-            if (!_key.TryGetValue((planDate.Date, passType), out var id))
-                return Task.FromResult<TicketRecord?>(null);
-            return Task.FromResult<TicketRecord?>(Clone(_byId[id]));
+            // 排除 VOID；同键多行（含历史 VOID）取最新非 VOID TicketId。
+            TicketRecord? best = null;
+            foreach (var r in _byId.Values)
+            {
+                if (r.PlanDate.Date != planDate.Date) continue;
+                if (!string.Equals(r.PassType, passType, StringComparison.Ordinal)) continue;
+                if (string.Equals(r.Status, BdTicketSavedRead.VoidStatus, StringComparison.OrdinalIgnoreCase))
+                    continue;
+                if (best is null || r.TicketId > best.TicketId)
+                    best = r;
+            }
+            return Task.FromResult(best is null ? null : Clone(best));
+        }
+    }
+
+    /// <summary>单测专用：把已有票标成 VOID（模拟票型切换后的审计行）。</summary>
+    public void MarkVoid(long ticketId)
+    {
+        lock (_gate)
+        {
+            if (!_byId.TryGetValue(ticketId, out var rec)) return;
+            rec.Status = BdTicketSavedRead.VoidStatus;
+            rec.SettledAt = DateTime.Now;
+            _key.Remove((rec.PlanDate.Date, rec.PassType));
+        }
+    }
+
+    /// <summary>单测专用：插入同键第二行（历史多行场景），不走 Upsert 唯一键覆盖。</summary>
+    public long SeedRaw(TicketRecord record)
+    {
+        lock (_gate)
+        {
+            if (record.TicketId <= 0)
+                record.TicketId = _nextId++;
+            else if (record.TicketId >= _nextId)
+                _nextId = record.TicketId + 1;
+            _byId[record.TicketId] = record;
+            if (!string.Equals(record.Status, BdTicketSavedRead.VoidStatus, StringComparison.OrdinalIgnoreCase))
+                _key[(record.PlanDate.Date, record.PassType)] = record.TicketId;
+            return record.TicketId;
         }
     }
 

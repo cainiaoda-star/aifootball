@@ -2,6 +2,8 @@ using AiFootBall.Core.Models;
 using AiFootBall.Core.Models.Candidate;
 using AiFootBall.Sources;
 using Xunit;
+using TicketRecord = AiFootBall.Core.Models.TicketRecord;
+using TicketLegRecord = AiFootBall.Core.Models.TicketLegRecord;
 
 namespace AiFootBall.Tests;
 
@@ -297,5 +299,175 @@ public class BdTicketDevTests
         Assert.Equal(1, BdTicketSettleScope.NoExpectDateOffsetTo);
         Assert.Equal(15, BdTicketRules.MaxTicketLegs);
         Assert.Equal(13, BdTicketRules.MinTicketLegs);
+    }
+
+    [Fact]
+    public async Task GetByKey_Skips_Void_Only_Same_Pass()
+    {
+        var store = new InMemoryBdTicketStore();
+        var day = DateTime.Today;
+        var draft = BdTicketBuilder.BuildFromSteady(SteadyLegs(6), day);
+        // 6 腿不够 13，BuildFromSteady 会 null；直接 Seed 一张 VOID 6串1
+        Assert.Null(draft);
+        var voidId = store.SeedRaw(new TicketRecord
+        {
+            PlanDate = day,
+            Board = Boards.Bd,
+            PassType = "6串1",
+            LegCount = 6,
+            BetCount = 1,
+            Multiple = 1,
+            BetAmount = 2m,
+            Status = BdTicketSavedRead.VoidStatus,
+            Legs = new List<TicketLegRecord>()
+        });
+        Assert.True(voidId > 0);
+        Assert.Null(await store.GetByKeyAsync(day, "6串1"));
+        Assert.False(BdTicketSavedRead.IsUsableDraft(await store.GetAsync(voidId)));
+    }
+
+    [Fact]
+    public async Task GetByKey_Prefers_Pending_Over_Void_Same_Pass()
+    {
+        var store = new InMemoryBdTicketStore();
+        var day = DateTime.Today;
+        store.SeedRaw(new TicketRecord
+        {
+            TicketId = 10,
+            PlanDate = day,
+            Board = Boards.Bd,
+            PassType = "13串1",
+            LegCount = 13,
+            BetCount = 1,
+            Multiple = 1,
+            BetAmount = 2m,
+            Status = BdTicketSavedRead.VoidStatus,
+            Legs = new List<TicketLegRecord>()
+        });
+        store.SeedRaw(new TicketRecord
+        {
+            TicketId = 20,
+            PlanDate = day,
+            Board = Boards.Bd,
+            PassType = "13串1",
+            LegCount = 13,
+            BetCount = 1,
+            Multiple = 1,
+            BetAmount = 2m,
+            Status = "PENDING",
+            Legs = new List<TicketLegRecord>()
+        });
+        var got = await store.GetByKeyAsync(day, "13串1");
+        Assert.NotNull(got);
+        Assert.Equal(20, got!.TicketId);
+        Assert.Equal("PENDING", got.Status);
+    }
+
+    [Fact]
+    public async Task Saved_Fallback_Skips_Void_6串1_When_No_Active()
+    {
+        var store = new InMemoryBdTicketStore();
+        var day = DateTime.Today;
+        store.SeedRaw(new TicketRecord
+        {
+            PlanDate = day,
+            Board = Boards.Bd,
+            PassType = "6串1",
+            LegCount = 6,
+            BetCount = 1,
+            Multiple = 1,
+            BetAmount = 2m,
+            Status = BdTicketSavedRead.VoidStatus,
+            Legs = new List<TicketLegRecord>()
+        });
+        var resolved = await BdTicketSavedRead.ResolveByPassFallbackAsync(store, day);
+        Assert.Null(resolved);
+    }
+
+    [Fact]
+    public async Task Saved_Fallback_Skips_Void_Old_Key_Then_Hits_Active_Combo()
+    {
+        var store = new InMemoryBdTicketStore();
+        var day = DateTime.Today;
+        store.SeedRaw(new TicketRecord
+        {
+            PlanDate = day,
+            Board = Boards.Bd,
+            PassType = "6串1",
+            LegCount = 6,
+            BetCount = 1,
+            Multiple = 1,
+            BetAmount = 2m,
+            Status = BdTicketSavedRead.VoidStatus,
+            Legs = new List<TicketLegRecord>()
+        });
+        var active = BdTicketBuilder.BuildFromSteady(SteadyLegs(15), day)!;
+        var id = await store.UpsertAsync(active);
+        var resolved = await BdTicketSavedRead.ResolveByPassFallbackAsync(store, day);
+        Assert.NotNull(resolved);
+        Assert.Equal(id, resolved!.TicketId);
+        Assert.Equal("15串1#14串1#13串1", resolved.PassType);
+        Assert.Equal("PENDING", resolved.Status);
+        Assert.Null(await store.GetByKeyAsync(day, "6串1"));
+    }
+
+    [Fact]
+    public async Task Evidence_Pointing_At_Void_Is_Not_Usable_Draft()
+    {
+        var store = new InMemoryBdTicketStore();
+        var day = DateTime.Today;
+        var draft = BdTicketBuilder.BuildFromSteady(SteadyLegs(13), day)!;
+        var id = await store.UpsertAsync(draft);
+        store.MarkVoid(id);
+        var fromId = BdTicketSavedRead.PreferUsable(await store.GetAsync(id));
+        Assert.Null(fromId);
+        Assert.Null(await store.GetByKeyAsync(day, "13串1"));
+        Assert.Null(await BdTicketSavedRead.ResolveByPassFallbackAsync(store, day));
+    }
+
+    [Fact]
+    public async Task Upsert_New_PassType_Voids_Same_Day_Pending()
+    {
+        var store = new InMemoryBdTicketStore();
+        var day = DateTime.Today;
+        var oldId = await store.UpsertAsync(BdTicketBuilder.BuildFromSteady(SteadyLegs(13), day)!);
+        var newId = await store.UpsertAsync(BdTicketBuilder.BuildFromSteady(SteadyLegs(15), day)!);
+        Assert.NotEqual(oldId, newId);
+        Assert.Equal(BdTicketSavedRead.VoidStatus, (await store.GetAsync(oldId))!.Status);
+        Assert.Equal("PENDING", (await store.GetAsync(newId))!.Status);
+        Assert.Null(await store.GetByKeyAsync(day, "13串1"));
+        Assert.Equal(newId, (await store.GetByKeyAsync(day, "15串1#14串1#13串1"))!.TicketId);
+    }
+
+    [Fact]
+    public void Settle_14_Combo_All_Hit_Won()
+    {
+        var draft = BdTicketBuilder.BuildFromSteady(SteadyLegs(14), DateTime.Today)!;
+        Assert.Equal("14串1#13串1", draft.PassType);
+        Assert.Equal(15, draft.BetCount);
+        var r = BdTicketSettlement.Settle(draft, Enumerable.Range(0, 14).Select(_ => Hit(2.0m)).ToArray());
+        Assert.Equal(BdTicketSettlement.StatusWon, r.Status);
+        Assert.True(r.PrizeAmount > 0);
+    }
+
+    [Fact]
+    public void Settle_14_Hit_13_Still_Can_Win()
+    {
+        var draft = BdTicketBuilder.BuildFromSteady(SteadyLegs(14), DateTime.Today)!;
+        var outcomes = Enumerable.Range(0, 14).Select(_ => Hit(2.0m)).ToArray();
+        outcomes[13] = Miss();
+        var r = BdTicketSettlement.Settle(draft, outcomes);
+        Assert.Equal(BdTicketSettlement.StatusWon, r.Status);
+    }
+
+    [Fact]
+    public void Settle_14_Hit_Under_13_Lost()
+    {
+        var draft = BdTicketBuilder.BuildFromSteady(SteadyLegs(14), DateTime.Today)!;
+        var outcomes = Enumerable.Range(0, 14).Select(_ => Hit(2.0m)).ToArray();
+        outcomes[12] = Miss();
+        outcomes[13] = Miss();
+        var r = BdTicketSettlement.Settle(draft, outcomes);
+        Assert.Equal(BdTicketSettlement.StatusLost, r.Status);
     }
 }

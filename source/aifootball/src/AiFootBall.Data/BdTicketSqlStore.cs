@@ -200,19 +200,28 @@ public sealed class BdTicketSqlStore : IBdTicketStore
             }, cancellationToken: ct));
     }
 
+    /// <summary>
+    /// 最新草稿证据。只认对应 TicketPlan 仍非 VOID 的行——证据若仍指向已被票型切换作废的票，不当作现行草稿。
+    /// </summary>
     public async Task<object?> GetLatestDraftEvidenceAsync(DateTime? planDate = null, CancellationToken ct = default)
     {
         await using var conn = await _factory.OpenAsync(ct);
         if (planDate is DateTime d)
         {
             return await conn.QueryFirstOrDefaultAsync(new CommandDefinition(
-                @"SELECT TOP 1 EvidenceId, TicketId, PlanDate, PassType, LegCount, BetCount, BetAmount, SavedAt, Note
-                  FROM dbo.BdTicketDraftEvidence WHERE PlanDate=@d ORDER BY EvidenceId DESC",
+                @"SELECT TOP 1 e.EvidenceId, e.TicketId, e.PlanDate, e.PassType, e.LegCount, e.BetCount, e.BetAmount, e.SavedAt, e.Note
+                  FROM dbo.BdTicketDraftEvidence e
+                  INNER JOIN dbo.TicketPlan t ON t.TicketId = e.TicketId
+                  WHERE e.PlanDate=@d AND t.Status <> 'VOID'
+                  ORDER BY e.EvidenceId DESC",
                 new { d = d.Date }, cancellationToken: ct));
         }
         return await conn.QueryFirstOrDefaultAsync(new CommandDefinition(
-            @"SELECT TOP 1 EvidenceId, TicketId, PlanDate, PassType, LegCount, BetCount, BetAmount, SavedAt, Note
-              FROM dbo.BdTicketDraftEvidence ORDER BY EvidenceId DESC",
+            @"SELECT TOP 1 e.EvidenceId, e.TicketId, e.PlanDate, e.PassType, e.LegCount, e.BetCount, e.BetAmount, e.SavedAt, e.Note
+              FROM dbo.BdTicketDraftEvidence e
+              INNER JOIN dbo.TicketPlan t ON t.TicketId = e.TicketId
+              WHERE t.Status <> 'VOID'
+              ORDER BY e.EvidenceId DESC",
             cancellationToken: ct));
     }
 

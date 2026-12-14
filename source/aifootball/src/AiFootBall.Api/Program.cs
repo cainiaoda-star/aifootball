@@ -2459,28 +2459,24 @@ app.MapGet("/api/bd/ticket-draft/saved", async (SqlConnectionFactory db, long? t
 
     AiFootBall.Core.Models.TicketRecord? ticket = null;
     if (ticketId is long id)
-        ticket = await store.GetAsync(id, ct);
+    {
+        // 显式 TicketId：VOID 不当作有效草稿
+        ticket = BdTicketSavedRead.PreferUsable(await store.GetAsync(id, ct));
+    }
     else
     {
         var day = DateTime.TryParse(date, out var d) ? d.Date : DateTime.Today;
+        // GetLatestDraftEvidenceAsync 已 JOIN 排除 VOID 票；仍再 PreferUsable 兜底
         var evidence = await store.GetLatestDraftEvidenceAsync(day, ct);
         if (evidence is not null)
         {
             var evId = (long)((dynamic)evidence).TicketId;
-            ticket = await store.GetAsync(evId, ct);
+            ticket = BdTicketSavedRead.PreferUsable(await store.GetAsync(evId, ct));
         }
         if (ticket is null)
         {
-            // 无证据时按当日过关键尝试读回（新票型优先；旧键保留兼容）
-            foreach (var pass in new[]
-                     {
-                         "15串1#14串1#13串1", "14串1#13串1", "13串1",
-                         "6串1", "10串1", "9串1", "8串1", "2串1", "单关"
-                     })
-            {
-                ticket = await store.GetByKeyAsync(day, pass, ct);
-                if (ticket is not null) break;
-            }
+            // 无有效证据时按当日过关键尝试读回（GetByKey 已排除 VOID；PreferUsable 双保险）
+            ticket = await BdTicketSavedRead.ResolveByPassFallbackAsync(store, day, ct);
         }
     }
 

@@ -221,14 +221,18 @@ public sealed class TicketRepository
         return ticket;
     }
 
-    /// <summary>按 (出票日, Board, 过关) 读回。北单用 Board=bd。</summary>
+    /// <summary>
+    /// 按 (出票日, Board, 过关) 读回现行票。北单用 Board=bd。
+    /// 排除 Status='VOID'（票型切换留下的审计行）；同键多行时取最新非 VOID TicketId。
+    /// </summary>
     public async Task<TicketRecord?> GetByKeyAsync(DateTime planDate, string board, string passType,
         CancellationToken ct = default)
     {
         await using var conn = await _factory.OpenAsync(ct);
         var id = await conn.QuerySingleOrDefaultAsync<long?>(new CommandDefinition(
-            @"SELECT TicketId FROM dbo.TicketPlan
-              WHERE PlanDate=@d AND Board=@b AND PassType=@p",
+            @"SELECT TOP 1 TicketId FROM dbo.TicketPlan
+              WHERE PlanDate=@d AND Board=@b AND PassType=@p AND Status <> 'VOID'
+              ORDER BY TicketId DESC",
             new { d = planDate.Date, b = board, p = passType }, cancellationToken: ct));
         if (id is null) return null;
         return await GetAsync(id.Value, ct);
