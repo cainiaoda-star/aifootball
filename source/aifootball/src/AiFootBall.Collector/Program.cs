@@ -360,6 +360,111 @@ internal static class Program
                 case "report":
                     return await PrintReport(lottoRepo, fbRepo, oddsRepo, exchangeRepo);
 
+                case "bdpredict":
+                {
+                    // 北单让球胜平负只读预测（2026-12-14）：走现有 RecommendAsync(Boards.Bd)
+                    // + BdSpfPickService 串关筛选，默认不落库。历史依据是库内已有比分样本
+                    // （FbBdHistory / 命中率拟合），本命令不补爬历史页。
+                    var outPath = opts.GetValueOrDefault("out", "");
+                    if (string.IsNullOrWhiteSpace(outPath))
+                    {
+                        Console.WriteLine("用法：bdpredict --out <json路径> [--save 禁止，本命令永不落库]");
+                        return 1;
+                    }
+                    if (opts.ContainsKey("save"))
+                    {
+                        Console.WriteLine("bdpredict 拒绝 --save：研究报告只读，请用生产 API/作业另批落库。");
+                        return 1;
+                    }
+
+                    var now = DateTime.Now;
+                    var recs = await recService.RecommendAsync(Boards.Bd);
+                    var upcoming = recs
+                        .Where(r => r.MatchTime is DateTime mt && mt > now)
+                        .OrderBy(r => r.MatchTime)
+                        .ThenBy(r => r.MatchNo)
+                        .ToList();
+
+                    var pickSvc = new BdSpfPickService(recService, bettingRepo);
+                    var day = await pickSvc.BuildAsync();
+
+                    static string SideText(char? s) => s switch
+                    {
+                        '3' => "让胜",
+                        '1' => "让平",
+                        '0' => "让负",
+                        _ => "无"
+                    };
+
+                    var payload = new
+                    {
+                        machine = Environment.MachineName,
+                        generatedAt = now.ToString("yyyy-MM-dd HH:mm:ss"),
+                        play = "北单让球胜平负",
+                        codePath = "RecommendationService.RecommendAsync(Boards.Bd) → RecommendationSelection.ApplyBdHandicap；筛选 BdSpfPickService.BuildAsync",
+                        note = "只读预测，未写 FbBdSpfPick / Recommendation；未启用 bd-spf-pick 作业",
+                        upcomingCount = upcoming.Count,
+                        matches = upcoming.Select(r => new
+                        {
+                            r.Expect,
+                            r.MatchNo,
+                            r.MatchId,
+                            r.LeagueName,
+                            r.HomeTeam,
+                            r.AwayTeam,
+                            matchTime = r.MatchTime?.ToString("yyyy-MM-dd HH:mm:ss"),
+                            handicap = r.Handicap,
+                            predictSide = r.RecHandicap?.ToString(),
+                            predictSideText = SideText(r.RecHandicap),
+                            handicapProbabilityPct = r.HandicapProbability,
+                            handicapDrawProbabilityPct = r.HandicapDrawProbability,
+                            handicapModelProbabilityPct = r.HandicapModelProbability,
+                            handicapMarketProbabilityPct = r.HandicapMarketProbability,
+                            handicapOdds = r.HandicapOdds,
+                            pickOdds = r.PickOdds,
+                            signalDesc = r.SignalDesc
+                        }).ToList(),
+                        serialSteady = (day?.Steady ?? new List<BdSpfPick>()).Select(p => new
+                        {
+                            p.MatchNo,
+                            p.MatchId,
+                            p.LeagueName,
+                            p.HomeTeam,
+                            p.AwayTeam,
+                            matchTime = p.MatchTime?.ToString("yyyy-MM-dd HH:mm:ss"),
+                            p.Handicap,
+                            side = (p.HandicapSide ?? p.Side).ToString(),
+                            sideText = SideText(p.HandicapSide ?? p.Side),
+                            probabilityPct = p.HandicapProbability,
+                            odds = p.HandicapOdds,
+                            p.Reason
+                        }).ToList(),
+                        reverseRefs = (day?.Reverse ?? new List<BdSpfPick>()).Select(p => new
+                        {
+                            p.MatchNo,
+                            p.MatchId,
+                            p.LeagueName,
+                            p.HomeTeam,
+                            p.AwayTeam,
+                            matchTime = p.MatchTime?.ToString("yyyy-MM-dd HH:mm:ss"),
+                            p.Handicap,
+                            side = (p.HandicapSide ?? p.Side).ToString(),
+                            sideText = SideText(p.HandicapSide ?? p.Side),
+                            probabilityPct = p.HandicapProbability,
+                            odds = p.HandicapOdds,
+                            p.Reason
+                        }).ToList()
+                    };
+
+                    var dir = Path.GetDirectoryName(Path.GetFullPath(outPath));
+                    if (!string.IsNullOrWhiteSpace(dir)) Directory.CreateDirectory(dir);
+                    var json = System.Text.Json.JsonSerializer.Serialize(payload,
+                        new System.Text.Json.JsonSerializerOptions { WriteIndented = true });
+                    await File.WriteAllTextAsync(outPath, json);
+                    Console.WriteLine($"北单只读预测已写入 {Path.GetFullPath(outPath)}（未开赛 {upcoming.Count} 场；串关正路 {day?.Steady.Count ?? 0} / 反向 {day?.Reverse.Count ?? 0}）");
+                    return 0;
+                }
+
                 case "probe":
                 {
                     if (!opts.TryGetValue("fid", out var fidText) || !long.TryParse(fidText, out var fid))
@@ -558,6 +663,7 @@ internal static class Program
               scheduler --once odds-backfill        手动执行一次指定作业
               report                                打印数据概览（含赔率与必发覆盖）
               probe --fid 1442570 [--kind exchange] 诊断单场抓取结果
+              bdpredict --out path.json             北单让球胜平负只读预测（不落库、不补爬历史）
             """);
     }
 }
