@@ -545,4 +545,132 @@ SELECT COUNT(*) FROM dbo.BdTicketDraftEvidence WHERE EvidenceId=3 AND TicketId=2
         Assert.True(await r.ReadAsync());
         Assert.Equal(1, r.GetInt32(0));
     }
+
+    /// <summary>无期号行为：仅次日完场且唯一 → 可结算。</summary>
+    [Fact]
+    public async Task NoExpect_NextDayOnly_Unique_Settles()
+    {
+        RequireDb();
+        var store = new BdTicketSqlStore(_factory!);
+        var day = new DateTime(2099, 4, 1);
+        var p1 = Steady(9810, '3', -1m, 2.0m);
+        p1.HomeTeam = "次日主队";
+        p1.AwayTeam = "次日客队";
+        var draft = BdTicketBuilder.BuildFromSteady(new[] { p1 }, day)!;
+        draft.Legs[0].MatchId = null;
+        var id = await store.UpsertAsync(draft);
+        await using (var conn = await _factory!.OpenAsync())
+        {
+            await Exec(conn, @"
+INSERT INTO dbo.FbBdHistory(Expect,MatchNo,MatchId,HomeTeam,AwayTeam,EndTime,Handicap,HomeScore,AwayScore,ResultCode,ResultSp)
+VALUES (209930,1,NULL,N'次日主队',N'次日客队','2099-04-02',-1,3,0,'3',2.60);");
+        }
+        Assert.Equal(1, await store.SettlePendingAsync(day));
+        var after = await store.GetAsync(id);
+        Assert.Equal("WON", after!.Status);
+        Assert.Equal(2m * 2.60m, after.PrizeAmount);
+    }
+
+    /// <summary>无期号行为：当天与次日各一条同名完场 → PENDING。</summary>
+    [Fact]
+    public async Task NoExpect_SameDayAndNextDay_Keeps_Pending()
+    {
+        RequireDb();
+        var store = new BdTicketSqlStore(_factory!);
+        var day = new DateTime(2099, 4, 3);
+        var p1 = Steady(9811, '3', -1m, 2.0m);
+        p1.HomeTeam = "两日主队";
+        p1.AwayTeam = "两日客队";
+        var draft = BdTicketBuilder.BuildFromSteady(new[] { p1 }, day)!;
+        draft.Legs[0].MatchId = null;
+        var id = await store.UpsertAsync(draft);
+        await using (var conn = await _factory!.OpenAsync())
+        {
+            await Exec(conn, @"
+INSERT INTO dbo.FbBdHistory(Expect,MatchNo,MatchId,HomeTeam,AwayTeam,EndTime,Handicap,HomeScore,AwayScore,ResultCode,ResultSp)
+VALUES (209931,1,NULL,N'两日主队',N'两日客队','2099-04-03',-1,3,0,'3',2.1);
+INSERT INTO dbo.FbBdHistory(Expect,MatchNo,MatchId,HomeTeam,AwayTeam,EndTime,Handicap,HomeScore,AwayScore,ResultCode,ResultSp)
+VALUES (209931,2,NULL,N'两日主队',N'两日客队','2099-04-04',-1,2,0,'3',2.2);");
+        }
+        Assert.Equal(0, await store.SettlePendingAsync(day));
+        Assert.Equal("PENDING", (await store.GetAsync(id))!.Status);
+    }
+
+    /// <summary>队名+期号：窗口外同期同名完场不得结算。</summary>
+    [Fact]
+    public async Task TeamFallback_Expect_OutsideWindow_Keeps_Pending()
+    {
+        RequireDb();
+        var store = new BdTicketSqlStore(_factory!);
+        var day = new DateTime(2099, 4, 10);
+        var p1 = Steady(9820, '3', -1m, 2.0m);
+        p1.HomeTeam = "期窗外主";
+        p1.AwayTeam = "期窗外客";
+        var draft = BdTicketBuilder.BuildFromSteady(new[] { p1 }, day)!;
+        await using (var conn = await _factory!.OpenAsync())
+        {
+            await Exec(conn, @"
+INSERT INTO dbo.FbBdHistory(Expect,MatchNo,MatchId,HomeTeam,AwayTeam,EndTime,Handicap,HomeScore,AwayScore,ResultCode,ResultSp)
+VALUES (209940,1,9820,N'期窗外主',N'期窗外客','2099-04-10',-1,NULL,NULL,NULL,NULL);
+INSERT INTO dbo.FbBdHistory(Expect,MatchNo,MatchId,HomeTeam,AwayTeam,EndTime,Handicap,HomeScore,AwayScore,ResultCode,ResultSp)
+VALUES (209940,2,NULL,N'期窗外主',N'期窗外客','2099-03-01',-1,3,0,'3',2.50);");
+        }
+        var id = await store.UpsertAsync(draft);
+        Assert.Equal(0, await store.SettlePendingAsync(day));
+        Assert.Equal("PENDING", (await store.GetAsync(id))!.Status);
+    }
+
+    /// <summary>队名+期号：窗口内恰好 1 条可结算。</summary>
+    [Fact]
+    public async Task TeamFallback_Expect_InsideWindow_Unique_Settles()
+    {
+        RequireDb();
+        var store = new BdTicketSqlStore(_factory!);
+        var day = new DateTime(2099, 4, 11);
+        var p1 = Steady(9821, '3', -1m, 2.0m);
+        p1.HomeTeam = "期内主";
+        p1.AwayTeam = "期内客";
+        var draft = BdTicketBuilder.BuildFromSteady(new[] { p1 }, day)!;
+        await using (var conn = await _factory!.OpenAsync())
+        {
+            await Exec(conn, @"
+INSERT INTO dbo.FbBdHistory(Expect,MatchNo,MatchId,HomeTeam,AwayTeam,EndTime,Handicap,HomeScore,AwayScore,ResultCode,ResultSp)
+VALUES (209941,1,9821,N'期内主',N'期内客','2099-04-11',-1,NULL,NULL,NULL,NULL);
+INSERT INTO dbo.FbBdHistory(Expect,MatchNo,MatchId,HomeTeam,AwayTeam,EndTime,Handicap,HomeScore,AwayScore,ResultCode,ResultSp)
+VALUES (209941,2,NULL,N'期内主',N'期内客','2099-04-11',-1,2,0,'3',2.35);
+INSERT INTO dbo.FbBdHistory(Expect,MatchNo,MatchId,HomeTeam,AwayTeam,EndTime,Handicap,HomeScore,AwayScore,ResultCode,ResultSp)
+VALUES (209941,3,NULL,N'期内主',N'期内客','2099-03-01',-1,1,0,'3',9.99);");
+        }
+        var id = await store.UpsertAsync(draft);
+        Assert.Equal(1, await store.SettlePendingAsync(day));
+        var after = await store.GetAsync(id);
+        Assert.Equal("WON", after!.Status);
+        Assert.Equal(2m * 2.35m, after.PrizeAmount);
+    }
+
+    /// <summary>队名+期号：窗口内同名完场不是恰好 1 条 → PENDING。</summary>
+    [Fact]
+    public async Task TeamFallback_Expect_InsideWindow_NonUnique_Keeps_Pending()
+    {
+        RequireDb();
+        var store = new BdTicketSqlStore(_factory!);
+        var day = new DateTime(2099, 4, 12);
+        var p1 = Steady(9822, '3', -1m, 2.0m);
+        p1.HomeTeam = "期多主";
+        p1.AwayTeam = "期多客";
+        var draft = BdTicketBuilder.BuildFromSteady(new[] { p1 }, day)!;
+        await using (var conn = await _factory!.OpenAsync())
+        {
+            await Exec(conn, @"
+INSERT INTO dbo.FbBdHistory(Expect,MatchNo,MatchId,HomeTeam,AwayTeam,EndTime,Handicap,HomeScore,AwayScore,ResultCode,ResultSp)
+VALUES (209942,1,9822,N'期多主',N'期多客','2099-04-12',-1,NULL,NULL,NULL,NULL);
+INSERT INTO dbo.FbBdHistory(Expect,MatchNo,MatchId,HomeTeam,AwayTeam,EndTime,Handicap,HomeScore,AwayScore,ResultCode,ResultSp)
+VALUES (209942,2,NULL,N'期多主',N'期多客','2099-04-12',-1,3,0,'3',2.1);
+INSERT INTO dbo.FbBdHistory(Expect,MatchNo,MatchId,HomeTeam,AwayTeam,EndTime,Handicap,HomeScore,AwayScore,ResultCode,ResultSp)
+VALUES (209942,3,NULL,N'期多主',N'期多客','2099-04-13',-1,2,0,'3',2.2);");
+        }
+        var id = await store.UpsertAsync(draft);
+        Assert.Equal(0, await store.SettlePendingAsync(day));
+        Assert.Equal("PENDING", (await store.GetAsync(id))!.Status);
+    }
 }

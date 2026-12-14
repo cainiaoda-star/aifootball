@@ -141,27 +141,30 @@ public sealed class BdTicketSqlStore : IBdTicketStore
     }
 
     /// <summary>
-    /// 队名兜底：有期号则按 Expect；无期号则按 <see cref="BdTicketSettleScope"/> 锁定窗口。
+    /// 队名兜底：有期号则 Expect + 本票日期窗口；无期号则仅本票日期窗口。
     /// 候选完场行不是恰好 1 条时返回 null（整票保持 PENDING）。
     /// </summary>
     private static async Task<BdScoreRow?> ResolveUniqueTeamFallbackAsync(
         SqlConnection conn, string home, string away, int? expect, DateTime planDate, CancellationToken ct)
     {
         IReadOnlyList<BdScoreRow> rows;
+        var day0 = BdTicketSettleScope.DateFrom(planDate);
+        var day1 = BdTicketSettleScope.DateTo(planDate);
         if (expect is int exp)
         {
+            // 期号路径也再限本票日期：同期同名但窗口外完场不得结算。
             rows = (await conn.QueryAsync<BdScoreRow>(new CommandDefinition(
                 @"SELECT HomeScore AS Home, AwayScore AS Away, ResultSp AS Sp
                   FROM dbo.FbBdHistory
                   WHERE HomeTeam=@h AND AwayTeam=@a
                     AND HomeScore IS NOT NULL AND AwayScore IS NOT NULL
-                    AND Expect=@exp",
-                new { h = home, a = away, exp }, cancellationToken: ct))).ToList();
+                    AND Expect=@exp
+                    AND EndTime IS NOT NULL
+                    AND CAST(EndTime AS date) >= @d0 AND CAST(EndTime AS date) <= @d1",
+                new { h = home, a = away, exp, d0 = day0, d1 = day1 }, cancellationToken: ct))).ToList();
         }
         else
         {
-            var day0 = BdTicketSettleScope.DateFrom(planDate);
-            var day1 = BdTicketSettleScope.DateTo(planDate);
             rows = (await conn.QueryAsync<BdScoreRow>(new CommandDefinition(
                 @"SELECT HomeScore AS Home, AwayScore AS Away, ResultSp AS Sp
                   FROM dbo.FbBdHistory
