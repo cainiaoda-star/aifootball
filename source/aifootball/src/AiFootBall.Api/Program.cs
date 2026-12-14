@@ -2337,6 +2337,22 @@ app.MapGet("/api/bd/ticket-draft", async (BdSpfPickService svc, RecommendationSe
 {
     var day = await svc.BuildAsync(ct);
     var draft = day is null ? null : BdTicketBuilder.BuildFromSteady(day.Steady, DateTime.Today);
+    var steadyCount = day?.Steady.Count ?? 0;
+    string? noTicketReason = null;
+    string? noTicketMessage = null;
+    if (draft is null)
+    {
+        if (steadyCount <= 0)
+        {
+            noTicketReason = "no-steady-legs";
+            noTicketMessage = "暂无串关正路，无法生成草稿票。";
+        }
+        else
+        {
+            noTicketReason = "insufficient-steady-legs-min-13";
+            noTicketMessage = "可用串关正路不足 13 场，不出 15串1/14串1/13串1。";
+        }
+    }
     var switchStatus = BdTicketSwitch.Status;
     var prior = rec.LastBdHistoryPrior;
     return Results.Ok(new
@@ -2352,6 +2368,11 @@ app.MapGet("/api/bd/ticket-draft", async (BdSpfPickService svc, RecommendationSe
         historyPrior = prior is null ? null : new { prior.SampleCount, prior.BucketCount },
         draftStatus = switchStatus.Enabled ? "issued-blocked-while-dev-gate" : "draft-preview-only",
         writesDatabase = false,
+        steadyCount,
+        maxSerialPicks = BdSpfPickService.MaxSerialPicks,
+        minTicketLegs = BdTicketRules.MinTicketLegs,
+        noTicketReason,
+        noTicketMessage,
         ticket = draft is null ? null : new
         {
             draft.Board,
@@ -2383,7 +2404,19 @@ app.MapPost("/api/bd/ticket-draft/save", async (
     var day = await svc.BuildAsync(ct);
     var draft = day is null ? null : BdTicketBuilder.BuildFromSteady(day.Steady, DateTime.Today);
     if (draft is null)
-        return Results.Ok(new { saved = false, reason = "no-steady-legs" });
+    {
+        var steadyCount = day?.Steady.Count ?? 0;
+        if (steadyCount <= 0)
+            return Results.Ok(new { saved = false, reason = "no-steady-legs", message = "暂无串关正路，无法生成草稿票。" });
+        return Results.Ok(new
+        {
+            saved = false,
+            reason = "insufficient-steady-legs-min-13",
+            message = "可用串关正路不足 13 场，不出 15串1/14串1/13串1。",
+            steadyCount,
+            minTicketLegs = BdTicketRules.MinTicketLegs
+        });
+    }
 
     await BdTicketDraftDb.EnsureDatabaseAndSchemaAsync(db.ConnectionString, ct);
     var draftFactory = BdTicketDraftDb.CreateFactory(db.ConnectionString);
@@ -2438,8 +2471,12 @@ app.MapGet("/api/bd/ticket-draft/saved", async (SqlConnectionFactory db, long? t
         }
         if (ticket is null)
         {
-            // 无证据时按当日常见过关键尝试读回（可能为空）
-            foreach (var pass in new[] { "10串1", "9串1", "8串1", "2串1", "单关" })
+            // 无证据时按当日过关键尝试读回（新票型优先；旧键保留兼容）
+            foreach (var pass in new[]
+                     {
+                         "15串1#14串1#13串1", "14串1#13串1", "13串1",
+                         "6串1", "10串1", "9串1", "8串1", "2串1", "单关"
+                     })
             {
                 ticket = await store.GetByKeyAsync(day, pass, ct);
                 if (ticket is not null) break;

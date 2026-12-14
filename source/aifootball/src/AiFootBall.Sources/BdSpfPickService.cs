@@ -14,13 +14,13 @@ namespace AiFootBall.Sources;
 ///   · RecHandicap：让球盘方向（3=让胜 / 1=让平 / 0=让负）；
 ///   · HandicapProbability：该让球方向打出的概率（引擎用让球盘去水或欧赔反推）；
 ///   · HandicapOdds：让球盘 SP（开奖前会变，参考值）。
-/// 串关正路按 HandicapProbability 降序取前 10（宁缺毋滥）；
+/// 串关正路按 HandicapProbability 降序取前 15（宁缺毋滥；为 15串1/14串1/13串1 组票）；
 /// 必发反向信号场次（主队热门但钱跑客队）单独列「爆冷参考」，不进串关。
 /// </summary>
 public sealed class BdSpfPickService
 {
-    /// <summary>串关正路最多取多少场（10串1 需要 10 场）。</summary>
-    public const int MaxSerialPicks = 10;
+    /// <summary>串关正路最多取多少场（推断落实：为支持 15串1，上限 15）。</summary>
+    public const int MaxSerialPicks = 15;
 
     /// <summary>
     /// 同一联赛最多取几注（2026-11-10 崩盘后加）。
@@ -161,7 +161,7 @@ public sealed class BdSpfPickService
         steady = steady.Where(HasUsablePrice).ToList();
         reverse = reverse.Where(HasUsablePrice).ToList();
 
-        // 串关正路：按让球盘概率降序取前 10（宁缺毋滥），同一联赛不超过 MaxPerLeague 注，
+        // 串关正路：按让球盘概率降序取前 MaxSerialPicks（宁缺毋滥），同一联赛不超过 MaxPerLeague 注，
         // 再按场次号升序展示。
         //
         // 为什么要显式循环而不是 Where 过滤：Where 带外部计数状态时，集合被二次枚举会重复计数

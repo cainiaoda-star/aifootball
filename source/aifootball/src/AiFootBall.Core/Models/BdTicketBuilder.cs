@@ -3,14 +3,15 @@ namespace AiFootBall.Core.Models;
 /// <summary>
 /// 北单票面生成：输入串关正路，输出草稿票（Board=bd）。不等于出票/落库。
 /// 不复用 MilkPickEngine.BuildTicket（那张固定 Board=Jc）。
-/// 过关：用户已确认只出 6串1；不足 6 场返回 null（不出票）。
+/// 用户已确认过关 15串1/14串1/13串1；不足 13 场返回 null（推断落实，见 BdTicketRules）。
 /// </summary>
 public static class BdTicketBuilder
 {
     /// <summary>
     /// 从串关正路名单生成草稿。自动丢弃 Kind=reverse。
-    /// 可用正路多于 6：沿用现有输入顺序 Take 前 6（正路侧排序已在 BdSpfPickService；此处不另造排序）。
-    /// 可用正路不足 6：返回 null（落实「只出 6串1」，不出更短串关/单关）。
+    /// 多于 15：沿用现有输入顺序 Take 前 15（正路侧排序已在 BdSpfPickService；此处不另造排序）。
+    /// 15/14/13：按 BdTicketRules.PassTypeForLegCount 出对应组合档。
+    /// 少于 13：返回 null（不出更短串关/单关）。
     /// </summary>
     public static TicketDraft? BuildFromSteady(IEnumerable<BdSpfPick> steadyOrMixed, DateTime planDate)
     {
@@ -18,15 +19,15 @@ public static class BdTicketBuilder
             .Where(p => !string.Equals(p.Kind, "reverse", StringComparison.OrdinalIgnoreCase))
             .Where(p => p.HandicapSide is char)
             .Where(BdSpfPickHasPrice)
-            .Take(BdTicketRules.FixedPassLegs)
+            .Take(BdTicketRules.MaxTicketLegs)
             .ToList();
-        if (legs.Count != BdTicketRules.FixedPassLegs) return null;
+        if (legs.Count < BdTicketRules.MinTicketLegs) return null;
 
-        var pass = BdTicketRules.FixedPassType;
+        var pass = BdTicketRules.PassTypeForLegCount(legs.Count);
         var betCount = BdTicketRules.BetCount(pass, legs.Count);
         var multiple = BdTicketRules.DefaultMultiple;
         var amount = BdTicketRules.Stake(pass, legs.Count, multiple);
-        if (betCount <= 0 || amount <= 0) return null;
+        if (string.IsNullOrEmpty(pass) || betCount <= 0 || amount <= 0) return null;
 
         return new TicketDraft
         {

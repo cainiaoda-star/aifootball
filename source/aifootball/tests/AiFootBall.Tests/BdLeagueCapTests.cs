@@ -118,16 +118,16 @@ public class BdLeagueCapTests
     [Fact]
     public void 总数上限仍然生效()
     {
-        // 每个联赛各 1 注，共 20 注 → 只能取 10
+        // 每个联赛各 1 注，共 20 注 → 只能取 MaxSerialPicks（现为 15）
         var ordered = Enumerable.Range(1, 20)
             .Select(i => Pick("L" + i, 50m - i, i.ToString()))
             .ToArray();
 
-        var kept = BdSpfPickService.CapPerLeague(ordered, 10, 3);
+        var kept = BdSpfPickService.CapPerLeague(ordered, BdSpfPickService.MaxSerialPicks, 3);
 
-        Assert.Equal(10, kept.Count);
+        Assert.Equal(15, kept.Count);
         Assert.Equal("1", kept[0].MatchNo);
-        Assert.Equal("10", kept[^1].MatchNo);
+        Assert.Equal("15", kept[^1].MatchNo);
     }
 
     [Fact]
@@ -169,6 +169,7 @@ public class BdLeagueCapTests
     public void 上限常数被钉死()
     {
         Assert.Equal(3, BdSpfPickService.MaxPerLeague);
-        Assert.Equal(10, BdSpfPickService.MaxSerialPicks);
+        Assert.Equal(15, BdSpfPickService.MaxSerialPicks);
     }
 }
+

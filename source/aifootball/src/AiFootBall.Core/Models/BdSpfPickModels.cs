@@ -64,7 +64,7 @@ public sealed class BdSpfPick
 
 /// <summary>
 /// 当天北单胜平负推荐（2026-11-06 调整为「串关」用途）：
-///   · Steady = 串关正路（主队/客队真碾压，宁缺毋滥取前 10，用于 10串1/9串1/8串1）；
+///   · Steady = 串关正路（主队/客队真碾压，宁缺毋滥取前 15，用于 15串1/14串1/13串1）；
 ///   · Reverse = 反向爆冷参考（钱往客胜跑，单独展示，不参与串关）。
 /// </summary>
 public sealed class BdSpfPickDay

@@ -179,11 +179,14 @@ CREATE TABLE dbo.BdTicketDraftEvidence (
             Kind = "steady"
         };
 
-    /// <summary>6串1 需要恰好 6 腿；primary 为第 1 腿，其余 5 腿用 primary*1000+i 占位。</summary>
+    /// <summary>最少 13 腿才能出票（现规则 15/14/13）；primary 为第 1 腿，其余用 primary*1000+i 占位。</summary>
     private static BdSpfPick[] SixSteady(long primaryId, char side = '3', decimal hcp = -1m, decimal odds = 2.0m)
+        => TicketLegs(primaryId, 13, side, hcp, odds);
+
+    private static BdSpfPick[] TicketLegs(long primaryId, int count, char side = '3', decimal hcp = -1m, decimal odds = 2.0m)
     {
         var list = new List<BdSpfPick> { Steady(primaryId, side, hcp, odds) };
-        for (var i = 1; i <= 5; i++)
+        for (var i = 1; i < count; i++)
             list.Add(Steady(primaryId * 1000 + i, '3', -1m, 2.05m));
         return list.ToArray();
     }
@@ -191,7 +194,7 @@ CREATE TABLE dbo.BdTicketDraftEvidence (
     private static string FillerHitSql(long primaryId, DateTime day, int expectBase)
     {
         var sb = new System.Text.StringBuilder();
-        for (var i = 1; i <= 5; i++)
+        for (var i = 1; i <= 12; i++)
         {
             var id = primaryId * 1000 + i;
             sb.Append($@"
@@ -215,12 +218,12 @@ VALUES ({expectBase + i},{i},{id},N'H{id}',N'A{id}','{day:yyyy-MM-dd}',-1,3,0,'3
         var got = await store.GetAsync(id);
         Assert.NotNull(got);
         Assert.Equal(Boards.Bd, got!.Board);
-        Assert.Equal("6串1", got.PassType);
-        Assert.Equal(6, got.LegCount);
+        Assert.Equal("13串1", got.PassType);
+        Assert.Equal(13, got.LegCount);
         Assert.Equal(1, got.BetCount);
         Assert.Equal(2m, got.BetAmount);
         Assert.Equal("PENDING", got.Status);
-        Assert.Equal(6, got.Legs.Count);
+        Assert.Equal(13, got.Legs.Count);
 
         var again = await store.UpsertAsync(draft);
         Assert.Equal(id, again);
@@ -253,9 +256,11 @@ VALUES (209901,1,9101,N'H9101',N'A9101','2099-01-03',-1,3,0,'3',2.50);"
         var after = await store.GetAsync(id);
         Assert.NotNull(after);
         Assert.Equal("WON", after!.Status);
-        Assert.Equal(6, after.HitLegCount);
-        // 2 * 2.5 * 2^5
-        Assert.Equal(2m * 2.50m * 2.00m * 2.00m * 2.00m * 2.00m * 2.00m, after.PrizeAmount);
+        Assert.Equal(13, after.HitLegCount);
+        // 13串1 全中：2 * 2.5 * 2^12
+        var expected = 2m * 2.50m;
+        for (var i = 0; i < 12; i++) expected *= 2.00m;
+        Assert.Equal(expected, after.PrizeAmount);
         Assert.All(after.Legs, l => Assert.True(l.LineHit));
 
         // 已结算重复 Upsert 不覆盖
@@ -389,7 +394,9 @@ VALUES (209912,3,NULL,N'独一主队',N'独一客队','2099-03-01',-1,1,0,'3',9.
         Assert.Equal(1, await store.SettlePendingAsync(day));
         var after = await store.GetAsync(id);
         Assert.Equal("WON", after!.Status);
-        Assert.Equal(2m * 2.40m * 2.00m * 2.00m * 2.00m * 2.00m * 2.00m, after.PrizeAmount);
+        var prize9501 = 2m * 2.40m;
+        for (var i = 0; i < 12; i++) prize9501 *= 2.00m;
+        Assert.Equal(prize9501, after.PrizeAmount);
     }
 
     [Fact]
@@ -492,7 +499,9 @@ VALUES (209923,1,9902,N'H9902',N'A9902','2099-03-02',-1,3,0,'3',2.30);"
         Assert.Equal(1, await store.SettlePendingAsync(day));
         var after = await store.GetAsync(id);
         Assert.Equal("WON", after!.Status);
-        Assert.Equal(2m * 2.30m * 2.00m * 2.00m * 2.00m * 2.00m * 2.00m, after.PrizeAmount);
+        var prize9902 = 2m * 2.30m;
+        for (var i = 0; i < 12; i++) prize9902 *= 2.00m;
+        Assert.Equal(prize9902, after.PrizeAmount);
     }
 
     [Fact]
@@ -576,7 +585,9 @@ VALUES (209930,1,NULL,N'次日主队',N'次日客队','2099-04-02',-1,3,0,'3',2.
         Assert.Equal(1, await store.SettlePendingAsync(day));
         var after = await store.GetAsync(id);
         Assert.Equal("WON", after!.Status);
-        Assert.Equal(2m * 2.60m * 2.00m * 2.00m * 2.00m * 2.00m * 2.00m, after.PrizeAmount);
+        var prize9810 = 2m * 2.60m;
+        for (var i = 0; i < 12; i++) prize9810 *= 2.00m;
+        Assert.Equal(prize9810, after.PrizeAmount);
     }
 
     /// <summary>无期号行为：当天与次日各一条同名完场 → PENDING。</summary>
@@ -654,7 +665,9 @@ VALUES (209941,3,NULL,N'期内主',N'期内客','2099-03-01',-1,1,0,'3',9.99);"
         Assert.Equal(1, await store.SettlePendingAsync(day));
         var after = await store.GetAsync(id);
         Assert.Equal("WON", after!.Status);
-        Assert.Equal(2m * 2.35m * 2.00m * 2.00m * 2.00m * 2.00m * 2.00m, after.PrizeAmount);
+        var prize9821 = 2m * 2.35m;
+        for (var i = 0; i < 12; i++) prize9821 *= 2.00m;
+        Assert.Equal(prize9821, after.PrizeAmount);
     }
 
     /// <summary>队名+期号：窗口内同名完场不是恰好 1 条 → PENDING。</summary>
