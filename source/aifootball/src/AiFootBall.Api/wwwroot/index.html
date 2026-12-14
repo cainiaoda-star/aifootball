@@ -2136,12 +2136,13 @@ function renderBdSpfGroup(title, list, kind){
   </div>`;
 }
 
-/* ---------- 北单票面草稿（2026-12-14：展示≠出票；开关关闭仅草稿） ---------- */
+/* ---------- 北单票面草稿（GET 预览不写库；显式保存才落 AiFootBall_BdTicketDev） ---------- */
 async function loadBdTicketDraft(){
   const box = $('#bdTicketDraft');
   if(!box) return;
   try{
     const r = await api('/api/bd/ticket-draft');
+    const saved = await api('/api/bd/ticket-draft/saved').catch(() => null);
     const sw = r.switchStatus || {};
     const acc = r.acceptance || {};
     const t = r.ticket;
@@ -2152,10 +2153,10 @@ async function loadBdTicketDraft(){
     const prior = r.historyPrior
       ? `<span class="dim">FbBdHistory先验 ${r.historyPrior.sampleCount||0} 场 / ${r.historyPrior.bucketCount||0} 档</span>`
       : '<span class="dim">FbBdHistory先验未加载</span>';
-    const pers = r.persisted || {};
-    const persistMeta = pers.ticketId
-      ? `<span class="dim">草稿已写入 ${esc(pers.database||'')} #${pers.ticketId}</span>`
-      : (pers.error ? `<span class="miss-tag">草稿落库失败</span>` : '');
+    const ev = saved && saved.evidence;
+    const savedMeta = (saved && saved.ticket)
+      ? `<span class="dim">已保存 ${esc(saved.database||'')} #${saved.ticket.ticketId}${ev ? ' · 证据#'+ev.evidenceId : ''}</span>`
+      : '<span class="dim">独立库尚无保存</span>';
     if(!t){
       box.innerHTML = `<div class="board bd-spf-board"><div class="board-head">
         <span class="badge badge-bd">北单票面</span>${statusLine}
@@ -2177,14 +2178,34 @@ async function loadBdTicketDraft(){
       <span class="badge badge-bd">北单票面草稿</span>${statusLine}
       <span class="meta">${esc(t.play||'让球胜平负')} · ${esc(t.passType||'')} ·
         注数 <b>${t.betCount}</b> · 倍数 <b>${t.multiple}</b> · 金额 <b>${Number(t.betAmount||0).toFixed(2)}</b> 元
-        · ${prior} · ${persistMeta}</span>
+        · ${prior} · ${savedMeta}</span>
     </div>${block}
+    <div style="margin:6px 2px">
+      <button type="button" class="btn" id="bdTicketSaveBtn">保存草稿到独立库</button>
+      <span class="dim" id="bdTicketSaveMsg"></span>
+    </div>
     <div class="board-scroll"><table class="tbl"><thead><tr>
       <th>场次</th><th>对阵</th><th>让球</th><th>选项</th><th>SP</th>
     </tr></thead><tbody>${rows}</tbody></table></div>
-    <div class="dim" style="margin:6px 2px 10px">这是草稿展示，不是已出票。开关关闭时只写入 AiFootBall_BdTicketDev；
-      反向参考已排除（${r.reverseExcluded||0} 场）。CandidateTickets 保持关闭。部署另批。</div>
+    <div class="dim" style="margin:6px 2px 10px">GET 只预览、不写库。点「保存草稿」才写入 AiFootBall_BdTicketDev 并留证据；
+      不是已出票。反向参考已排除（${r.reverseExcluded||0} 场）。部署另批。</div>
     </div>`;
+    const btn = $('#bdTicketSaveBtn');
+    if(btn){
+      btn.onclick = async () => {
+        const msg = $('#bdTicketSaveMsg');
+        try{
+          btn.disabled = true;
+          const s = await api('/api/bd/ticket-draft/save', { method:'POST', body:'{}' });
+          if(msg) msg.textContent = s.saved
+            ? `已保存 ${s.database} #${s.ticketId}` : `未保存：${s.reason||'unknown'}`;
+          await loadBdTicketDraft();
+        }catch(e){
+          if(msg) msg.textContent = '保存失败：' + (e.message || e);
+          btn.disabled = false;
+        }
+      };
+    }
   }catch(err){
     if(err.message === 'unauthorized') return;
     box.innerHTML = '';

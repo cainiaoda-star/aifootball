@@ -119,6 +119,19 @@ CREATE TABLE dbo.FbBdHistory (
     CapturedAt datetime2(0) NOT NULL CONSTRAINT DF_BdDraft_HistCap DEFAULT SYSDATETIME(),
     CONSTRAINT PK_BdDraft_Hist PRIMARY KEY (Expect, MatchNo)
 );
+-- 独立库保存证据：显式保存动作写入，供读回核对（不是出票）。
+IF OBJECT_ID(N'dbo.BdTicketDraftEvidence', N'U') IS NULL
+CREATE TABLE dbo.BdTicketDraftEvidence (
+    EvidenceId bigint IDENTITY(1,1) NOT NULL PRIMARY KEY,
+    TicketId bigint NOT NULL,
+    PlanDate date NOT NULL,
+    PassType nvarchar(50) NOT NULL,
+    LegCount int NOT NULL,
+    BetCount int NOT NULL,
+    BetAmount decimal(10,2) NOT NULL,
+    SavedAt datetime2(0) NOT NULL CONSTRAINT DF_BdDraft_EvAt DEFAULT SYSDATETIME(),
+    Note nvarchar(200) NULL
+);
 """;
         await schema.ExecuteNonQueryAsync(ct);
     }

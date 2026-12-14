@@ -2330,36 +2330,15 @@ app.MapPost("/api/bd/spf-picks", async (
 app.MapGet("/api/bd/spf-record", async (BdSpfPickRepository repo, int? days, CancellationToken ct) =>
     Results.Ok(await repo.GetRecordAsync(days ?? 30, ct)));
 
-// 北单票面草稿 + 出票开关状态（2026-12-14）。
-// 关开关：只生成草稿，并通过 BdTicketSqlStore 写入 AiFootBall_BdTicketDev（禁止写生产 AiFootBall）。
+// 北单票面草稿 + 出票开关（2026-12-14）。
+// GET 只预览、不写库。显式 POST .../save 才写入 AiFootBall_BdTicketDev 并留证据。GET .../saved 读回。
 app.MapGet("/api/bd/ticket-switch", () => Results.Ok(BdTicketSwitch.Status));
-app.MapGet("/api/bd/ticket-draft", async (
-    BdSpfPickService svc, RecommendationService rec, SqlConnectionFactory db, CancellationToken ct) =>
+app.MapGet("/api/bd/ticket-draft", async (BdSpfPickService svc, RecommendationService rec, CancellationToken ct) =>
 {
     var day = await svc.BuildAsync(ct);
     var draft = day is null ? null : BdTicketBuilder.BuildFromSteady(day.Steady, DateTime.Today);
     var switchStatus = BdTicketSwitch.Status;
     var prior = rec.LastBdHistoryPrior;
-
-    long? persistedId = null;
-    string? persistDatabase = null;
-    string? persistError = null;
-    if (draft is not null && !switchStatus.Enabled)
-    {
-        try
-        {
-            await BdTicketDraftDb.EnsureDatabaseAndSchemaAsync(db.ConnectionString, ct);
-            var draftFactory = BdTicketDraftDb.CreateFactory(db.ConnectionString);
-            var store = new BdTicketSqlStore(draftFactory);
-            persistedId = await store.UpsertAsync(draft, ct);
-            persistDatabase = BdTicketDraftDb.DatabaseName;
-        }
-        catch (Exception ex)
-        {
-            persistError = ex.GetType().Name + ": " + ex.Message;
-        }
-    }
-
     return Results.Ok(new
     {
         switchStatus,
@@ -2371,14 +2350,8 @@ app.MapGet("/api/bd/ticket-draft", async (
             legacy55 = BdTicketAcceptance.Legacy55Conclusion
         },
         historyPrior = prior is null ? null : new { prior.SampleCount, prior.BucketCount },
-        draftStatus = switchStatus.Enabled ? "issued-blocked-while-dev-gate" : "draft-only",
-        persisted = new
-        {
-            ticketId = persistedId,
-            database = persistDatabase,
-            mode = "draft-only-dev-db",
-            error = persistError
-        },
+        draftStatus = switchStatus.Enabled ? "issued-blocked-while-dev-gate" : "draft-preview-only",
+        writesDatabase = false,
         ticket = draft is null ? null : new
         {
             draft.Board,
@@ -2389,7 +2362,7 @@ app.MapGet("/api/bd/ticket-draft", async (
             draft.BetAmount,
             unitStake = BdTicketRules.UnitStake,
             play = BdTicketRules.PlayName,
-            note = "草稿票面：开关关闭时不可出票，只写入 AiFootBall_BdTicketDev；反向参考未纳入。",
+            note = "预览草稿：GET 不写库。保存请用 POST /api/bd/ticket-draft/save（关开关只写 AiFootBall_BdTicketDev）。",
             legs = draft.Legs.Select(l => new
             {
                 l.Seq, l.MatchNo, l.HomeTeam, l.AwayTeam, l.Handicap,
@@ -2398,6 +2371,104 @@ app.MapGet("/api/bd/ticket-draft", async (
             })
         },
         reverseExcluded = day?.Reverse.Count ?? 0
+    });
+});
+
+app.MapPost("/api/bd/ticket-draft/save", async (
+    BdSpfPickService svc, SqlConnectionFactory db, CancellationToken ct) =>
+{
+    if (BdTicketSwitch.Enabled)
+        return Results.Conflict(new { error = "出票开关已开：本接口只服务关开关草稿落独立库，拒绝保存。" });
+
+    var day = await svc.BuildAsync(ct);
+    var draft = day is null ? null : BdTicketBuilder.BuildFromSteady(day.Steady, DateTime.Today);
+    if (draft is null)
+        return Results.Ok(new { saved = false, reason = "no-steady-legs" });
+
+    await BdTicketDraftDb.EnsureDatabaseAndSchemaAsync(db.ConnectionString, ct);
+    var draftFactory = BdTicketDraftDb.CreateFactory(db.ConnectionString);
+    var store = new BdTicketSqlStore(draftFactory);
+    var ticketId = await store.UpsertAsync(draft, ct);
+    await store.WriteDraftEvidenceAsync(ticketId, draft, "explicit-save-via-POST", ct);
+    var readBack = await store.GetAsync(ticketId, ct);
+    var evidence = await store.GetLatestDraftEvidenceAsync(draft.PlanDate, ct);
+
+    return Results.Ok(new
+    {
+        saved = true,
+        database = BdTicketDraftDb.DatabaseName,
+        ticketId,
+        mode = "draft-only",
+        evidence,
+        ticket = readBack is null ? null : new
+        {
+            readBack.TicketId,
+            readBack.Board,
+            readBack.PassType,
+            readBack.LegCount,
+            readBack.BetCount,
+            readBack.Multiple,
+            readBack.BetAmount,
+            readBack.Status,
+            legs = readBack.Legs.Select(l => new
+            {
+                l.Seq, l.MatchNo, l.HomeTeam, l.AwayTeam, l.Handicap, l.PickSide, l.Odds
+            })
+        }
+    });
+});
+
+app.MapGet("/api/bd/ticket-draft/saved", async (SqlConnectionFactory db, long? ticketId, string? date, CancellationToken ct) =>
+{
+    await BdTicketDraftDb.EnsureDatabaseAndSchemaAsync(db.ConnectionString, ct);
+    var draftFactory = BdTicketDraftDb.CreateFactory(db.ConnectionString);
+    var store = new BdTicketSqlStore(draftFactory);
+
+    AiFootBall.Core.Models.TicketRecord? ticket = null;
+    if (ticketId is long id)
+        ticket = await store.GetAsync(id, ct);
+    else
+    {
+        var day = DateTime.TryParse(date, out var d) ? d.Date : DateTime.Today;
+        var evidence = await store.GetLatestDraftEvidenceAsync(day, ct);
+        if (evidence is not null)
+        {
+            var evId = (long)((dynamic)evidence).TicketId;
+            ticket = await store.GetAsync(evId, ct);
+        }
+        if (ticket is null)
+        {
+            // 无证据时按当日常见过关键尝试读回（可能为空）
+            foreach (var pass in new[] { "10串1", "9串1", "8串1", "2串1", "单关" })
+            {
+                ticket = await store.GetByKeyAsync(day, pass, ct);
+                if (ticket is not null) break;
+            }
+        }
+    }
+
+    var latestEv = await store.GetLatestDraftEvidenceAsync(
+        ticket?.PlanDate ?? (DateTime.TryParse(date, out var dd) ? dd.Date : DateTime.Today), ct);
+
+    return Results.Ok(new
+    {
+        database = BdTicketDraftDb.DatabaseName,
+        evidence = latestEv,
+        ticket = ticket is null ? null : new
+        {
+            ticket.TicketId,
+            ticket.Board,
+            ticket.PassType,
+            ticket.LegCount,
+            ticket.BetCount,
+            ticket.Multiple,
+            ticket.BetAmount,
+            ticket.Status,
+            legs = ticket.Legs.Select(l => new
+            {
+                l.Seq, l.MatchNo, l.HomeTeam, l.AwayTeam, l.Handicap, l.PickSide, l.Odds
+            })
+        }
     });
 });
 

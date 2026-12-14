@@ -77,23 +77,25 @@ public sealed class BdTicketSqlStore : IBdTicketStore
         {
             BdScoreRow? row = null;
             int? expectHint = null;
-            if (leg.MatchId is long mid)
+            if (leg.MatchId is long mid and > 0)
             {
-                row = await conn.QueryFirstOrDefaultAsync<BdScoreRow>(new CommandDefinition(
-                    @"SELECT TOP 1 HomeScore AS Home, AwayScore AS Away, ResultSp AS Sp
+                // MatchId：完场行必须恰好 1 条，禁止 TOP 1 猜。
+                var byId = (await conn.QueryAsync<BdScoreRow>(new CommandDefinition(
+                    @"SELECT HomeScore AS Home, AwayScore AS Away, ResultSp AS Sp
                       FROM dbo.FbBdHistory
-                      WHERE MatchId=@mid AND HomeScore IS NOT NULL AND AwayScore IS NOT NULL
-                      ORDER BY CapturedAt DESC",
-                    new { mid }, cancellationToken: ct));
-                if (row is null)
-                {
-                    expectHint = await conn.QueryFirstOrDefaultAsync<int?>(new CommandDefinition(
-                        @"SELECT TOP 1 Expect FROM dbo.FbBdHistory WHERE MatchId=@mid ORDER BY CapturedAt DESC",
-                        new { mid }, cancellationToken: ct));
-                }
+                      WHERE MatchId=@mid AND HomeScore IS NOT NULL AND AwayScore IS NOT NULL",
+                    new { mid }, cancellationToken: ct))).ToList();
+                row = byId.Count == 1 ? byId[0] : null;
+
+                // 期号提示：MatchId 对应的 Expect 也必须唯一，否则不拿去队名兜底。
+                var expects = (await conn.QueryAsync<int>(new CommandDefinition(
+                    @"SELECT DISTINCT Expect FROM dbo.FbBdHistory WHERE MatchId=@mid",
+                    new { mid }, cancellationToken: ct))).ToList();
+                if (expects.Count == 1) expectHint = expects[0];
             }
 
-            // 队名兜底：必须限期号或日期；命中行数≠1 → 视为不唯一，保持未结算。
+            // 队名兜底：有唯一期号则按 Expect；无期号则仅 PlanDate～PlanDate+1（北单跨夜，不含前一天）。
+            // 候选完场行不是恰好 1 条 → null，整票 PENDING。
             if (row is null && !string.IsNullOrWhiteSpace(leg.HomeTeam) && !string.IsNullOrWhiteSpace(leg.AwayTeam))
             {
                 row = await ResolveUniqueTeamFallbackAsync(
@@ -111,14 +113,12 @@ public sealed class BdTicketSqlStore : IBdTicketStore
     }
 
     /// <summary>
-    /// 队名兜底：有期号则按 Expect；否则按 PlanDate±1 天的 EndTime。
+    /// 队名兜底：有期号则按 Expect；无期号则按 PlanDate 与次日 EndTime（收紧，不再含前一天）。
     /// 候选完场行不是恰好 1 条时返回 null（整票保持 PENDING）。
     /// </summary>
     private static async Task<BdScoreRow?> ResolveUniqueTeamFallbackAsync(
         SqlConnection conn, string home, string away, int? expect, DateTime planDate, CancellationToken ct)
     {
-        var dayFrom = planDate.Date.AddDays(-1);
-        var dayTo = planDate.Date.AddDays(1);
         IReadOnlyList<BdScoreRow> rows;
         if (expect is int exp)
         {
@@ -132,6 +132,8 @@ public sealed class BdTicketSqlStore : IBdTicketStore
         }
         else
         {
+            var day0 = planDate.Date;
+            var day1 = planDate.Date.AddDays(1);
             rows = (await conn.QueryAsync<BdScoreRow>(new CommandDefinition(
                 @"SELECT HomeScore AS Home, AwayScore AS Away, ResultSp AS Sp
                   FROM dbo.FbBdHistory
@@ -139,10 +141,48 @@ public sealed class BdTicketSqlStore : IBdTicketStore
                     AND HomeScore IS NOT NULL AND AwayScore IS NOT NULL
                     AND EndTime IS NOT NULL
                     AND CAST(EndTime AS date) >= @d0 AND CAST(EndTime AS date) <= @d1",
-                new { h = home, a = away, d0 = dayFrom, d1 = dayTo }, cancellationToken: ct))).ToList();
+                new { h = home, a = away, d0 = day0, d1 = day1 }, cancellationToken: ct))).ToList();
         }
 
         return rows.Count == 1 ? rows[0] : null;
+    }
+
+    /// <summary>独立库保存证据行（显式保存后写入）。</summary>
+    public async Task WriteDraftEvidenceAsync(long ticketId, TicketDraft draft, string? note = null,
+        CancellationToken ct = default)
+    {
+        BdTicketDraftDb.GuardWriteTarget(_factory, BdTicketSwitch.Enabled);
+        await using var conn = await _factory.OpenAsync(ct);
+        await conn.ExecuteAsync(new CommandDefinition(
+            @"INSERT INTO dbo.BdTicketDraftEvidence
+                (TicketId, PlanDate, PassType, LegCount, BetCount, BetAmount, Note)
+              VALUES (@TicketId, @PlanDate, @PassType, @LegCount, @BetCount, @BetAmount, @Note)",
+            new
+            {
+                TicketId = ticketId,
+                PlanDate = draft.PlanDate.Date,
+                draft.PassType,
+                draft.LegCount,
+                draft.BetCount,
+                draft.BetAmount,
+                Note = note ?? "explicit-save-draft"
+            }, cancellationToken: ct));
+    }
+
+    public async Task<object?> GetLatestDraftEvidenceAsync(DateTime? planDate = null, CancellationToken ct = default)
+    {
+        await using var conn = await _factory.OpenAsync(ct);
+        if (planDate is DateTime d)
+        {
+            return await conn.QueryFirstOrDefaultAsync(new CommandDefinition(
+                @"SELECT TOP 1 EvidenceId, TicketId, PlanDate, PassType, LegCount, BetCount, BetAmount, SavedAt, Note
+                  FROM dbo.BdTicketDraftEvidence WHERE PlanDate=@d ORDER BY EvidenceId DESC",
+                new { d = d.Date }, cancellationToken: ct));
+        }
+        return await conn.QueryFirstOrDefaultAsync(new CommandDefinition(
+            @"SELECT TOP 1 EvidenceId, TicketId, PlanDate, PassType, LegCount, BetCount, BetAmount, SavedAt, Note
+              FROM dbo.BdTicketDraftEvidence ORDER BY EvidenceId DESC",
+            cancellationToken: ct));
     }
 
     /// <summary>
