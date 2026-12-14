@@ -93,6 +93,7 @@ builder.Services.AddSingleton(sp => new BettingCardSource(sp.GetRequiredService<
 builder.Services.AddSingleton<MilkModelFitStore>();
 builder.Services.AddSingleton<MaintenanceGate>();
 builder.Services.AddSingleton<HitProbabilityService>();
+builder.Services.AddSingleton<BdHistoryRepository>();
 builder.Services.AddSingleton(sp => new RecommendationService(
     sp.GetRequiredService<BettingCardSource>(),
     sp.GetRequiredService<BettingRepository>(),
@@ -105,7 +106,8 @@ builder.Services.AddSingleton(sp => new RecommendationService(
     sp.GetRequiredService<StandingRepository>(),
     sp.GetRequiredService<SyncLogRepository>(),
     fitStore: sp.GetRequiredService<MilkModelFitStore>(),
-    retry: new MilkRetryRepository(sp.GetRequiredService<SqlConnectionFactory>())));
+    retry: new MilkRetryRepository(sp.GetRequiredService<SqlConnectionFactory>()),
+    bdHistory: sp.GetRequiredService<BdHistoryRepository>()));
 builder.Services.AddSingleton<UserRepository>();
 builder.Services.AddSingleton<BettingRepository>();
 builder.Services.AddSingleton<AnalysisRepository>();
@@ -128,7 +130,7 @@ builder.Services.AddSingleton<BdSpfPickService>();
 builder.Services.AddSingleton<SteadyPickRepository>();
 // 终版价回填 + 北单开奖补采（2026-11-10 加，配套 finalize-prices / bd-history 作业）。
 builder.Services.AddSingleton<FinalPriceRepository>();
-builder.Services.AddSingleton<BdHistoryRepository>();
+// BdHistoryRepository 已在 RecommendationService 之前注册（北单历史先验）。
 builder.Services.AddSingleton<AuthService>();
 builder.Services.AddSingleton<PurchaseSettlementService>();
 builder.Services.AddSingleton<StandingService>();
@@ -2325,6 +2327,48 @@ app.MapPost("/api/bd/spf-picks", async (
 // ★ Roi 用推荐时点 SP，与实购终版 SP 常有 10~46% 差距，只看方向不要当账本（见 BdSpfRecord.Note）。
 app.MapGet("/api/bd/spf-record", async (BdSpfPickRepository repo, int? days, CancellationToken ct) =>
     Results.Ok(await repo.GetRecordAsync(days ?? 30, ct)));
+
+// 北单票面草稿 + 出票开关状态（2026-12-14）。只读展示；不落库、不出票、不改 CandidateTickets。
+app.MapGet("/api/bd/ticket-switch", () => Results.Ok(BdTicketSwitch.Status));
+app.MapGet("/api/bd/ticket-draft", async (BdSpfPickService svc, RecommendationService rec, CancellationToken ct) =>
+{
+    var day = await svc.BuildAsync(ct);
+    var draft = day is null ? null : BdTicketBuilder.BuildFromSteady(day.Steady, DateTime.Today);
+    var switchStatus = BdTicketSwitch.Status;
+    var prior = rec.LastBdHistoryPrior;
+    return Results.Ok(new
+    {
+        switchStatus,
+        acceptance = new
+        {
+            passed = BdTicketAcceptance.Current.Passed,
+            dualProbSettledSamples = BdTicketAcceptance.Current.DualProbSettledSamples,
+            minRequired = BdTicketAcceptance.MinDualProbSettledSamples,
+            legacy55 = BdTicketAcceptance.Legacy55Conclusion
+        },
+        historyPrior = prior is null ? null : new { prior.SampleCount, prior.BucketCount },
+        draftStatus = switchStatus.Enabled ? "issued-blocked-in-dev" : "draft-only",
+        ticket = draft is null ? null : new
+        {
+            draft.Board,
+            draft.PassType,
+            draft.LegCount,
+            draft.BetCount,
+            draft.Multiple,
+            draft.BetAmount,
+            unitStake = BdTicketRules.UnitStake,
+            play = BdTicketRules.PlayName,
+            note = "草稿票面：开关关闭时不可出票；反向参考未纳入。倍数/过关细则待用户确认。",
+            legs = draft.Legs.Select(l => new
+            {
+                l.Seq, l.MatchNo, l.HomeTeam, l.AwayTeam, l.Handicap,
+                side = l.PickSide, option = l.PickOption, l.Odds,
+                model = l.ModelProbability, market = l.MarketProbability
+            })
+        },
+        reverseExcluded = day?.Reverse.Count ?? 0
+    });
+});
 
 // 稳胆榜（2026-11-09 加，用户拍板「开稳胆栏目」）。
 // 与大奶主榜是两条产品线：这条按「市场最看好档」挑最可能中的，命中率导向，不是期望导向。

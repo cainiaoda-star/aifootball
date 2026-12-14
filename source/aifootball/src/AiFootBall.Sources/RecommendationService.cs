@@ -51,6 +51,9 @@ public sealed class RecommendationService
     private readonly RecommendSaveHooks? _hooks;
     private readonly MilkModelFitStore? _fitStore;
     private readonly IMilkRetryStore? _retry;
+    private readonly BdHistoryRepository? _bdHistory;
+    private BdHistoryPriorTable? _bdPriorCache;
+    private DateTime _bdPriorCacheAt = DateTime.MinValue;
     private static readonly AsyncLocal<bool> RetryExecution = new();
 
     public RecommendationService(BettingCardSource cardSource, BettingRepository repo, JcOddsRepository jcOdds,
@@ -58,7 +61,7 @@ public sealed class RecommendationService
         MilkPickRepository? milkPicks = null, OddsCaptureRepository? oddsCapture = null,
         StandingRepository? standings = null, SyncLogRepository? sync = null,
         RecommendSaveHooks? hooks = null, MilkModelFitStore? fitStore = null,
-        IMilkRetryStore? retry = null)
+        IMilkRetryStore? retry = null, BdHistoryRepository? bdHistory = null)
     {
         _cardSource = cardSource;
         _repo = repo;
@@ -73,6 +76,20 @@ public sealed class RecommendationService
         _hooks = hooks;
         _fitStore = fitStore;
         _retry = retry;
+        _bdHistory = bdHistory;
+    }
+
+    /// <summary>北单预测直接读取的 FbBdHistory 先验缓存（只读）。</summary>
+    public BdHistoryPriorTable? LastBdHistoryPrior => _bdPriorCache;
+
+    private async Task<BdHistoryPriorTable?> GetBdHistoryPriorAsync(CancellationToken ct)
+    {
+        if (_bdHistory is null) return null;
+        if (_bdPriorCache is not null && (DateTime.Now - _bdPriorCacheAt).TotalHours < 6)
+            return _bdPriorCache;
+        _bdPriorCache = await _bdHistory.GetHandicapPriorAsync(ct);
+        _bdPriorCacheAt = DateTime.Now;
+        return _bdPriorCache;
     }
 
     /// <summary>构造点核对用：批次闸依赖 SyncLog；Api/Collector 都必须注入。</summary>
@@ -443,6 +460,15 @@ public sealed class RecommendationService
             ? await BdSpAsync(ct)
             : new Dictionary<long, BdMarketOdds>();
 
+        // 北单：直接加载 FbBdHistory 完场频率先验（只读），并入 ApplyBdHandicap。
+        BdHistoryPriorTable? bdHistoryPrior = null;
+        if (string.Equals(board, Boards.Bd, StringComparison.OrdinalIgnoreCase))
+        {
+            try { bdHistoryPrior = await GetBdHistoryPriorAsync(ct); }
+            catch (OperationCanceledException) { throw; }
+            catch { /* 历史先验失败时退回纯欧赔反推，不阻塞推荐 */ }
+        }
+
         // 生产不注入 Clock，开赛和在售仍分别用本机时间与北京时间。
         // 验收注入 Clock 后，这两处跟保存入口用同一个业务时钟，不再夹进墙钟。
         var now = Clock is null ? DateTime.Now : Now();
@@ -550,7 +576,8 @@ public sealed class RecommendationService
                 BdMarketOdds? sp = null;
                 if (c.MatchId is long bdId) bdSp.TryGetValue(bdId, out sp);
                 RecommendationSelection.ApplyBdHandicap(
-                    rec, spfHome, spfDraw, spfAway, line, sp?.Home, sp?.Draw, sp?.Away);
+                    rec, spfHome, spfDraw, spfAway, line, sp?.Home, sp?.Draw, sp?.Away,
+                    bdHistoryPrior);
             }
 
             if (string.Equals(board, Boards.Jc, StringComparison.OrdinalIgnoreCase))

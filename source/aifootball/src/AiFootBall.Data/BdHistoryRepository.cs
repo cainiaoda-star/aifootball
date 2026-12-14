@@ -84,6 +84,32 @@ GROUP BY Expect";
         return done;
     }
 
+    /// <summary>
+    /// 只读：按让球数汇总完场结果频率，供预测直接读取 FbBdHistory。
+    /// 去重键 = 主队+客队+截止时间（不单按 MatchId）。无比分行不进样本。
+    /// </summary>
+    public async Task<BdHistoryPriorTable> GetHandicapPriorAsync(CancellationToken ct = default)
+    {
+        await using var conn = await _factory.OpenAsync(ct);
+        // tinyint 差值先转 int，避免 SQL 溢出（与 BdSpfSettlement 同口径）。
+        const string sql = @"
+SELECT Handicap, HomeScore, AwayScore, HomeTeam, AwayTeam, EndTime
+FROM dbo.FbBdHistory
+WHERE HomeScore IS NOT NULL AND AwayScore IS NOT NULL AND Handicap IS NOT NULL";
+        var rows = (await conn.QueryAsync<(decimal Handicap, byte HomeScore, byte AwayScore, string? HomeTeam, string? AwayTeam, DateTime? EndTime)>(
+            new CommandDefinition(sql, cancellationToken: ct))).ToList();
+
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        var scored = new List<(decimal Handicap, int HomeScore, int AwayScore)>();
+        foreach (var r in rows)
+        {
+            var key = $"{r.HomeTeam}|{r.AwayTeam}|{r.EndTime:yyyy-MM-dd HH:mm:ss}";
+            if (!seen.Add(key)) continue;
+            scored.Add((r.Handicap, r.HomeScore, r.AwayScore));
+        }
+        return new BdHistoryPriorTable(BdHistoryPriorMath.Aggregate(scored));
+    }
+
     private sealed class ExpectAgg
     {
         public int Expect { get; set; }

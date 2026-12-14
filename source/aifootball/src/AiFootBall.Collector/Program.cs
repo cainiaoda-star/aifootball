@@ -30,6 +30,7 @@ internal static class Program
         var jcOddsRepo = new JcOddsRepository(factory);
         var milkScan = new MilkScanService(new MilkRepository(factory), bettingRepo);
         var fitStore = new MilkModelFitStore(factory);
+        var bdHistoryRepo = new BdHistoryRepository(factory);
         var recService = new RecommendationService(cardSource, bettingRepo, jcOddsRepo, milk: milkScan,
             hit: new HitProbabilityService(bettingRepo, fitStore),
             // 2026-11-07：CLI 以前没注入这两个仓库，SaveMilkAsync 一进门就 return，
@@ -47,7 +48,9 @@ internal static class Program
             // 漏注则 rec 恒空 → 一律 batch-mismatch，CLI 出榜永久拒，和 Api 行为分叉。
             sync: syncRepo,
             fitStore: fitStore,
-            retry: new MilkRetryRepository(factory));
+            retry: new MilkRetryRepository(factory),
+            // 2026-12-14：北单预测直接读 FbBdHistory 完场频率先验。
+            bdHistory: bdHistoryRepo);
         var progress = new Progress<string>(Console.WriteLine);
 
         try

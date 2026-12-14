@@ -152,7 +152,8 @@ public static class RecommendationSelection
     /// </summary>
     public static void ApplyBdHandicap(
         MatchRecommendation rec, decimal? spfHome, decimal? spfDraw, decimal? spfAway, decimal? totalLine,
-        decimal? spWin, decimal? spDraw, decimal? spLoss)
+        decimal? spWin, decimal? spDraw, decimal? spLoss,
+        BdHistoryPriorTable? historyPrior = null)
     {
         rec.RecHandicap = null;
         rec.HandicapProbability = null;
@@ -162,10 +163,25 @@ public static class RecommendationSelection
         rec.HandicapModelProbability = null;
         rec.HandicapMarketProbability = null;
         if (rec.Handicap is not decimal hcp) return;
-        var p = HandicapMath.FromOdds(spfHome, spfDraw, spfAway, totalLine, hcp);
-        if (p is null) return;
+        var oddsOnly = HandicapMath.FromOdds(spfHome, spfDraw, spfAway, totalLine, hcp);
+        if (oddsOnly is null) return;
 
-        var options = new[] { ('3', p.Value.Win, spWin), ('1', p.Value.Draw, spDraw), ('0', p.Value.Loss, spLoss) };
+        // 直接读取 FbBdHistory 完场频率作为先验，并入欧赔反推概率（不再只靠回测阈值旁注）。
+        var p = oddsOnly.Value;
+        var usedHistory = false;
+        var histN = 0;
+        if (historyPrior is not null && historyPrior.TryGet(hcp, out var bucket))
+        {
+            histN = bucket.N;
+            p = BdHistoryPriorMath.Blend(
+                oddsOnly.Value, bucket, BdTicketRules.HistoryPriorWeight, BdTicketRules.HistoryPriorMinSamples);
+            usedHistory = histN >= BdTicketRules.HistoryPriorMinSamples;
+        }
+
+        var oddsBest = new[] { ('3', oddsOnly.Value.Win), ('1', oddsOnly.Value.Draw), ('0', oddsOnly.Value.Loss) }
+            .OrderByDescending(o => o.Item2).First().Item1;
+
+        var options = new[] { ('3', p.Win, spWin), ('1', p.Draw, spDraw), ('0', p.Loss, spLoss) };
         var best = options.OrderByDescending(o => o.Item2).First();
         rec.RecHandicap = best.Item1;
         rec.HandicapProbability = Math.Round(best.Item2 * 100m, 1);
@@ -188,7 +204,7 @@ public static class RecommendationSelection
         }
         rec.HandicapOdds = best.Item3 is > 1 ? best.Item3 : null;
         // 让平档单留一份：BdSpfPick 的「赢球不赢盘→让平优先」规则要用（教训 1e/1l）。
-        rec.HandicapDrawProbability = Math.Round(p.Value.Draw * 100m, 1);
+        rec.HandicapDrawProbability = Math.Round(p.Draw * 100m, 1);
         rec.HandicapDrawOdds = spDraw is > 1 ? spDraw : null;
 
         var hcpText = hcp > 0 ? $"+{hcp:0.##}" : $"{hcp:0.##}";
@@ -196,8 +212,14 @@ public static class RecommendationSelection
         var plain = string.IsNullOrWhiteSpace(rec.SignalDesc) ? "" : $"；不让球参考（北单不卖）：{rec.SignalDesc}";
         var held = Math.Abs(hcp) >= 1.5m && totalLine is not > 0.5m
             ? "；让球达到 1.5 且没有大小球盘，不进精选" : "";
+        var histNote = usedHistory
+            ? $"；FbBdHistory先验 n={histN} w={BdTicketRules.HistoryPriorWeight:0.##}"
+            : "";
+        var flipNote = usedHistory && oddsBest != best.Item1
+            ? $"；历史并入后方向由{HandicapOptionName(oddsBest)}改为{HandicapOptionName(best.Item1)}"
+            : "";
         if (held.Length > 0) rec.Tags |= SignalTag.NotFeatured;
-        rec.SignalDesc = $"北单让{hcpText}：{HandicapOptionName(best.Item1)} 约 {rec.HandicapProbability:0.0}%{sp}{plain}{held}";
+        rec.SignalDesc = $"北单让{hcpText}：{HandicapOptionName(best.Item1)} 约 {rec.HandicapProbability:0.0}%{sp}{histNote}{flipNote}{plain}{held}";
     }
 
     /// <summary>
