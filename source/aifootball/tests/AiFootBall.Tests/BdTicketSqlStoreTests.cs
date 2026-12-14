@@ -284,6 +284,16 @@ VALUES (209902,2,9202,N'H9202',N'A9202',-1,3,0,'3',2.10);");
         => Assert.Equal(200, BdTicketAcceptance.MinDualProbSettledSamples);
 
     [Fact]
+    public void SettleScope_DateWindow_Locked_0_To_1()
+    {
+        Assert.Equal(0, BdTicketSettleScope.NoExpectDateOffsetFrom);
+        Assert.Equal(1, BdTicketSettleScope.NoExpectDateOffsetTo);
+        var day = new DateTime(2099, 6, 1);
+        Assert.Equal(day, BdTicketSettleScope.DateFrom(day));
+        Assert.Equal(day.AddDays(1), BdTicketSettleScope.DateTo(day));
+    }
+
+    [Fact]
     public async Task SwitchOff_Refuses_Write_To_Production_Catalog()
     {
         // 用生产库名构造工厂；开关关闭时应直接拒绝，不落库。
@@ -420,5 +430,48 @@ VALUES (209915,1,NULL,N'日期主队',N'日期客队','2099-02-13',-1,3,0,'3',2.
         }
         Assert.Equal(0, await store.SettlePendingAsync(day));
         Assert.Equal("PENDING", (await store.GetAsync(id))!.Status);
+    }
+
+    [Fact]
+    public async Task MatchId_MultiExpect_Outside_DateWindow_Keeps_Pending()
+    {
+        RequireDb();
+        var store = new BdTicketSqlStore(_factory!);
+        var day = new DateTime(2099, 3, 1);
+        var draft = BdTicketBuilder.BuildFromSteady(new[] { Steady(9901, '3', -1m, 2.0m) }, day)!;
+        var id = await store.UpsertAsync(draft);
+        await using (var conn = await _factory!.OpenAsync())
+        {
+            // 同一 MatchId 跨两期；完场都在窗口外 → 日期路径 0 行 → PENDING
+            await Exec(conn, @"
+INSERT INTO dbo.FbBdHistory(Expect,MatchNo,MatchId,HomeTeam,AwayTeam,EndTime,Handicap,HomeScore,AwayScore,ResultCode,ResultSp)
+VALUES (209920,1,9901,N'H9901',N'A9901','2099-01-01',-1,3,0,'3',2.1);
+INSERT INTO dbo.FbBdHistory(Expect,MatchNo,MatchId,HomeTeam,AwayTeam,EndTime,Handicap,HomeScore,AwayScore,ResultCode,ResultSp)
+VALUES (209921,1,9901,N'H9901',N'A9901','2099-06-01',-1,2,0,'3',2.2);");
+        }
+        Assert.Equal(0, await store.SettlePendingAsync(day));
+        Assert.Equal("PENDING", (await store.GetAsync(id))!.Status);
+    }
+
+    [Fact]
+    public async Task MatchId_MultiExpect_Unique_In_DateWindow_Settles()
+    {
+        RequireDb();
+        var store = new BdTicketSqlStore(_factory!);
+        var day = new DateTime(2099, 3, 2);
+        var draft = BdTicketBuilder.BuildFromSteady(new[] { Steady(9902, '3', -1m, 2.0m) }, day)!;
+        var id = await store.UpsertAsync(draft);
+        await using (var conn = await _factory!.OpenAsync())
+        {
+            await Exec(conn, @"
+INSERT INTO dbo.FbBdHistory(Expect,MatchNo,MatchId,HomeTeam,AwayTeam,EndTime,Handicap,HomeScore,AwayScore,ResultCode,ResultSp)
+VALUES (209922,1,9902,N'H9902',N'A9902','2099-01-01',-1,1,0,'3',9.9);
+INSERT INTO dbo.FbBdHistory(Expect,MatchNo,MatchId,HomeTeam,AwayTeam,EndTime,Handicap,HomeScore,AwayScore,ResultCode,ResultSp)
+VALUES (209923,1,9902,N'H9902',N'A9902','2099-03-02',-1,3,0,'3',2.30);");
+        }
+        Assert.Equal(1, await store.SettlePendingAsync(day));
+        var after = await store.GetAsync(id);
+        Assert.Equal("WON", after!.Status);
+        Assert.Equal(2m * 2.30m, after.PrizeAmount);
     }
 }

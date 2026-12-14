@@ -79,22 +79,42 @@ public sealed class BdTicketSqlStore : IBdTicketStore
             int? expectHint = null;
             if (leg.MatchId is long mid and > 0)
             {
-                // MatchId：完场行必须恰好 1 条，禁止 TOP 1 猜。
-                var byId = (await conn.QueryAsync<BdScoreRow>(new CommandDefinition(
-                    @"SELECT HomeScore AS Home, AwayScore AS Away, ResultSp AS Sp
-                      FROM dbo.FbBdHistory
-                      WHERE MatchId=@mid AND HomeScore IS NOT NULL AND AwayScore IS NOT NULL",
-                    new { mid }, cancellationToken: ct))).ToList();
-                row = byId.Count == 1 ? byId[0] : null;
-
-                // 期号提示：MatchId 对应的 Expect 也必须唯一，否则不拿去队名兜底。
+                // MatchId 禁止裸查：Expect 对该 MatchId 唯一 → 限期号；否则限日期窗口。
                 var expects = (await conn.QueryAsync<int>(new CommandDefinition(
                     @"SELECT DISTINCT Expect FROM dbo.FbBdHistory WHERE MatchId=@mid",
                     new { mid }, cancellationToken: ct))).ToList();
-                if (expects.Count == 1) expectHint = expects[0];
+
+                IReadOnlyList<BdScoreRow> byId;
+                if (expects.Count == 1)
+                {
+                    expectHint = expects[0];
+                    byId = (await conn.QueryAsync<BdScoreRow>(new CommandDefinition(
+                        @"SELECT HomeScore AS Home, AwayScore AS Away, ResultSp AS Sp
+                          FROM dbo.FbBdHistory
+                          WHERE MatchId=@mid AND Expect=@exp
+                            AND HomeScore IS NOT NULL AND AwayScore IS NOT NULL",
+                        new { mid, exp = expectHint.Value }, cancellationToken: ct))).ToList();
+                }
+                else
+                {
+                    // 多期号或无期号行：仅 PlanDate～+1，Expect 提示作废（避免跨期队名兜底）。
+                    expectHint = null;
+                    var d0 = BdTicketSettleScope.DateFrom(ticket.PlanDate);
+                    var d1 = BdTicketSettleScope.DateTo(ticket.PlanDate);
+                    byId = (await conn.QueryAsync<BdScoreRow>(new CommandDefinition(
+                        @"SELECT HomeScore AS Home, AwayScore AS Away, ResultSp AS Sp
+                          FROM dbo.FbBdHistory
+                          WHERE MatchId=@mid
+                            AND HomeScore IS NOT NULL AND AwayScore IS NOT NULL
+                            AND EndTime IS NOT NULL
+                            AND CAST(EndTime AS date) >= @d0 AND CAST(EndTime AS date) <= @d1",
+                        new { mid, d0, d1 }, cancellationToken: ct))).ToList();
+                }
+
+                row = byId.Count == 1 ? byId[0] : null;
             }
 
-            // 队名兜底：有唯一期号则按 Expect；无期号则仅 PlanDate～PlanDate+1（北单跨夜，不含前一天）。
+            // 队名兜底：有唯一期号则按 Expect；无期号则锁定日期窗口（BdTicketSettleScope）。
             // 候选完场行不是恰好 1 条 → null，整票 PENDING。
             if (row is null && !string.IsNullOrWhiteSpace(leg.HomeTeam) && !string.IsNullOrWhiteSpace(leg.AwayTeam))
             {
@@ -113,7 +133,7 @@ public sealed class BdTicketSqlStore : IBdTicketStore
     }
 
     /// <summary>
-    /// 队名兜底：有期号则按 Expect；无期号则按 PlanDate 与次日 EndTime（收紧，不再含前一天）。
+    /// 队名兜底：有期号则按 Expect；无期号则按 <see cref="BdTicketSettleScope"/> 锁定窗口。
     /// 候选完场行不是恰好 1 条时返回 null（整票保持 PENDING）。
     /// </summary>
     private static async Task<BdScoreRow?> ResolveUniqueTeamFallbackAsync(
@@ -132,8 +152,8 @@ public sealed class BdTicketSqlStore : IBdTicketStore
         }
         else
         {
-            var day0 = planDate.Date;
-            var day1 = planDate.Date.AddDays(1);
+            var day0 = BdTicketSettleScope.DateFrom(planDate);
+            var day1 = BdTicketSettleScope.DateTo(planDate);
             rows = (await conn.QueryAsync<BdScoreRow>(new CommandDefinition(
                 @"SELECT HomeScore AS Home, AwayScore AS Away, ResultSp AS Sp
                   FROM dbo.FbBdHistory
