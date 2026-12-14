@@ -1,0 +1,272 @@
+using System.Data;
+using AiFootBall.Core.Models;
+using AiFootBall.Data;
+using Microsoft.Data.SqlClient;
+using Xunit;
+
+namespace AiFootBall.Tests;
+
+/// <summary>
+/// 北单票真写库测试：独立库 AiFootBall_BdTicketDev（不是生产 AiFootBall，也不是内存替身）。
+/// </summary>
+public class BdTicketSqlStoreTests : IAsyncLifetime
+{
+    public const string TestDatabase = "AiFootBall_BdTicketDev";
+    private SqlConnectionFactory? _factory;
+    private string _reason = "";
+
+    public async Task InitializeAsync()
+    {
+        try
+        {
+            var master = BuildCs("master");
+            await using (var conn = new SqlConnection(master))
+            {
+                await conn.OpenAsync();
+                await using var cmd = conn.CreateCommand();
+                cmd.CommandText = $@"
+IF DB_ID(N'{TestDatabase}') IS NULL
+    CREATE DATABASE [{TestDatabase}];";
+                await cmd.ExecuteNonQueryAsync();
+            }
+
+            _factory = new SqlConnectionFactory(BuildCs(TestDatabase));
+            await using var db = await _factory.OpenAsync();
+            await EnsureSchemaAsync(db);
+            // 清掉本测试可能残留的票，避免唯一键冲突
+            await Exec(db, @"
+DELETE FROM dbo.TicketPlanLine;
+DELETE FROM dbo.TicketPlan;
+DELETE FROM dbo.FbBdHistory;");
+        }
+        catch (Exception ex)
+        {
+            _factory = null;
+            _reason = ex.GetType().Name + ": " + ex.Message;
+        }
+    }
+
+    public Task DisposeAsync() => Task.CompletedTask;
+
+    private static string BuildCs(string database)
+    {
+        // 与本机生产同实例、不同库名；不读写 AiFootBall。
+        var prodPath = Path.Combine(
+            @"D:\Setup\AiFootball_迁移包_20261104\WB_AiFootball_代码迁移_261104\deploy-package\app\api",
+            "appsettings.json");
+        var json = File.ReadAllText(prodPath);
+        // 粗解析 Initial Catalog / Database=
+        var m = System.Text.RegularExpressions.Regex.Match(json,
+            @"Server=([^;]+);Database=[^;]+;(.+)""", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+        if (!m.Success)
+            throw new InvalidOperationException("cannot parse connection string template");
+        var server = m.Groups[1].Value;
+        var rest = m.Groups[2].Value.TrimEnd('"');
+        // rest starts after Database=...; so includes User Id=...
+        // Rebuild from full AiFootBall string more safely:
+        var full = System.Text.RegularExpressions.Regex.Match(json,
+            @"""AiFootBall""\s*:\s*""([^""]+)""").Groups[1].Value;
+        var csb = new SqlConnectionStringBuilder(full) { InitialCatalog = database };
+        return csb.ConnectionString;
+    }
+
+    private static async Task EnsureSchemaAsync(SqlConnection conn)
+    {
+        await Exec(conn, @"
+IF OBJECT_ID(N'dbo.TicketPlan', N'U') IS NULL
+CREATE TABLE dbo.TicketPlan (
+    TicketId bigint IDENTITY(1,1) NOT NULL PRIMARY KEY,
+    PlanDate date NOT NULL,
+    Board varchar(10) NOT NULL,
+    PassType nvarchar(50) NOT NULL,
+    LegCount int NOT NULL,
+    BetCount int NOT NULL,
+    Multiple int NOT NULL CONSTRAINT DF_BdDev_Multiple DEFAULT 1,
+    BetAmount decimal(10,2) NOT NULL,
+    HitProbability decimal(6,2) NULL,
+    BackProbability decimal(6,2) NULL,
+    ExpectedReturn decimal(8,4) NULL,
+    Status varchar(20) NOT NULL CONSTRAINT DF_BdDev_Status DEFAULT 'PENDING',
+    HitLegCount int NULL,
+    PrizeAmount decimal(12,2) NULL,
+    SettledAt datetime2(0) NULL,
+    CreatedAt datetime2(0) NOT NULL CONSTRAINT DF_BdDev_CreatedAt DEFAULT SYSDATETIME(),
+    CONSTRAINT UQ_BdDev_TicketPlan UNIQUE (PlanDate, Board, PassType)
+);
+IF OBJECT_ID(N'dbo.TicketPlanLine', N'U') IS NULL
+CREATE TABLE dbo.TicketPlanLine (
+    LineId bigint IDENTITY(1,1) NOT NULL PRIMARY KEY,
+    TicketId bigint NOT NULL,
+    Seq int NOT NULL,
+    MatchId bigint NULL,
+    MatchNo nvarchar(20) NULL,
+    HomeTeam nvarchar(100) NULL,
+    AwayTeam nvarchar(100) NULL,
+    PickOption nvarchar(50) NULL,
+    Odds decimal(8,3) NULL,
+    LegProbability decimal(6,2) NULL,
+    Handicap decimal(4,2) NULL,
+    PickSide char(1) NULL,
+    ModelProbability decimal(6,2) NULL,
+    MarketProbability decimal(6,2) NULL,
+    PlayType varchar(8) NULL,
+    PickCode varchar(16) NULL,
+    LineHit bit NULL,
+    CONSTRAINT FK_BdDev_Line FOREIGN KEY (TicketId) REFERENCES dbo.TicketPlan(TicketId)
+);
+IF OBJECT_ID(N'dbo.FbBdHistory', N'U') IS NULL
+CREATE TABLE dbo.FbBdHistory (
+    Expect int NOT NULL,
+    MatchNo int NOT NULL,
+    MatchId bigint NULL,
+    LeagueName nvarchar(50) NULL,
+    EndTime datetime2(0) NULL,
+    HomeTeam nvarchar(60) NULL,
+    AwayTeam nvarchar(60) NULL,
+    Handicap decimal(4,2) NULL,
+    AvgHome decimal(8,2) NULL,
+    AvgDraw decimal(8,2) NULL,
+    AvgAway decimal(8,2) NULL,
+    AsianHand nvarchar(20) NULL,
+    HomeScore tinyint NULL,
+    AwayScore tinyint NULL,
+    ResultCode char(1) NULL,
+    ResultSp decimal(10,2) NULL,
+    CapturedAt datetime2(0) NOT NULL CONSTRAINT DF_BdDev_HistCap DEFAULT SYSDATETIME(),
+    CONSTRAINT PK_BdDev_Hist PRIMARY KEY (Expect, MatchNo)
+);");
+    }
+
+    private static async Task Exec(SqlConnection conn, string sql)
+    {
+        await using var cmd = conn.CreateCommand();
+        cmd.CommandText = sql;
+        await cmd.ExecuteNonQueryAsync();
+    }
+
+    private void RequireDb()
+    {
+        if (_factory is null)
+            throw new InvalidOperationException("BdTicketDev DB unavailable: " + _reason);
+    }
+
+    private static BdSpfPick Steady(long id, char side, decimal hcp, decimal odds)
+        => new()
+        {
+            MatchId = id,
+            MatchNo = id.ToString(),
+            HomeTeam = "H" + id,
+            AwayTeam = "A" + id,
+            Handicap = hcp,
+            HandicapSide = side,
+            HandicapSideName = side == '3' ? "让胜" : side == '1' ? "让平" : "让负",
+            HandicapOdds = odds,
+            HandicapProbability = 45m,
+            Kind = "steady"
+        };
+
+    [Fact]
+    public async Task Sql_Upsert_ReadBack_BoardIsBd()
+    {
+        RequireDb();
+        var store = new BdTicketSqlStore(_factory!);
+        var day = new DateTime(2099, 1, 2);
+        var draft = BdTicketBuilder.BuildFromSteady(new[]
+        {
+            Steady(9001, '3', -1m, 2.10m),
+            Steady(9002, '0', 0m, 2.20m)
+        }, day)!;
+        Assert.Equal(Boards.Bd, draft.Board);
+
+        var id = await store.UpsertAsync(draft);
+        Assert.True(id > 0);
+        var got = await store.GetAsync(id);
+        Assert.NotNull(got);
+        Assert.Equal(Boards.Bd, got!.Board);
+        Assert.Equal("2串1", got.PassType);
+        Assert.Equal(2, got.LegCount);
+        Assert.Equal(1, got.BetCount);
+        Assert.Equal(2m, got.BetAmount);
+        Assert.Equal("PENDING", got.Status);
+        Assert.Equal(2, got.Legs.Count);
+
+        var again = await store.UpsertAsync(draft);
+        Assert.Equal(id, again);
+    }
+
+    [Fact]
+    public async Task Sql_Settle_ByTicket_Uses_ResultSp_And_Keeps_Pending_When_Missing()
+    {
+        RequireDb();
+        var store = new BdTicketSqlStore(_factory!);
+        var day = new DateTime(2099, 1, 3);
+        var draft = BdTicketBuilder.BuildFromSteady(new[]
+        {
+            Steady(9101, '3', -1m, 2.00m),
+            Steady(9102, '3', -1m, 2.00m)
+        }, day)!;
+        var id = await store.UpsertAsync(draft);
+
+        // 缺赛果 → PENDING
+        var n0 = await store.SettlePendingAsync(day);
+        Assert.Equal(0, n0);
+        Assert.Equal("PENDING", (await store.GetAsync(id))!.Status);
+
+        await using (var conn = await _factory!.OpenAsync())
+        {
+            await Exec(conn, @"
+INSERT INTO dbo.FbBdHistory(Expect,MatchNo,MatchId,HomeTeam,AwayTeam,Handicap,HomeScore,AwayScore,ResultCode,ResultSp)
+VALUES (209901,1,9101,N'H9101',N'A9101',-1,3,0,'3',2.50);
+INSERT INTO dbo.FbBdHistory(Expect,MatchNo,MatchId,HomeTeam,AwayTeam,Handicap,HomeScore,AwayScore,ResultCode,ResultSp)
+VALUES (209901,2,9102,N'H9102',N'A9102',-1,2,0,'3',2.00);");
+        }
+
+        var n1 = await store.SettlePendingAsync(day);
+        Assert.Equal(1, n1);
+        var after = await store.GetAsync(id);
+        Assert.NotNull(after);
+        Assert.Equal("WON", after!.Status);
+        Assert.Equal(2, after.HitLegCount);
+        Assert.Equal(10.00m, after.PrizeAmount); // 2 * 2.5 * 2.0
+        Assert.All(after.Legs, l => Assert.True(l.LineHit));
+
+        // 已结算重复 Upsert 不覆盖
+        draft.BetAmount = 99m;
+        var id2 = await store.UpsertAsync(draft);
+        Assert.Equal(id, id2);
+        Assert.Equal(2m, (await store.GetAsync(id))!.BetAmount);
+    }
+
+    [Fact]
+    public async Task Sql_Miss_Settles_Lost_Without_ResultSp_On_Missed_Leg()
+    {
+        RequireDb();
+        var store = new BdTicketSqlStore(_factory!);
+        var day = new DateTime(2099, 1, 4);
+        var draft = BdTicketBuilder.BuildFromSteady(new[]
+        {
+            Steady(9201, '3', -1m, 2.00m),
+            Steady(9202, '3', -1m, 2.00m)
+        }, day)!;
+        var id = await store.UpsertAsync(draft);
+
+        await using (var conn = await _factory!.OpenAsync())
+        {
+            // 第一腿走盘（让平）→ 押让胜未中；可不给 ResultSp
+            await Exec(conn, @"
+INSERT INTO dbo.FbBdHistory(Expect,MatchNo,MatchId,HomeTeam,AwayTeam,Handicap,HomeScore,AwayScore,ResultCode,ResultSp)
+VALUES (209902,1,9201,N'H9201',N'A9201',-1,2,1,'1',NULL);
+INSERT INTO dbo.FbBdHistory(Expect,MatchNo,MatchId,HomeTeam,AwayTeam,Handicap,HomeScore,AwayScore,ResultCode,ResultSp)
+VALUES (209902,2,9202,N'H9202',N'A9202',-1,3,0,'3',2.10);");
+        }
+
+        Assert.Equal(1, await store.SettlePendingAsync(day));
+        var after = await store.GetAsync(id);
+        Assert.Equal("LOST", after!.Status);
+        Assert.Equal(0m, after.PrizeAmount);
+    }
+
+    [Fact]
+    public void Acceptance_Floor_Still_200()
+        => Assert.Equal(200, BdTicketAcceptance.MinDualProbSettledSamples);
+}

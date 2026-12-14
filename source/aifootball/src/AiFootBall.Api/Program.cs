@@ -113,6 +113,8 @@ builder.Services.AddSingleton<BettingRepository>();
 builder.Services.AddSingleton<AnalysisRepository>();
 builder.Services.AddSingleton<PurchaseRepository>();
 builder.Services.AddSingleton<TicketRepository>();
+// 北单票 SQL 台账能力（Board=bd）。注册不等于开启出票开关或作业。
+builder.Services.AddSingleton<BdTicketSqlStore>();
 builder.Services.AddSingleton<JcOddsRepository>();
 builder.Services.AddSingleton<OddsMoveRepository>();
 builder.Services.AddSingleton<OddsCaptureRepository>();

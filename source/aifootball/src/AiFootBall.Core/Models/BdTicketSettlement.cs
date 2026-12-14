@@ -24,6 +24,8 @@ public static class BdTicketSettlement
         public int? HitLegCount { get; init; }
         public decimal? PrizeAmount { get; init; }
         public string Reason { get; init; } = "";
+        /// <summary>按 Seq 顺序的腿命中；PENDING 时可能含 null（未判定）。</summary>
+        public IReadOnlyList<bool?> LineHits { get; init; } = Array.Empty<bool?>();
     }
 
     /// <summary>
@@ -39,21 +41,23 @@ public static class BdTicketSettlement
             return new Result { Status = StatusPending, Reason = "missing-outcomes" };
 
         var scene = new List<(bool hit, decimal? odds)>();
+        var hits = new List<bool?>();
         var hitCount = 0;
         for (var i = 0; i < ticket.Legs.Count; i++)
         {
             var leg = ticket.Legs[i];
             var o = outcomesBySeq[i];
             if (o.HomeScore is null || o.AwayScore is null)
-                return new Result { Status = StatusPending, Reason = "missing-score" };
+                return new Result { Status = StatusPending, Reason = "missing-score", LineHits = hits };
             if (leg.Handicap is not decimal hcp || leg.PickSide is not char side)
-                return new Result { Status = StatusPending, Reason = "missing-handicap-or-side" };
+                return new Result { Status = StatusPending, Reason = "missing-handicap-or-side", LineHits = hits };
 
             var hit = BdSpfSettlement.Judge(side, o.HomeScore.Value, o.AwayScore.Value, hcp);
+            hits.Add(hit);
             if (hit) hitCount++;
             // 命中腿必须有开奖 SP 才能算奖金；缺 SP → 整票未结算
             if (hit && o.ResultSp is not > 1m)
-                return new Result { Status = StatusPending, Reason = "missing-result-sp" };
+                return new Result { Status = StatusPending, Reason = "missing-result-sp", LineHits = hits };
             scene.Add((hit, hit ? o.ResultSp : null));
         }
 
@@ -69,7 +73,8 @@ public static class BdTicketSettlement
                     Status = StatusLost,
                     HitLegCount = hitCount,
                     PrizeAmount = 0m,
-                    Reason = "miss"
+                    Reason = "miss",
+                    LineHits = hits
                 };
         }
 
@@ -80,7 +85,8 @@ public static class BdTicketSettlement
             Status = status,
             HitLegCount = hitCount,
             PrizeAmount = prize,
-            Reason = status == StatusWon ? "won" : "lost"
+            Reason = status == StatusWon ? "won" : "lost",
+            LineHits = hits
         };
     }
 

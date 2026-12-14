@@ -203,6 +203,64 @@ public sealed class TicketRepository
         return tickets;
     }
 
+    /// <summary>按 TicketId 读回整票（含腿）。北单/竞彩通用。</summary>
+    public async Task<TicketRecord?> GetAsync(long ticketId, CancellationToken ct = default)
+    {
+        await using var conn = await _factory.OpenAsync(ct);
+        var ticket = await conn.QuerySingleOrDefaultAsync<TicketRecord>(new CommandDefinition(
+            @"SELECT TicketId, PlanDate, Board, PassType, LegCount, BetCount, Multiple, BetAmount,
+                     HitProbability, BackProbability, ExpectedReturn, Status, HitLegCount, PrizeAmount, SettledAt
+              FROM dbo.TicketPlan WHERE TicketId=@id",
+            new { id = ticketId }, cancellationToken: ct));
+        if (ticket is null) return null;
+        ticket.Legs = (await conn.QueryAsync<TicketLegRecord>(new CommandDefinition(
+            @"SELECT TicketId, Seq, MatchId, MatchNo, HomeTeam, AwayTeam, PickOption, PickSide, Handicap,
+                     PlayType, PickCode, Odds, LegProbability, ModelProbability, MarketProbability, LineHit
+              FROM dbo.TicketPlanLine WHERE TicketId=@id ORDER BY Seq",
+            new { id = ticketId }, cancellationToken: ct))).ToList();
+        return ticket;
+    }
+
+    /// <summary>按 (出票日, Board, 过关) 读回。北单用 Board=bd。</summary>
+    public async Task<TicketRecord?> GetByKeyAsync(DateTime planDate, string board, string passType,
+        CancellationToken ct = default)
+    {
+        await using var conn = await _factory.OpenAsync(ct);
+        var id = await conn.QuerySingleOrDefaultAsync<long?>(new CommandDefinition(
+            @"SELECT TicketId FROM dbo.TicketPlan
+              WHERE PlanDate=@d AND Board=@b AND PassType=@p",
+            new { d = planDate.Date, b = board, p = passType }, cancellationToken: ct));
+        if (id is null) return null;
+        return await GetAsync(id.Value, ct);
+    }
+
+    /// <summary>未结算的北单票（Board=bd）。结算赛果另走 FbBdHistory，不在此联 FbMatch。</summary>
+    public async Task<List<TicketRecord>> GetPendingByBoardAsync(string board, DateTime? until = null,
+        CancellationToken ct = default)
+    {
+        await using var conn = await _factory.OpenAsync(ct);
+        var tickets = (await conn.QueryAsync<TicketRecord>(new CommandDefinition(
+            @"SELECT TicketId, PlanDate, Board, PassType, LegCount, BetCount, Multiple, BetAmount,
+                     HitProbability, BackProbability, ExpectedReturn, Status, HitLegCount, PrizeAmount, SettledAt
+              FROM dbo.TicketPlan
+              WHERE Status='PENDING' AND Board=@b AND PlanDate <= @until
+              ORDER BY PlanDate, TicketId",
+            new { b = board, until = (until ?? DateTime.Today).Date },
+            cancellationToken: ct))).ToList();
+        if (tickets.Count == 0) return tickets;
+
+        var ids = tickets.Select(t => t.TicketId).ToArray();
+        var legs = await conn.QueryAsync<TicketLegRecord>(new CommandDefinition(
+            @"SELECT TicketId, Seq, MatchId, MatchNo, HomeTeam, AwayTeam, PickOption, PickSide, Handicap,
+                     PlayType, PickCode, Odds, LegProbability, ModelProbability, MarketProbability, LineHit
+              FROM dbo.TicketPlanLine WHERE TicketId IN @ids ORDER BY TicketId, Seq",
+            new { ids }, cancellationToken: ct));
+        var byTicket = legs.ToLookup(l => l.TicketId);
+        foreach (var t in tickets)
+            t.Legs = byTicket[t.TicketId].ToList();
+        return tickets;
+    }
+
     /// <summary>结算落库：状态、命中腿数、奖金、时间，同时把各腿命中写死。</summary>
     public async Task MarkSettledAsync(long ticketId, IReadOnlyList<TicketLegRecord> legs,
         bool won, int hitCount, decimal prize, CancellationToken ct = default)

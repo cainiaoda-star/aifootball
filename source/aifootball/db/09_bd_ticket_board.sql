@@ -1,21 +1,19 @@
 /*
-  北单票面台账（Board=bd）说明脚本 — 2026-12-14
+  北单票面台账（Board=bd）— 2026-12-14 / 补完第 5 项
 
-  ★ 本脚本不得在生产库执行于本次开发任务。表结构变更属生产库变更，留给部署审批。
+  ★ 本脚本不得在生产库 AiFootBall 执行于本次任务（部署另批审批）。
+  ★ 开发/单测使用独立库 AiFootBall_BdTicketDev（见 BdTicketSqlStoreTests）。
 
-  现状（已证实，只读核对）：
-  - dbo.TicketPlan.Board 为 varchar(10)，已有 jc 行；可存 'bd'，无需加列。
-  - 唯一键 UQ_TicketPlan (PlanDate, Board, PassType) 已按 Board 隔离竞彩/北单。
-  - dbo.TicketPlanLine 已含 PickSide / Handicap / Odds / ModelProbability / MarketProbability。
+  已证实：dbo.TicketPlan.Board 为 varchar(10)，UQ (PlanDate, Board, PassType)
+  已支持 Board='bd'，无需强制 ALTER。代码路径：
+    - BdTicketSqlStore → TicketRepository.UpsertAsync / GetAsync / MarkSettledAsync
+    - 按票结算赛果来自 FbBdHistory（比分 + ResultSp），不联 FbMatch
 
-  因此本次「落库支持 Board=bd」不强制 ALTER。若部署时希望加文档性检查，可选用：
+  可选（部署审批后）：
+  -- IF NOT EXISTS (SELECT 1 FROM sys.check_constraints WHERE name = N'CK_TicketPlan_Board')
+  --   ALTER TABLE dbo.TicketPlan WITH NOCHECK
+  --   ADD CONSTRAINT CK_TicketPlan_Board CHECK (Board IN ('jc','bd','sfc'));
 */
 
--- 可选：拒绝未知 Board（部署审批后再考虑执行）
--- IF NOT EXISTS (SELECT 1 FROM sys.check_constraints WHERE name = N'CK_TicketPlan_Board')
---   ALTER TABLE dbo.TicketPlan WITH NOCHECK
---   ADD CONSTRAINT CK_TicketPlan_Board CHECK (Board IN ('jc','bd','sfc'));
--- GO
-
-PRINT N'09_bd_ticket_board.sql：无强制 DDL。Board=bd 复用现有 TicketPlan / TicketPlanLine。';
+PRINT N'09_bd_ticket_board.sql：无强制 DDL。Board=bd 复用 TicketPlan / TicketPlanLine；结算读 FbBdHistory。';
 GO
