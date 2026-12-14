@@ -79,28 +79,36 @@ public sealed class BdTicketSqlStore : IBdTicketStore
             int? expectHint = null;
             if (leg.MatchId is long mid and > 0)
             {
-                // MatchId 禁止裸查：Expect 对该 MatchId 唯一 → 限期号；否则限日期窗口。
+                // MatchId 禁止裸查，且必须再限本票日期窗口（不得用窗口外的「全局唯一 Expect」）。
+                var d0 = BdTicketSettleScope.DateFrom(ticket.PlanDate);
+                var d1 = BdTicketSettleScope.DateTo(ticket.PlanDate);
+
+                // 本票期号：仅统计本票窗口内的 Expect；恰好 1 个才可用。
                 var expects = (await conn.QueryAsync<int>(new CommandDefinition(
-                    @"SELECT DISTINCT Expect FROM dbo.FbBdHistory WHERE MatchId=@mid",
-                    new { mid }, cancellationToken: ct))).ToList();
+                    @"SELECT DISTINCT Expect FROM dbo.FbBdHistory
+                      WHERE MatchId=@mid
+                        AND EndTime IS NOT NULL
+                        AND CAST(EndTime AS date) >= @d0 AND CAST(EndTime AS date) <= @d1",
+                    new { mid, d0, d1 }, cancellationToken: ct))).ToList();
 
                 IReadOnlyList<BdScoreRow> byId;
                 if (expects.Count == 1)
                 {
                     expectHint = expects[0];
+                    // 本票期号 + 本票日期（双重限定）
                     byId = (await conn.QueryAsync<BdScoreRow>(new CommandDefinition(
                         @"SELECT HomeScore AS Home, AwayScore AS Away, ResultSp AS Sp
                           FROM dbo.FbBdHistory
                           WHERE MatchId=@mid AND Expect=@exp
-                            AND HomeScore IS NOT NULL AND AwayScore IS NOT NULL",
-                        new { mid, exp = expectHint.Value }, cancellationToken: ct))).ToList();
+                            AND HomeScore IS NOT NULL AND AwayScore IS NOT NULL
+                            AND EndTime IS NOT NULL
+                            AND CAST(EndTime AS date) >= @d0 AND CAST(EndTime AS date) <= @d1",
+                        new { mid, exp = expectHint.Value, d0, d1 }, cancellationToken: ct))).ToList();
                 }
                 else
                 {
-                    // 多期号或无期号行：仅 PlanDate～+1，Expect 提示作废（避免跨期队名兜底）。
+                    // 窗口内无唯一期号 → 仅本票日期；Expect 提示作废。
                     expectHint = null;
-                    var d0 = BdTicketSettleScope.DateFrom(ticket.PlanDate);
-                    var d1 = BdTicketSettleScope.DateTo(ticket.PlanDate);
                     byId = (await conn.QueryAsync<BdScoreRow>(new CommandDefinition(
                         @"SELECT HomeScore AS Home, AwayScore AS Away, ResultSp AS Sp
                           FROM dbo.FbBdHistory
