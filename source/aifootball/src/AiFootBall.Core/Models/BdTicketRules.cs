@@ -2,7 +2,7 @@ namespace AiFootBall.Core.Models;
 
 /// <summary>
 /// 北单出票规则配置（2026-12-14）。
-/// 已有代码/页面规则沿用；用户未批准的参数显式标为待确认，禁止当成已批准。
+/// 过关方式、倍数、先验、无期号窗口：用户已确认口径见各常量注释。
 /// </summary>
 public static class BdTicketRules
 {
@@ -14,7 +14,10 @@ public static class BdTicketRules
     /// <summary>单注金额（元）。沿用现有系统口径：JcCoverTicket.UnitStake / SfcTicketMath.UnitStake / PurchaseSettleMath。</summary>
     public const decimal UnitStake = 2m;
 
-    /// <summary>串关正路上限。沿用 BdSpfPickService.MaxSerialPicks。</summary>
+    /// <summary>
+    /// 串关正路池上限（BdSpfPickService.MaxSerialPicks）。
+    /// 出票腿数见 <see cref="FixedPassLegs"/>，不再按池上限生成 N串1。
+    /// </summary>
     public const int MaxSerialLegs = BdSpfPickServiceLimits.MaxSerialPicks;
 
     /// <summary>同一联赛上限。沿用 BdSpfPickService.MaxPerLeague。</summary>
@@ -23,44 +26,42 @@ public static class BdTicketRules
     /// <summary>反向参考不进串关票。沿用 BdSpfPickService / 页面「不参与串关」。</summary>
     public const bool ReverseExcludedFromTicket = true;
 
-    /// <summary>
-    /// 默认倍数。用户未另行批准 → 代码默认 1，报告标「待用户确认」。
-    /// </summary>
+    /// <summary>默认倍数。用户已确认：1。</summary>
     public const int DefaultMultiple = 1;
 
     /// <summary>
-    /// 默认过关草稿：腿数 N →「N串1」、注数 1。
-    /// 页面标题出现过 10串1/9串1/8串1，仅作展示线索，不是用户已批准的出票规则。
+    /// 出票固定腿数。用户已确认：只出 6串1，需要恰好 6 场。
+    /// 可用场次多于 6：Builder 沿用现有输入顺序取前 6（正路已在 BdSpfPickService 按概率取前再按场次号排序；不是用户另定的排序）。
+    /// 不足 6 场：不出票（落实「只出 6串1」，不是用户另外说过的原话）。
     /// </summary>
-    public const string PassMode = "n串1-single-combo-draft";
+    public const int FixedPassLegs = 6;
+
+    /// <summary>固定过关类型。</summary>
+    public const string FixedPassType = "6串1";
+
+    /// <summary>
+    /// 过关模式。用户已确认：只出 6串1。不再按腿数生成其他 N串1 / 单关。
+    /// </summary>
+    public const string PassMode = "6串1-only";
 
     /// <summary>派奖价字段：FbBdHistory.ResultSp（北单按开奖 SP 派奖）。</summary>
     public const string PrizeOddsSource = "FbBdHistory.ResultSp";
 
-    /// <summary>
-    /// 历史频率并入模型概率的权重（0~1）。工程默认 0.25；是否调权待用户确认。
-    /// </summary>
+    /// <summary>历史频率并入模型概率的权重（0~1）。用户已确认：0.25。</summary>
     public const decimal HistoryPriorWeight = 0.25m;
 
-    /// <summary>某让球档至少多少完场样本才启用历史先验。</summary>
+    /// <summary>某让球档至少多少完场样本才启用历史先验。用户已确认：500。</summary>
     public const int HistoryPriorMinSamples = 500;
 
+    /// <summary>仅当腿数恰好为 <see cref="FixedPassLegs"/> 时返回「6串1」；否则空串（不足/过多均不应作为出票过关方式）。</summary>
     public static string PassTypeForLegCount(int legCount)
-    {
-        if (legCount <= 0) return "";
-        if (legCount == 1) return "单关";
-        return $"{legCount}串1";
-    }
+        => legCount == FixedPassLegs ? FixedPassType : "";
 
-    /// <summary>N串1（单组合）注数 = 1；单关 N 场 = N 注。与 PurchaseSettleMath 的 M串1 一致。</summary>
+    /// <summary>6串1 且腿数=6 → 注数 1；其他组合 → 0。</summary>
     public static int BetCount(string passType, int legCount)
     {
-        if (legCount <= 0) return 0;
-        if (passType == "单关") return legCount;
-        // 「N串1」且腿数=N → 1 注
-        if (passType.EndsWith("串1", StringComparison.Ordinal) &&
-            int.TryParse(passType[..^2], out var n) && n == legCount)
-            return 1;
+        if (legCount != FixedPassLegs) return 0;
+        if (passType == FixedPassType) return 1;
         return 0;
     }
 

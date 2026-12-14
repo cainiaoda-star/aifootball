@@ -30,44 +30,84 @@ public class BdTicketDevTests
             Kind = "steady"
         };
 
+    private static BdSpfPick[] SteadyLegs(int count, int startNo = 1)
+        => Enumerable.Range(startNo, count)
+            .Select(i => Steady(i.ToString(), '3', -1m, 2.0m + (i % 5) * 0.01m))
+            .ToArray();
+
+    private static BdTicketSettlement.LegOutcome Hit(decimal sp)
+        => new() { HomeScore = 3, AwayScore = 0, ResultSp = sp };
+
+    private static BdTicketSettlement.LegOutcome Miss()
+        => new() { HomeScore = 0, AwayScore = 1, ResultSp = null };
+
     [Fact]
     public void Ticket_Board_Is_Bd_Not_Jc()
     {
-        var draft = BdTicketBuilder.BuildFromSteady(new[]
-        {
-            Steady("1", '3', -1m, 2.1m),
-            Steady("2", '0', 1m, 2.2m)
-        }, DateTime.Today);
+        var draft = BdTicketBuilder.BuildFromSteady(SteadyLegs(6), DateTime.Today);
         Assert.NotNull(draft);
         Assert.Equal(Boards.Bd, draft!.Board);
         Assert.NotEqual(Boards.Jc, draft.Board);
+        Assert.Equal("6串1", draft.PassType);
     }
 
     [Fact]
     public void Reverse_Never_Enters_Ticket()
     {
-        var reverse = Steady("9", '0', -1m, 3.0m);
+        var reverse = Steady("99", '0', -1m, 3.0m);
         reverse.Kind = "reverse";
-        var draft = BdTicketBuilder.BuildFromSteady(new[]
-        {
-            Steady("1", '3', -1m, 2.1m),
-            reverse
-        }, DateTime.Today);
+        var input = SteadyLegs(6).Concat(new[] { reverse }).ToArray();
+        var draft = BdTicketBuilder.BuildFromSteady(input, DateTime.Today);
         Assert.NotNull(draft);
-        Assert.Equal(1, draft!.LegCount);
-        Assert.DoesNotContain(draft.Legs, l => l.MatchNo == "9");
+        Assert.Equal(6, draft!.LegCount);
+        Assert.DoesNotContain(draft.Legs, l => l.MatchNo == "99");
+    }
+
+    [Fact]
+    public void Exactly_Six_Legs_Yields_6Chuan1_Bet1_Amount2()
+    {
+        var draft = BdTicketBuilder.BuildFromSteady(SteadyLegs(6), DateTime.Today);
+        Assert.NotNull(draft);
+        Assert.Equal("6串1", draft!.PassType);
+        Assert.Equal(6, draft.LegCount);
+        Assert.Equal(1, draft.BetCount);
+        Assert.Equal(1, draft.Multiple);
+        Assert.Equal(2m, draft.BetAmount);
+        Assert.Equal(BdTicketRules.FixedPassType, BdTicketRules.PassTypeForLegCount(6));
+        Assert.Equal(1, BdTicketRules.BetCount("6串1", 6));
+        Assert.Equal(2m, BdTicketRules.Stake("6串1", 6, 1));
+        Assert.Equal(2m, BdTicketRules.UnitStake);
+        Assert.Equal("6串1-only", BdTicketRules.PassMode);
+        Assert.Equal(6, BdTicketRules.FixedPassLegs);
+        Assert.Equal(1, BdTicketRules.DefaultMultiple);
+    }
+
+    [Fact]
+    public void More_Than_Six_Takes_First_Six_Only_Still_6Chuan1()
+    {
+        var legs = SteadyLegs(10);
+        var draft = BdTicketBuilder.BuildFromSteady(legs, DateTime.Today);
+        Assert.NotNull(draft);
+        Assert.Equal(6, draft!.LegCount);
+        Assert.Equal("6串1", draft.PassType);
+        Assert.Equal(1, draft.BetCount);
+        Assert.Equal(2m, draft.BetAmount);
+        Assert.Equal(new[] { "1", "2", "3", "4", "5", "6" }, draft.Legs.Select(l => l.MatchNo).ToArray());
+        Assert.DoesNotContain(draft.Legs, l => l.MatchNo == "7");
     }
 
     [Theory]
-    [InlineData(1, "单关", 1, 2)]
-    [InlineData(8, "8串1", 1, 2)]
-    [InlineData(10, "10串1", 1, 2)]
-    public void Pass_BetCount_Amount(int legs, string pass, int bets, decimal amount)
+    [InlineData(0)]
+    [InlineData(1)]
+    [InlineData(2)]
+    [InlineData(5)]
+    public void Fewer_Than_Six_Yields_No_Ticket(int count)
     {
-        Assert.Equal(pass, BdTicketRules.PassTypeForLegCount(legs));
-        Assert.Equal(bets, BdTicketRules.BetCount(pass, legs));
-        Assert.Equal(amount, BdTicketRules.Stake(pass, legs, 1));
-        Assert.Equal(2m, BdTicketRules.UnitStake);
+        var draft = BdTicketBuilder.BuildFromSteady(SteadyLegs(count), DateTime.Today);
+        Assert.Null(draft);
+        Assert.Equal("", BdTicketRules.PassTypeForLegCount(count));
+        Assert.Equal(0, BdTicketRules.BetCount("6串1", count));
+        Assert.Equal(0, BdTicketRules.BetCount($"{count}串1", count));
     }
 
     [Theory]
@@ -84,17 +124,15 @@ public class BdTicketDevTests
     [Fact]
     public void Missing_Score_Or_Sp_Keeps_Pending()
     {
-        var draft = BdTicketBuilder.BuildFromSteady(new[] { Steady("1", '3', -1m, 2.0m) }, DateTime.Today)!;
-        var noScore = BdTicketSettlement.Settle(draft, new[]
-        {
-            new BdTicketSettlement.LegOutcome { HomeScore = null, AwayScore = null, ResultSp = 2.0m }
-        });
+        var draft = BdTicketBuilder.BuildFromSteady(SteadyLegs(6), DateTime.Today)!;
+        var outcomes = Enumerable.Range(0, 6).Select(_ => Hit(2.0m)).ToArray();
+        outcomes[0] = new BdTicketSettlement.LegOutcome { HomeScore = null, AwayScore = null, ResultSp = 2.0m };
+        var noScore = BdTicketSettlement.Settle(draft, outcomes);
         Assert.Equal(BdTicketSettlement.StatusPending, noScore.Status);
 
-        var noSp = BdTicketSettlement.Settle(draft, new[]
-        {
-            new BdTicketSettlement.LegOutcome { HomeScore = 3, AwayScore = 0, ResultSp = null }
-        });
+        outcomes = Enumerable.Range(0, 6).Select(_ => Hit(2.0m)).ToArray();
+        outcomes[0] = new BdTicketSettlement.LegOutcome { HomeScore = 3, AwayScore = 0, ResultSp = null };
+        var noSp = BdTicketSettlement.Settle(draft, outcomes);
         Assert.Equal(BdTicketSettlement.StatusPending, noSp.Status);
         Assert.Equal("missing-result-sp", noSp.Reason);
     }
@@ -102,34 +140,21 @@ public class BdTicketDevTests
     [Fact]
     public void Ticket_All_Hit_Uses_ResultSp_Prize()
     {
-        var draft = BdTicketBuilder.BuildFromSteady(new[]
-        {
-            Steady("1", '3', -1m, 2.0m),
-            Steady("2", '3', -1m, 2.0m)
-        }, DateTime.Today)!;
-        Assert.Equal("2串1", draft.PassType);
-        var r = BdTicketSettlement.Settle(draft, new[]
-        {
-            new BdTicketSettlement.LegOutcome { HomeScore = 3, AwayScore = 0, ResultSp = 2.5m },
-            new BdTicketSettlement.LegOutcome { HomeScore = 2, AwayScore = 0, ResultSp = 2.0m }
-        });
+        var draft = BdTicketBuilder.BuildFromSteady(SteadyLegs(6), DateTime.Today)!;
+        Assert.Equal("6串1", draft.PassType);
+        var sps = new[] { 2.0m, 2.0m, 2.0m, 2.0m, 2.0m, 2.0m };
+        var r = BdTicketSettlement.Settle(draft, sps.Select(Hit).ToArray());
         Assert.Equal(BdTicketSettlement.StatusWon, r.Status);
-        Assert.Equal(2m * 2.5m * 2.0m, r.PrizeAmount); // 单注2元 × 积
+        Assert.Equal(2m * 2.0m * 2.0m * 2.0m * 2.0m * 2.0m * 2.0m, r.PrizeAmount);
     }
 
     [Fact]
     public void Ticket_Miss_Is_Lost_Without_Needing_Sp()
     {
-        var draft = BdTicketBuilder.BuildFromSteady(new[]
-        {
-            Steady("1", '3', -1m, 2.0m),
-            Steady("2", '3', -1m, 2.0m)
-        }, DateTime.Today)!;
-        var r = BdTicketSettlement.Settle(draft, new[]
-        {
-            new BdTicketSettlement.LegOutcome { HomeScore = 0, AwayScore = 1, ResultSp = null },
-            new BdTicketSettlement.LegOutcome { HomeScore = 3, AwayScore = 0, ResultSp = 2.0m }
-        });
+        var draft = BdTicketBuilder.BuildFromSteady(SteadyLegs(6), DateTime.Today)!;
+        var outcomes = Enumerable.Range(0, 6).Select(_ => Hit(2.0m)).ToArray();
+        outcomes[0] = Miss();
+        var r = BdTicketSettlement.Settle(draft, outcomes);
         Assert.Equal(BdTicketSettlement.StatusLost, r.Status);
         Assert.Equal(0m, r.PrizeAmount);
     }
@@ -160,7 +185,6 @@ public class BdTicketDevTests
     [Fact]
     public void Switch_Still_Off_Even_If_Evidence_Would_Pass_Until_Armed_And_Passed()
     {
-        // 即使伪造「看似通过」的字段，PositiveExpectationProven 为 false 时仍不可开
         BdTicketAcceptance.ReplaceEvidence(new BdTicketValidationEvidence
         {
             DualProbSettledSamples = 200,
@@ -177,30 +201,22 @@ public class BdTicketDevTests
     public async Task InMemory_Store_Save_Read_Settle_Idempotent()
     {
         var store = new InMemoryBdTicketStore();
-        var draft = BdTicketBuilder.BuildFromSteady(new[]
-        {
-            Steady("1", '3', -1m, 2.1m),
-            Steady("2", '0', 0m, 2.2m)
-        }, DateTime.Today)!;
+        var draft = BdTicketBuilder.BuildFromSteady(SteadyLegs(6), DateTime.Today)!;
         var id1 = await store.UpsertAsync(draft);
         var id2 = await store.UpsertAsync(draft);
         Assert.Equal(id1, id2);
         var got = await store.GetAsync(id1);
         Assert.NotNull(got);
         Assert.Equal(Boards.Bd, got!.Board);
+        Assert.Equal("6串1", got.PassType);
         Assert.Equal("PENDING", got.Status);
 
-        var settle = BdTicketSettlement.Settle(got, new[]
-        {
-            new BdTicketSettlement.LegOutcome { HomeScore = 3, AwayScore = 0, ResultSp = 2.1m },
-            new BdTicketSettlement.LegOutcome { HomeScore = 0, AwayScore = 1, ResultSp = 2.2m }
-        });
+        var settle = BdTicketSettlement.Settle(got, Enumerable.Range(0, 6).Select(_ => Hit(2.1m)).ToArray());
         await store.ApplySettlementAsync(id1, settle);
         var after = await store.GetAsync(id1);
         Assert.Equal(BdTicketSettlement.StatusWon, after!.Status);
         Assert.True(after.PrizeAmount > 0);
 
-        // 已结算不再被草稿覆盖
         draft.BetAmount = 99m;
         var id3 = await store.UpsertAsync(draft);
         Assert.Equal(id1, id3);
@@ -227,5 +243,9 @@ public class BdTicketDevTests
         Assert.Equal(3, BdSpfPickServiceLimits.MaxPerLeague);
         Assert.Equal(BdSpfPickService.MaxSerialPicks, BdSpfPickServiceLimits.MaxSerialPicks);
         Assert.Equal(BdSpfPickService.MaxPerLeague, BdSpfPickServiceLimits.MaxPerLeague);
+        Assert.Equal(0.25m, BdTicketRules.HistoryPriorWeight);
+        Assert.Equal(500, BdTicketRules.HistoryPriorMinSamples);
+        Assert.Equal(0, BdTicketSettleScope.NoExpectDateOffsetFrom);
+        Assert.Equal(1, BdTicketSettleScope.NoExpectDateOffsetTo);
     }
 }

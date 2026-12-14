@@ -7,10 +7,10 @@ namespace AiFootBall.Core.Models;
 /// </summary>
 public static class BdTicketSettleScope
 {
-    /// <summary>无期号时 EndTime 日期下界相对 PlanDate 的偏移（含）。锁定 0 = 当日。锁测 1。</summary>
+    /// <summary>无期号时 EndTime 日期下界相对 PlanDate 的偏移（含）。用户已确认：0 = 当日。锁测保持。</summary>
     public const int NoExpectDateOffsetFrom = 0;
 
-    /// <summary>无期号时 EndTime 日期上界相对 PlanDate 的偏移（含）。锁定 1 = 次日（北单跨夜）。锁测 2。</summary>
+    /// <summary>无期号时 EndTime 日期上界相对 PlanDate 的偏移（含）。用户已确认：1 = 次日（北单跨夜）。锁测保持。</summary>
     public const int NoExpectDateOffsetTo = 1;
 
     public static DateTime DateFrom(DateTime planDate)
