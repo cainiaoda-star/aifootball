@@ -2152,6 +2152,10 @@ async function loadBdTicketDraft(){
     const prior = r.historyPrior
       ? `<span class="dim">FbBdHistory先验 ${r.historyPrior.sampleCount||0} 场 / ${r.historyPrior.bucketCount||0} 档</span>`
       : '<span class="dim">FbBdHistory先验未加载</span>';
+    const pers = r.persisted || {};
+    const persistMeta = pers.ticketId
+      ? `<span class="dim">草稿已写入 ${esc(pers.database||'')} #${pers.ticketId}</span>`
+      : (pers.error ? `<span class="miss-tag">草稿落库失败</span>` : '');
     if(!t){
       box.innerHTML = `<div class="board bd-spf-board"><div class="board-head">
         <span class="badge badge-bd">北单票面</span>${statusLine}
@@ -2173,12 +2177,12 @@ async function loadBdTicketDraft(){
       <span class="badge badge-bd">北单票面草稿</span>${statusLine}
       <span class="meta">${esc(t.play||'让球胜平负')} · ${esc(t.passType||'')} ·
         注数 <b>${t.betCount}</b> · 倍数 <b>${t.multiple}</b> · 金额 <b>${Number(t.betAmount||0).toFixed(2)}</b> 元
-        · ${prior}</span>
+        · ${prior} · ${persistMeta}</span>
     </div>${block}
     <div class="board-scroll"><table class="tbl"><thead><tr>
       <th>场次</th><th>对阵</th><th>让球</th><th>选项</th><th>SP</th>
     </tr></thead><tbody>${rows}</tbody></table></div>
-    <div class="dim" style="margin:6px 2px 10px">这是草稿展示，不是已出票。开关关闭 / 验证未通过时不能出票；
+    <div class="dim" style="margin:6px 2px 10px">这是草稿展示，不是已出票。开关关闭时只写入 AiFootBall_BdTicketDev；
       反向参考已排除（${r.reverseExcluded||0} 场）。CandidateTickets 保持关闭。部署另批。</div>
     </div>`;
   }catch(err){

@@ -1,5 +1,6 @@
 using AiFootBall.Core.Models;
 using Dapper;
+using Microsoft.Data.SqlClient;
 
 namespace AiFootBall.Data;
 
@@ -28,6 +29,8 @@ public sealed class BdTicketSqlStore : IBdTicketStore
     {
         if (!string.Equals(draft.Board, Boards.Bd, StringComparison.OrdinalIgnoreCase))
             throw new InvalidOperationException("BdTicketSqlStore only accepts Board=bd");
+        // 关开关：只允许草稿库 AiFootBall_BdTicketDev，禁止误写生产 AiFootBall。
+        BdTicketDraftDb.GuardWriteTarget(_factory, BdTicketSwitch.Enabled);
         return await _tickets.UpsertAsync(draft, ct);
     }
 
@@ -73,6 +76,7 @@ public sealed class BdTicketSqlStore : IBdTicketStore
         foreach (var leg in ticket.Legs.OrderBy(l => l.Seq))
         {
             BdScoreRow? row = null;
+            int? expectHint = null;
             if (leg.MatchId is long mid)
             {
                 row = await conn.QueryFirstOrDefaultAsync<BdScoreRow>(new CommandDefinition(
@@ -81,15 +85,19 @@ public sealed class BdTicketSqlStore : IBdTicketStore
                       WHERE MatchId=@mid AND HomeScore IS NOT NULL AND AwayScore IS NOT NULL
                       ORDER BY CapturedAt DESC",
                     new { mid }, cancellationToken: ct));
+                if (row is null)
+                {
+                    expectHint = await conn.QueryFirstOrDefaultAsync<int?>(new CommandDefinition(
+                        @"SELECT TOP 1 Expect FROM dbo.FbBdHistory WHERE MatchId=@mid ORDER BY CapturedAt DESC",
+                        new { mid }, cancellationToken: ct));
+                }
             }
+
+            // 队名兜底：必须限期号或日期；命中行数≠1 → 视为不唯一，保持未结算。
             if (row is null && !string.IsNullOrWhiteSpace(leg.HomeTeam) && !string.IsNullOrWhiteSpace(leg.AwayTeam))
             {
-                row = await conn.QueryFirstOrDefaultAsync<BdScoreRow>(new CommandDefinition(
-                    @"SELECT TOP 1 HomeScore AS Home, AwayScore AS Away, ResultSp AS Sp
-                      FROM dbo.FbBdHistory
-                      WHERE HomeTeam=@h AND AwayTeam=@a AND HomeScore IS NOT NULL AND AwayScore IS NOT NULL
-                      ORDER BY CapturedAt DESC",
-                    new { h = leg.HomeTeam, a = leg.AwayTeam }, cancellationToken: ct));
+                row = await ResolveUniqueTeamFallbackAsync(
+                    conn, leg.HomeTeam!, leg.AwayTeam!, expectHint, ticket.PlanDate.Date, ct);
             }
 
             list.Add(new BdTicketSettlement.LegOutcome
@@ -100,6 +108,41 @@ public sealed class BdTicketSqlStore : IBdTicketStore
             });
         }
         return list;
+    }
+
+    /// <summary>
+    /// 队名兜底：有期号则按 Expect；否则按 PlanDate±1 天的 EndTime。
+    /// 候选完场行不是恰好 1 条时返回 null（整票保持 PENDING）。
+    /// </summary>
+    private static async Task<BdScoreRow?> ResolveUniqueTeamFallbackAsync(
+        SqlConnection conn, string home, string away, int? expect, DateTime planDate, CancellationToken ct)
+    {
+        var dayFrom = planDate.Date.AddDays(-1);
+        var dayTo = planDate.Date.AddDays(1);
+        IReadOnlyList<BdScoreRow> rows;
+        if (expect is int exp)
+        {
+            rows = (await conn.QueryAsync<BdScoreRow>(new CommandDefinition(
+                @"SELECT HomeScore AS Home, AwayScore AS Away, ResultSp AS Sp
+                  FROM dbo.FbBdHistory
+                  WHERE HomeTeam=@h AND AwayTeam=@a
+                    AND HomeScore IS NOT NULL AND AwayScore IS NOT NULL
+                    AND Expect=@exp",
+                new { h = home, a = away, exp }, cancellationToken: ct))).ToList();
+        }
+        else
+        {
+            rows = (await conn.QueryAsync<BdScoreRow>(new CommandDefinition(
+                @"SELECT HomeScore AS Home, AwayScore AS Away, ResultSp AS Sp
+                  FROM dbo.FbBdHistory
+                  WHERE HomeTeam=@h AND AwayTeam=@a
+                    AND HomeScore IS NOT NULL AND AwayScore IS NOT NULL
+                    AND EndTime IS NOT NULL
+                    AND CAST(EndTime AS date) >= @d0 AND CAST(EndTime AS date) <= @d1",
+                new { h = home, a = away, d0 = dayFrom, d1 = dayTo }, cancellationToken: ct))).ToList();
+        }
+
+        return rows.Count == 1 ? rows[0] : null;
     }
 
     /// <summary>

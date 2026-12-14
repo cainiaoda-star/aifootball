@@ -2330,14 +2330,36 @@ app.MapPost("/api/bd/spf-picks", async (
 app.MapGet("/api/bd/spf-record", async (BdSpfPickRepository repo, int? days, CancellationToken ct) =>
     Results.Ok(await repo.GetRecordAsync(days ?? 30, ct)));
 
-// 北单票面草稿 + 出票开关状态（2026-12-14）。只读展示；不落库、不出票、不改 CandidateTickets。
+// 北单票面草稿 + 出票开关状态（2026-12-14）。
+// 关开关：只生成草稿，并通过 BdTicketSqlStore 写入 AiFootBall_BdTicketDev（禁止写生产 AiFootBall）。
 app.MapGet("/api/bd/ticket-switch", () => Results.Ok(BdTicketSwitch.Status));
-app.MapGet("/api/bd/ticket-draft", async (BdSpfPickService svc, RecommendationService rec, CancellationToken ct) =>
+app.MapGet("/api/bd/ticket-draft", async (
+    BdSpfPickService svc, RecommendationService rec, SqlConnectionFactory db, CancellationToken ct) =>
 {
     var day = await svc.BuildAsync(ct);
     var draft = day is null ? null : BdTicketBuilder.BuildFromSteady(day.Steady, DateTime.Today);
     var switchStatus = BdTicketSwitch.Status;
     var prior = rec.LastBdHistoryPrior;
+
+    long? persistedId = null;
+    string? persistDatabase = null;
+    string? persistError = null;
+    if (draft is not null && !switchStatus.Enabled)
+    {
+        try
+        {
+            await BdTicketDraftDb.EnsureDatabaseAndSchemaAsync(db.ConnectionString, ct);
+            var draftFactory = BdTicketDraftDb.CreateFactory(db.ConnectionString);
+            var store = new BdTicketSqlStore(draftFactory);
+            persistedId = await store.UpsertAsync(draft, ct);
+            persistDatabase = BdTicketDraftDb.DatabaseName;
+        }
+        catch (Exception ex)
+        {
+            persistError = ex.GetType().Name + ": " + ex.Message;
+        }
+    }
+
     return Results.Ok(new
     {
         switchStatus,
@@ -2349,7 +2371,14 @@ app.MapGet("/api/bd/ticket-draft", async (BdSpfPickService svc, RecommendationSe
             legacy55 = BdTicketAcceptance.Legacy55Conclusion
         },
         historyPrior = prior is null ? null : new { prior.SampleCount, prior.BucketCount },
-        draftStatus = switchStatus.Enabled ? "issued-blocked-in-dev" : "draft-only",
+        draftStatus = switchStatus.Enabled ? "issued-blocked-while-dev-gate" : "draft-only",
+        persisted = new
+        {
+            ticketId = persistedId,
+            database = persistDatabase,
+            mode = "draft-only-dev-db",
+            error = persistError
+        },
         ticket = draft is null ? null : new
         {
             draft.Board,
@@ -2360,7 +2389,7 @@ app.MapGet("/api/bd/ticket-draft", async (BdSpfPickService svc, RecommendationSe
             draft.BetAmount,
             unitStake = BdTicketRules.UnitStake,
             play = BdTicketRules.PlayName,
-            note = "草稿票面：开关关闭时不可出票；反向参考未纳入。倍数/过关细则待用户确认。",
+            note = "草稿票面：开关关闭时不可出票，只写入 AiFootBall_BdTicketDev；反向参考未纳入。",
             legs = draft.Legs.Select(l => new
             {
                 l.Seq, l.MatchNo, l.HomeTeam, l.AwayTeam, l.Handicap,

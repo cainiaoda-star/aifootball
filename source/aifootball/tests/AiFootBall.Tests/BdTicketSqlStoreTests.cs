@@ -269,4 +269,81 @@ VALUES (209902,2,9202,N'H9202',N'A9202',-1,3,0,'3',2.10);");
     [Fact]
     public void Acceptance_Floor_Still_200()
         => Assert.Equal(200, BdTicketAcceptance.MinDualProbSettledSamples);
+
+    [Fact]
+    public async Task SwitchOff_Refuses_Write_To_Production_Catalog()
+    {
+        // 用生产库名构造工厂；开关关闭时应直接拒绝，不落库。
+        var prodPath = Path.Combine(
+            @"D:\Setup\AiFootball_迁移包_20261104\WB_AiFootball_代码迁移_261104\deploy-package\app\api",
+            "appsettings.json");
+        var json = File.ReadAllText(prodPath);
+        var full = System.Text.RegularExpressions.Regex.Match(json,
+            @"""AiFootBall""\s*:\s*""([^""]+)""").Groups[1].Value;
+        var factory = new SqlConnectionFactory(full); // InitialCatalog=AiFootBall
+        Assert.True(BdTicketDraftDb.IsProductionCatalog(BdTicketDraftDb.CatalogOf(factory)));
+
+        BdTicketSwitch.Disable();
+        var store = new BdTicketSqlStore(factory);
+        var draft = BdTicketBuilder.BuildFromSteady(new[] { Steady(9301, '3', -1m, 2.1m) }, new DateTime(2099, 2, 1))!;
+        await Assert.ThrowsAsync<InvalidOperationException>(() => store.UpsertAsync(draft));
+    }
+
+    [Fact]
+    public async Task TeamFallback_NonUnique_Keeps_Pending()
+    {
+        RequireDb();
+        var store = new BdTicketSqlStore(_factory!);
+        var day = new DateTime(2099, 2, 10);
+        // 无 MatchId，迫使走队名兜底
+        var p1 = Steady(9401, '3', -1m, 2.0m);
+        p1.MatchId = 0;
+        p1.HomeTeam = "同名主队";
+        p1.AwayTeam = "同名客队";
+        var draft = BdTicketBuilder.BuildFromSteady(new[] { p1 }, day)!;
+        draft.Legs[0].MatchId = null;
+        var id = await store.UpsertAsync(draft);
+
+        await using (var conn = await _factory!.OpenAsync())
+        {
+            // 同一日期窗内两条完场 → 不唯一
+            await Exec(conn, @"
+INSERT INTO dbo.FbBdHistory(Expect,MatchNo,MatchId,HomeTeam,AwayTeam,EndTime,Handicap,HomeScore,AwayScore,ResultCode,ResultSp)
+VALUES (209910,1,NULL,N'同名主队',N'同名客队','2099-02-10',-1,2,0,'3',2.1);
+INSERT INTO dbo.FbBdHistory(Expect,MatchNo,MatchId,HomeTeam,AwayTeam,EndTime,Handicap,HomeScore,AwayScore,ResultCode,ResultSp)
+VALUES (209910,2,NULL,N'同名主队',N'同名客队','2099-02-10',-1,1,0,'3',2.2);");
+        }
+
+        Assert.Equal(0, await store.SettlePendingAsync(day));
+        Assert.Equal("PENDING", (await store.GetAsync(id))!.Status);
+    }
+
+    [Fact]
+    public async Task TeamFallback_Unique_By_Expect_Settles()
+    {
+        RequireDb();
+        var store = new BdTicketSqlStore(_factory!);
+        var day = new DateTime(2099, 2, 11);
+        var p1 = Steady(9501, '3', -1m, 2.0m);
+        p1.HomeTeam = "独一主队";
+        p1.AwayTeam = "独一客队";
+        var draft = BdTicketBuilder.BuildFromSteady(new[] { p1 }, day)!;
+        // MatchId 有史无分 → 引出 expectHint，再队名+期号唯一命中
+        await using (var conn = await _factory!.OpenAsync())
+        {
+            await Exec(conn, @"
+INSERT INTO dbo.FbBdHistory(Expect,MatchNo,MatchId,HomeTeam,AwayTeam,EndTime,Handicap,HomeScore,AwayScore,ResultCode,ResultSp)
+VALUES (209911,1,9501,N'独一主队',N'独一客队','2099-02-11',-1,NULL,NULL,NULL,NULL);
+INSERT INTO dbo.FbBdHistory(Expect,MatchNo,MatchId,HomeTeam,AwayTeam,EndTime,Handicap,HomeScore,AwayScore,ResultCode,ResultSp)
+VALUES (209911,2,NULL,N'独一主队',N'独一客队','2099-02-11',-1,3,0,'3',2.40);
+INSERT INTO dbo.FbBdHistory(Expect,MatchNo,MatchId,HomeTeam,AwayTeam,EndTime,Handicap,HomeScore,AwayScore,ResultCode,ResultSp)
+VALUES (209912,3,NULL,N'独一主队',N'独一客队','2099-03-01',-1,1,0,'3',9.90);");
+        }
+        // 清掉 MatchId 完场，迫使：MatchId 无分 → expectHint=209911 → 队名+期号只命中一条
+        var id = await store.UpsertAsync(draft);
+        Assert.Equal(1, await store.SettlePendingAsync(day));
+        var after = await store.GetAsync(id);
+        Assert.Equal("WON", after!.Status);
+        Assert.Equal(2m * 2.40m, after.PrizeAmount);
+    }
 }
