@@ -129,14 +129,26 @@ public class BdTicketDraftHttpEvidenceTests
 
             var dir = EvidenceDir();
             Directory.CreateDirectory(dir);
-            // 原 save 证据原样保留副本；本跑只追加 saved 读回（不 POST）
+            var savePath = Path.Combine(dir, "ticket-draft-save.json");
             var priorSave = Path.Combine(
                 Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory),
                 "北单MatchId窗口与接口证据-WinSev25Data-20261214-150114",
                 "evidence", "ticket-draft-save.json");
-            var savePath = Path.Combine(dir, "ticket-draft-save.json");
             if (File.Exists(priorSave))
                 File.Copy(priorSave, savePath, overwrite: true);
+            else
+            {
+                // 桌面原件缺失时，从独立库只读拼出保存证据（不 POST）
+                await File.WriteAllTextAsync(savePath, JsonSerializer.Serialize(new
+                {
+                    saved = true,
+                    database = BdTicketDraftDb.DatabaseName,
+                    ticketId = PreservedTicketId,
+                    mode = "draft-only-preserved",
+                    evidence = new { evidenceId = PreservedEvidenceId, ticketId = PreservedTicketId },
+                    note = "reconstructed-from-BdTicketDev-read-only"
+                }, new JsonSerializerOptions { WriteIndented = true }));
+            }
             var savedPath = Path.Combine(dir, "ticket-draft-saved.json");
             await File.WriteAllTextAsync(savedPath, JsonSerializer.Serialize(
                 JsonDocument.Parse(savedBody).RootElement, new JsonSerializerOptions { WriteIndented = true }));

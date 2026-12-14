@@ -84,6 +84,14 @@ var payload = new
     zone = "Asia/Shanghai",
     database = "AiFootBall",
     readOnly = true,
+    baselineBeforeFix = new
+    {
+        note = "ec9287d 修正前假设路径（含同一 EndTime 泄漏）；不得再当修正后结果",
+        assumedReplayable = 110801,
+        assumedHits = 48451,
+        hitRate = 43.73m,
+        roi = 1.0525m
+    },
     historyCounts = new
     {
         scoredWithScores = scored,
@@ -93,6 +101,8 @@ var payload = new
     dualProbSettledSamples = dual,
     dualProbMinRequired = BdTicketAcceptance.MinDualProbSettledSamples,
     legacy55 = BdTicketAcceptance.Legacy55Conclusion,
+    capturedAtMeaning = summary.CapturedAtMeaning,
+    sameEndTimePriorExcluded = true,
     replay = summary,
     roi = summary.AssumedWithSp > 0
         ? Math.Round(summary.AssumedReturn / (BdTicketRules.UnitStake * summary.AssumedWithSp), 4)
