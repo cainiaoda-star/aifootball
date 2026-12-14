@@ -13,14 +13,24 @@ public static class BdTicketBuilder
     /// 15/14/13：按 BdTicketRules.PassTypeForLegCount 出对应组合档。
     /// 少于 13：返回 null（不出更短串关/单关）。
     /// </summary>
-    public static TicketDraft? BuildFromSteady(IEnumerable<BdSpfPick> steadyOrMixed, DateTime planDate)
-    {
-        var legs = (steadyOrMixed ?? Array.Empty<BdSpfPick>())
+    /// <summary>
+    /// 与 <see cref="BuildFromSteady"/> 同一过滤：去 reverse、须有让球方向、Odds&gt;1，再 Take 上限。
+    /// 用于 draft/save 在 draft==null 时解释「不足 13 场」——不得用未过滤的 Steady.Count 误导。
+    /// </summary>
+    public static int CountUsableLegs(IEnumerable<BdSpfPick>? steadyOrMixed)
+        => SelectUsableLegs(steadyOrMixed).Count;
+
+    public static List<BdSpfPick> SelectUsableLegs(IEnumerable<BdSpfPick>? steadyOrMixed)
+        => (steadyOrMixed ?? Array.Empty<BdSpfPick>())
             .Where(p => !string.Equals(p.Kind, "reverse", StringComparison.OrdinalIgnoreCase))
             .Where(p => p.HandicapSide is char)
             .Where(BdSpfPickHasPrice)
             .Take(BdTicketRules.MaxTicketLegs)
             .ToList();
+
+    public static TicketDraft? BuildFromSteady(IEnumerable<BdSpfPick> steadyOrMixed, DateTime planDate)
+    {
+        var legs = SelectUsableLegs(steadyOrMixed);
         if (legs.Count < BdTicketRules.MinTicketLegs) return null;
 
         var pass = BdTicketRules.PassTypeForLegCount(legs.Count);

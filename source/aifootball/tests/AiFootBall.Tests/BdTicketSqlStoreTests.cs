@@ -695,4 +695,68 @@ VALUES (209942,3,NULL,N'期多主',N'期多客','2099-04-13',-1,2,0,'3',2.2);");
         Assert.Equal(0, await store.SettlePendingAsync(day));
         Assert.Equal("PENDING", (await store.GetAsync(id))!.Status);
     }
+
+    [Fact]
+    public async Task Sql_GetByKey_Skips_Void_Only_Same_Pass()
+    {
+        RequireDb();
+        Assert.Equal(TestDatabase, BdTicketDraftDb.CatalogOf(_factory!));
+        var store = new BdTicketSqlStore(_factory!);
+        var day = new DateTime(2099, 6, 1);
+        var draft = BdTicketBuilder.BuildFromSteady(SixSteady(96001), day)!;
+        var id = await store.UpsertAsync(draft);
+        await using (var conn = await _factory!.OpenAsync())
+        {
+            await Exec(conn, $"UPDATE dbo.TicketPlan SET Status='VOID', SettledAt=SYSDATETIME() WHERE TicketId={id}");
+        }
+        Assert.Null(await store.GetByKeyAsync(day, draft.PassType));
+        await using (var conn = await _factory!.OpenAsync())
+        {
+            var n = await Dapper.SqlMapper.ExecuteScalarAsync<int>(conn,
+                "SELECT COUNT(*) FROM dbo.TicketPlan WHERE TicketId=@id AND Status='VOID'", new { id });
+            Assert.Equal(1, n); // VOID 审计行保留，禁止 DELETE
+        }
+    }
+
+    [Fact]
+    public async Task Sql_Void_Then_Same_Pass_Upsert_Restores_Pending()
+    {
+        // SQL 唯一键 (PlanDate,Board,PassType)：VOID 后再同键 Upsert → 恢复 PENDING（与内存新插一行不同）
+        RequireDb();
+        Assert.Equal("AiFootBall_BdTicketDev", new SqlConnectionStringBuilder(_factory!.ConnectionString).InitialCatalog);
+        var store = new BdTicketSqlStore(_factory!);
+        var day = new DateTime(2099, 6, 2);
+        var draft = BdTicketBuilder.BuildFromSteady(SixSteady(96002), day)!;
+        var id1 = await store.UpsertAsync(draft);
+        await using (var conn = await _factory!.OpenAsync())
+            await Exec(conn, $"UPDATE dbo.TicketPlan SET Status='VOID', SettledAt=SYSDATETIME() WHERE TicketId={id1}");
+        Assert.Null(await store.GetByKeyAsync(day, draft.PassType));
+
+        var id2 = await store.UpsertAsync(draft);
+        Assert.Equal(id1, id2); // 同键复用行
+        var got = await store.GetByKeyAsync(day, draft.PassType);
+        Assert.NotNull(got);
+        Assert.Equal("PENDING", got!.Status);
+        Assert.Equal(id1, got.TicketId);
+    }
+
+    [Fact]
+    public async Task Sql_GetByKey_Rejects_Lowercase_Void_Under_CI()
+    {
+        RequireDb();
+        var store = new BdTicketSqlStore(_factory!);
+        var day = new DateTime(2099, 6, 3);
+        var draft = BdTicketBuilder.BuildFromSteady(SixSteady(96003), day)!;
+        var id = await store.UpsertAsync(draft);
+        await using (var conn = await _factory!.OpenAsync())
+        {
+            await Exec(conn, $"UPDATE dbo.TicketPlan SET Status='void' WHERE TicketId={id}");
+            var collation = await Dapper.SqlMapper.ExecuteScalarAsync<string>(conn,
+                "SELECT collation_name FROM sys.columns WHERE object_id=OBJECT_ID('dbo.TicketPlan') AND name='Status'");
+            // 记录排序规则；CI 下 <> 'VOID' 应挡住 void
+            Assert.False(string.IsNullOrEmpty(collation));
+        }
+        Assert.Null(await store.GetByKeyAsync(day, draft.PassType));
+        Assert.Null(BdTicketSavedRead.PreferUsable(await store.GetAsync(id)));
+    }
 }

@@ -470,4 +470,97 @@ public class BdTicketDevTests
         var r = BdTicketSettlement.Settle(draft, outcomes);
         Assert.Equal(BdTicketSettlement.StatusLost, r.Status);
     }
+
+    [Fact]
+    public void MaxPerLeague_4_Leagues_Cannot_Reach_Min13()
+    {
+        // 4 联赛 × 3 = 12 < 13：Cap 后不够出票（产品后果，不放宽 MaxPerLeague）
+        var raw = Enumerable.Range(0, 12)
+            .Select(i => Steady((i + 1).ToString(), '3', -1m, 2.0m, "L" + (i / 3)))
+            .OrderByDescending(p => p.HandicapProbability)
+            .ToArray();
+        var capped = BdSpfPickService.CapPerLeague(raw, BdSpfPickService.MaxSerialPicks, BdSpfPickService.MaxPerLeague);
+        Assert.Equal(12, capped.Count);
+        Assert.Null(BdTicketBuilder.BuildFromSteady(capped, DateTime.Today));
+        Assert.Equal(3, BdTicketRules.MaxPerLeague);
+    }
+
+    [Fact]
+    public void MaxPerLeague_5_Leagues_Can_Build_15()
+    {
+        var raw = Enumerable.Range(0, 15)
+            .Select(i => Steady((i + 1).ToString(), '3', -1m, 2.0m + i * 0.001m, "L" + (i / 3)))
+            .OrderByDescending(p => p.HandicapOdds)
+            .ToArray();
+        foreach (var p in raw)
+            p.HandicapProbability = 50m - int.Parse(p.MatchNo!);
+        var capped = BdSpfPickService.CapPerLeague(
+            raw.OrderByDescending(p => p.HandicapProbability),
+            BdSpfPickService.MaxSerialPicks,
+            BdSpfPickService.MaxPerLeague);
+        Assert.Equal(15, capped.Count);
+        var draft = BdTicketBuilder.BuildFromSteady(capped, DateTime.Today);
+        Assert.NotNull(draft);
+        Assert.Equal(15, draft!.LegCount);
+        Assert.Equal("15串1#14串1#13串1", draft.PassType);
+        Assert.Equal(3, BdSpfPickService.MaxPerLeague);
+    }
+
+    [Fact]
+    public void NoTicketExplain_Uses_Usable_Not_Raw_SteadyCount()
+    {
+        // 15 条名单，但 3 条无让球方向 → 过滤后 12 < 13
+        var legs = SteadyLegs(15).ToList();
+        for (var i = 12; i < 15; i++)
+            legs[i].HandicapSide = null;
+        Assert.Equal(15, legs.Count);
+        Assert.Equal(12, BdTicketBuilder.CountUsableLegs(legs));
+        Assert.Null(BdTicketBuilder.BuildFromSteady(legs, DateTime.Today));
+        var explain = BdTicketNoTicketExplain.FromSteady(legs);
+        Assert.Equal("insufficient-steady-legs-min-13", explain.Reason);
+        Assert.Equal(15, explain.SteadyCount);
+        Assert.Equal(12, explain.UsableLegCount);
+        Assert.Contains("过滤后可组票 12", explain.Message, StringComparison.Ordinal);
+        Assert.Contains("名单 15", explain.Message, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("void")]
+    [InlineData("Void")]
+    [InlineData("VOID")]
+    [InlineData("vOiD")]
+    public void PreferUsable_Rejects_Status_Case_Variants(string status)
+    {
+        var t = new TicketRecord
+        {
+            TicketId = 1,
+            PlanDate = DateTime.Today,
+            Board = Boards.Bd,
+            PassType = "13串1",
+            Status = status,
+            Legs = new List<TicketLegRecord>()
+        };
+        Assert.False(BdTicketSavedRead.IsUsableDraft(t));
+        Assert.Null(BdTicketSavedRead.PreferUsable(t));
+    }
+
+    [Fact]
+    public async Task GetByKey_Rejects_Lowercase_Void_In_Memory()
+    {
+        var store = new InMemoryBdTicketStore();
+        var day = DateTime.Today;
+        store.SeedRaw(new TicketRecord
+        {
+            PlanDate = day,
+            Board = Boards.Bd,
+            PassType = "6串1",
+            LegCount = 6,
+            BetCount = 1,
+            Multiple = 1,
+            BetAmount = 2m,
+            Status = "void",
+            Legs = new List<TicketLegRecord>()
+        });
+        Assert.Null(await store.GetByKeyAsync(day, "6串1"));
+    }
 }
