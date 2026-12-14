@@ -162,6 +162,27 @@ CREATE TABLE dbo.BdTicketDraftEvidence (
     {
         if (_factory is null)
             throw new InvalidOperationException("BdTicketDev DB unavailable: " + _reason);
+        Assert.Equal(TestDatabase, BdTicketDraftDb.CatalogOf(_factory));
+        Assert.Equal("AiFootBall_BdTicketDev",
+            new SqlConnectionStringBuilder(_factory.ConnectionString).InitialCatalog);
+    }
+
+    /// <summary>
+    /// 与 <c>PurchaseSettleMath.Tax</c> 同规则（单注税前 &gt;10000 扣 20%）。
+    /// 只修测试期望，不改生产扣税逻辑。
+    /// </summary>
+    private static decimal AfterTax(decimal preTax) =>
+        preTax > 10000m
+            ? Math.Round(preTax * 0.8m, 2, MidpointRounding.AwayFromZero)
+            : Math.Round(preTax, 2, MidpointRounding.AwayFromZero);
+
+    [Fact]
+    public void AfterTax_Locks_20480_To_16384()
+    {
+        // 防止以后再写税前期望：2*2.5*2^12=20480 → 税后 16384
+        Assert.Equal(16384.00m, AfterTax(20480m));
+        Assert.Equal(10000m, AfterTax(10000m)); // 边界：须严格大于 10000 才扣税
+        Assert.Equal(8000.01m, AfterTax(10000.0125m)); // MidpointRounding.AwayFromZero 路径抽检
     }
 
     private static BdSpfPick Steady(long id, char side, decimal hcp, decimal odds)
@@ -257,10 +278,10 @@ VALUES (209901,1,9101,N'H9101',N'A9101','2099-01-03',-1,3,0,'3',2.50);"
         Assert.NotNull(after);
         Assert.Equal("WON", after!.Status);
         Assert.Equal(13, after.HitLegCount);
-        // 13串1 全中：2 * 2.5 * 2^12
+        // 13串1 全中：税前 2*2.5*2^12=20480 → 税后 16384（单注>10000 扣 20%）
         var expected = 2m * 2.50m;
         for (var i = 0; i < 12; i++) expected *= 2.00m;
-        Assert.Equal(expected, after.PrizeAmount);
+        Assert.Equal(AfterTax(expected), after.PrizeAmount);
         Assert.All(after.Legs, l => Assert.True(l.LineHit));
 
         // 已结算重复 Upsert 不覆盖
@@ -396,7 +417,7 @@ VALUES (209912,3,NULL,N'独一主队',N'独一客队','2099-03-01',-1,1,0,'3',9.
         Assert.Equal("WON", after!.Status);
         var prize9501 = 2m * 2.40m;
         for (var i = 0; i < 12; i++) prize9501 *= 2.00m;
-        Assert.Equal(prize9501, after.PrizeAmount);
+        Assert.Equal(AfterTax(prize9501), after.PrizeAmount);
     }
 
     [Fact]
@@ -501,7 +522,7 @@ VALUES (209923,1,9902,N'H9902',N'A9902','2099-03-02',-1,3,0,'3',2.30);"
         Assert.Equal("WON", after!.Status);
         var prize9902 = 2m * 2.30m;
         for (var i = 0; i < 12; i++) prize9902 *= 2.00m;
-        Assert.Equal(prize9902, after.PrizeAmount);
+        Assert.Equal(AfterTax(prize9902), after.PrizeAmount);
     }
 
     [Fact]
@@ -587,7 +608,7 @@ VALUES (209930,1,NULL,N'次日主队',N'次日客队','2099-04-02',-1,3,0,'3',2.
         Assert.Equal("WON", after!.Status);
         var prize9810 = 2m * 2.60m;
         for (var i = 0; i < 12; i++) prize9810 *= 2.00m;
-        Assert.Equal(prize9810, after.PrizeAmount);
+        Assert.Equal(AfterTax(prize9810), after.PrizeAmount);
     }
 
     /// <summary>无期号行为：当天与次日各一条同名完场 → PENDING。</summary>
@@ -667,7 +688,7 @@ VALUES (209941,3,NULL,N'期内主',N'期内客','2099-03-01',-1,1,0,'3',9.99);"
         Assert.Equal("WON", after!.Status);
         var prize9821 = 2m * 2.35m;
         for (var i = 0; i < 12; i++) prize9821 *= 2.00m;
-        Assert.Equal(prize9821, after.PrizeAmount);
+        Assert.Equal(AfterTax(prize9821), after.PrizeAmount);
     }
 
     /// <summary>队名+期号：窗口内同名完场不是恰好 1 条 → PENDING。</summary>
