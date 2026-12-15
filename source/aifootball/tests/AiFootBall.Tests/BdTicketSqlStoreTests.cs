@@ -34,13 +34,17 @@ IF DB_ID(N'{TestDatabase}') IS NULL
             _factory = new SqlConnectionFactory(BuildCs(TestDatabase));
             await using var db = await _factory.OpenAsync();
             await EnsureSchemaAsync(db);
-            // 只清 2099 测试数据；保留交付证据 TicketId=27 / EvidenceId=3。
+            // 只清 2099 测试数据；保留交付证据 TicketId=27 / EvidenceId=3，
+            // 以及冻结夹具 TicketId=260（2099-03-01 13串1）与 FbBdHistory MatchId=9901 两行。
             await Exec(db, @"
 IF OBJECT_ID(N'dbo.BdTicketDraftEvidence', N'U') IS NOT NULL
-  DELETE FROM dbo.BdTicketDraftEvidence WHERE PlanDate >= '2099-01-01';
-DELETE FROM dbo.TicketPlanLine WHERE TicketId IN (SELECT TicketId FROM dbo.TicketPlan WHERE PlanDate >= '2099-01-01');
-DELETE FROM dbo.TicketPlan WHERE PlanDate >= '2099-01-01';
-DELETE FROM dbo.FbBdHistory WHERE Expect >= 209900 OR (EndTime IS NOT NULL AND CAST(EndTime AS date) >= '2099-01-01');");
+  DELETE FROM dbo.BdTicketDraftEvidence WHERE PlanDate >= '2099-01-01' AND TicketId <> 260;
+DELETE FROM dbo.TicketPlanLine WHERE TicketId IN (
+  SELECT TicketId FROM dbo.TicketPlan WHERE PlanDate >= '2099-01-01' AND TicketId <> 260);
+DELETE FROM dbo.TicketPlan WHERE PlanDate >= '2099-01-01' AND TicketId <> 260;
+DELETE FROM dbo.FbBdHistory
+ WHERE (Expect >= 209900 OR (EndTime IS NOT NULL AND CAST(EndTime AS date) >= '2099-01-01'))
+   AND NOT (MatchId = 9901 AND Expect IN (209920, 209921));");
         }
         catch (Exception ex)
         {
@@ -49,7 +53,25 @@ DELETE FROM dbo.FbBdHistory WHERE Expect >= 209900 OR (EndTime IS NOT NULL AND C
         }
     }
 
-    public Task DisposeAsync() => Task.CompletedTask;
+    public async Task DisposeAsync()
+    {
+        if (_factory is null) return;
+        try
+        {
+            await using var db = await _factory.OpenAsync();
+            // 套件结束后只留冻结夹具 260 / 9901 历史；清掉本类写入的其它 2099 残留。
+            await Exec(db, @"
+IF OBJECT_ID(N'dbo.BdTicketDraftEvidence', N'U') IS NOT NULL
+  DELETE FROM dbo.BdTicketDraftEvidence WHERE PlanDate >= '2099-01-01' AND TicketId <> 260;
+DELETE FROM dbo.TicketPlanLine WHERE TicketId IN (
+  SELECT TicketId FROM dbo.TicketPlan WHERE PlanDate >= '2099-01-01' AND TicketId <> 260);
+DELETE FROM dbo.TicketPlan WHERE PlanDate >= '2099-01-01' AND TicketId <> 260;
+DELETE FROM dbo.FbBdHistory
+ WHERE (Expect >= 209900 OR (EndTime IS NOT NULL AND CAST(EndTime AS date) >= '2099-01-01'))
+   AND NOT (MatchId = 9901 AND Expect IN (209920, 209921));");
+        }
+        catch { /* best-effort */ }
+    }
 
     private static string BuildCs(string database)
     {
@@ -485,17 +507,18 @@ VALUES (209915,1,NULL,N'日期主队',N'日期客队','2099-02-13',-1,3,0,'3',2.
     {
         RequireDb();
         var store = new BdTicketSqlStore(_factory!);
-        var day = new DateTime(2099, 3, 1);
-        var draft = BdTicketBuilder.BuildFromSteady(SixSteady(9901), day)!;
+        // 不用 2099-03-01 / MatchId=9901：那是冻结夹具 TicketId=260 与 FbBdHistory 残留键。
+        var day = new DateTime(2099, 3, 3);
+        var draft = BdTicketBuilder.BuildFromSteady(SixSteady(9911), day)!;
         var id = await store.UpsertAsync(draft);
         await using (var conn = await _factory!.OpenAsync())
         {
             // 同一 MatchId 跨两期；完场都在窗口外 → 日期路径 0 行 → PENDING
             await Exec(conn, @"
 INSERT INTO dbo.FbBdHistory(Expect,MatchNo,MatchId,HomeTeam,AwayTeam,EndTime,Handicap,HomeScore,AwayScore,ResultCode,ResultSp)
-VALUES (209920,1,9901,N'H9901',N'A9901','2099-01-01',-1,3,0,'3',2.1);
+VALUES (209930,1,9911,N'H9911',N'A9911','2099-01-01',-1,3,0,'3',2.1);
 INSERT INTO dbo.FbBdHistory(Expect,MatchNo,MatchId,HomeTeam,AwayTeam,EndTime,Handicap,HomeScore,AwayScore,ResultCode,ResultSp)
-VALUES (209921,1,9901,N'H9901',N'A9901','2099-06-01',-1,2,0,'3',2.2);");
+VALUES (209931,1,9911,N'H9911',N'A9911','2099-06-01',-1,2,0,'3',2.2);");
         }
         Assert.Equal(0, await store.SettlePendingAsync(day));
         Assert.Equal("PENDING", (await store.GetAsync(id))!.Status);

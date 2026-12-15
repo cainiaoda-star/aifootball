@@ -40,6 +40,11 @@ public class BdTicketDraftSaveRealHttpTests : IAsyncLifetime
     private int _t27Legs;
     private string? _e3Note;
     private DateTime? _e3SavedAt;
+    private const long Preserved2099TicketId = 260;
+    private string? _t260PlanDate;
+    private string? _t260Pass;
+    private string? _t260Status;
+    private int _t260Legs;
 
     public async Task InitializeAsync()
     {
@@ -119,6 +124,19 @@ public class BdTicketDraftSaveRealHttpTests : IAsyncLifetime
         Assert.Equal(PreservedTicketId, (long)e.TicketId);
         _e3Note = (string)e.Note;
         _e3SavedAt = (DateTime)e.SavedAt;
+
+        var t260 = await Dapper.SqlMapper.QuerySingleOrDefaultAsync(conn,
+            "SELECT PlanDate, PassType, Status, LegCount FROM dbo.TicketPlan WHERE TicketId=@id",
+            new { id = Preserved2099TicketId });
+        Assert.NotNull(t260);
+        _t260PlanDate = ((DateTime)t260.PlanDate).ToString("yyyy-MM-dd");
+        _t260Pass = (string)t260.PassType;
+        _t260Status = (string)t260.Status;
+        _t260Legs = (int)t260.LegCount;
+        Assert.Equal("2099-03-01", _t260PlanDate);
+        Assert.Equal("13串1", _t260Pass);
+        Assert.Equal("PENDING", _t260Status);
+        Assert.Equal(13, _t260Legs);
     }
 
     private async Task AssertPreserveUnchangedAsync()
@@ -137,6 +155,14 @@ public class BdTicketDraftSaveRealHttpTests : IAsyncLifetime
         Assert.Equal(PreservedTicketId, (long)e.TicketId);
         Assert.Equal(_e3Note, (string)e.Note);
         Assert.Equal(_e3SavedAt, (DateTime)e.SavedAt);
+
+        var t260 = await Dapper.SqlMapper.QuerySingleAsync(conn,
+            "SELECT PlanDate, PassType, Status, LegCount FROM dbo.TicketPlan WHERE TicketId=@id",
+            new { id = Preserved2099TicketId });
+        Assert.Equal(_t260PlanDate, ((DateTime)t260.PlanDate).ToString("yyyy-MM-dd"));
+        Assert.Equal(_t260Pass, (string)t260.PassType);
+        Assert.Equal(_t260Status, (string)t260.Status);
+        Assert.Equal(_t260Legs, (int)t260.LegCount);
     }
 
     private static async Task EnsureScoreTablesAsync(SqlConnection conn)
@@ -225,18 +251,32 @@ IF COL_LENGTH(N'dbo.FbMatch', N'HalfAwayScore') IS NULL ALTER TABLE dbo.FbMatch 
     {
         if (_factory is null) return;
         await using var conn = await _factory.OpenAsync();
-        // 只清本夹具 MatchId 段与今日非 27 的草稿/证据；不碰 TicketId=27 / EvidenceId=3
+        // 只清夹具 MatchId 段，以及「腿全在夹具 MatchId 段」的当日草稿/证据。
+        // 不删当日源站真实保存票；不碰 TicketId=27 / EvidenceId=3 / TicketId=260 / VOID 行。
         await Dapper.SqlMapper.ExecuteAsync(conn, @"
+DECLARE @fix TABLE (TicketId bigint PRIMARY KEY);
+INSERT INTO @fix(TicketId)
+SELECT DISTINCT p.TicketId
+  FROM dbo.TicketPlan p
+ WHERE p.PlanDate = CAST(GETDATE() AS date)
+   AND p.TicketId <> @tid
+   AND p.Status <> N'VOID'
+   AND EXISTS (
+         SELECT 1 FROM dbo.TicketPlanLine l
+          WHERE l.TicketId = p.TicketId
+            AND l.MatchId >= @lo AND l.MatchId < @hi)
+   AND NOT EXISTS (
+         SELECT 1 FROM dbo.TicketPlanLine l
+          WHERE l.TicketId = p.TicketId
+            AND (l.MatchId IS NULL OR l.MatchId < @lo OR l.MatchId >= @hi));
+
 DELETE FROM dbo.BdTicketDraftEvidence
  WHERE EvidenceId <> @eid
    AND PlanDate = CAST(GETDATE() AS date)
-   AND TicketId <> @tid;
-DELETE FROM dbo.TicketPlanLine
- WHERE TicketId IN (
-   SELECT TicketId FROM dbo.TicketPlan
-    WHERE PlanDate = CAST(GETDATE() AS date) AND TicketId <> @tid);
-DELETE FROM dbo.TicketPlan
- WHERE PlanDate = CAST(GETDATE() AS date) AND TicketId <> @tid;
+   AND TicketId IN (SELECT TicketId FROM @fix);
+DELETE FROM dbo.TicketPlanLine WHERE TicketId IN (SELECT TicketId FROM @fix);
+DELETE FROM dbo.TicketPlan WHERE TicketId IN (SELECT TicketId FROM @fix);
+
 DELETE FROM dbo.BettingCard WHERE MatchId >= @lo AND MatchId < @hi;
 DELETE FROM dbo.FbOdds WHERE MatchId >= @lo AND MatchId < @hi;
 DELETE FROM dbo.FbOddsHistory WHERE MatchId >= @lo AND MatchId < @hi;
@@ -384,6 +424,152 @@ VALUES (@mid,'EU',0,1,1.90,3.50,4.00,@pre),
         // 供报告：当日端到端是否形成票
         Assert.True(!saved || steady >= 13,
             $"Section4 note: saved={saved} steady={steady} usable={usable} (empty-BdTicketDev expected saved=false)");
+    }
+
+    /// <summary>
+    /// 第3–4节：公开源站 trade.500.com 北单页评估 →（仅 Ok 时）只写 Board=bd 到独立库 →
+    /// 不设 BdSpSource，真实 BuildAsync + POST save + GET。源站失败则不写库、记阻塞。
+    /// </summary>
+    [Fact]
+    public async Task Section4_Today_Real_Source_Station_Fetch_Then_Save()
+    {
+        RequireDb();
+        await CleanupFixtureAsync();
+
+        await using (var conn = await _factory!.OpenAsync())
+        {
+            var db = await Dapper.SqlMapper.ExecuteScalarAsync<string>(conn, "SELECT DB_NAME()");
+            Assert.Equal(BdTicketDraftDb.DatabaseName, db);
+        }
+
+        var beforeBd = await CountBdCardsAsync();
+        var beforeNonBd = await CountNonBdCardsAsync();
+        var fetchAt = DateTime.Now;
+        BoardFetchResult detailed;
+        Dictionary<long, BdMarketOdds> spMap;
+        using (var http = new HttpClient())
+        {
+            var src = new BettingCardSource(http);
+            detailed = await src.FetchBdDetailedAsync();
+            try { spMap = await src.FetchBdSpfAsync(); }
+            catch { spMap = new Dictionary<long, BdMarketOdds>(); }
+        }
+
+        var today = DateTime.Today;
+        var cutoff = today.AddDays(1).AddHours(12);
+        var now = DateTime.Now;
+        var inWindow = detailed.Records.Count(c =>
+            c.MatchTime is DateTime mt && mt >= today && mt < cutoff && mt > now);
+        var withHcp = detailed.Records.Count(c => c.Handicap is not null);
+        var withSpf = detailed.Records.Count(c =>
+            c.SpfHome is not null && c.SpfDraw is not null && c.SpfAway is not null);
+
+        // 诊断行进 trx / 标准输出，供报告摘录（不是夹具通过）
+        Console.WriteLine(
+            $"[AOR23-source] at={fetchAt:yyyy-MM-dd HH:mm:ss} kind={detailed.Kind} count={detailed.Count} " +
+            $"evidence={detailed.Evidence} inWindow={inWindow} withHcp={withHcp} withSpf={withSpf} sp={spMap.Count}");
+
+        DateTime? writtenCap = null;
+        var wrote = false;
+        if (detailed.Kind == CardFetchKind.Ok && detailed.Count > 0
+            && detailed.Records.All(r => string.Equals(r.Board, Boards.Bd, StringComparison.OrdinalIgnoreCase)))
+        {
+            await using (var conn = await _factory!.OpenAsync())
+            {
+                var db = await Dapper.SqlMapper.ExecuteScalarAsync<string>(conn, "SELECT DB_NAME()");
+                Assert.Equal(BdTicketDraftDb.DatabaseName, db);
+            }
+            var repo = new BettingRepository(_factory!);
+            await repo.UpsertCardsAsync(detailed.Records);
+            wrote = true;
+            await using (var conn = await _factory!.OpenAsync())
+            {
+                writtenCap = await Dapper.SqlMapper.ExecuteScalarAsync<DateTime?>(conn,
+                    "SELECT MAX(CapturedAt) FROM dbo.BettingCard WHERE Board='bd'");
+            }
+            Console.WriteLine(
+                $"[AOR23-source] wrote=true rows={detailed.Count} capturedAt={writtenCap:yyyy-MM-dd HH:mm:ss} " +
+                "url=https://trade.500.com/bjdc/");
+        }
+        else
+        {
+            Assert.Equal(beforeBd, await CountBdCardsAsync());
+            Assert.Equal(beforeNonBd, await CountNonBdCardsAsync());
+            Console.WriteLine("[AOR23-source] wrote=false (fetch not Ok or empty); no prod copy");
+        }
+
+        Assert.Equal(beforeNonBd, await CountNonBdCardsAsync()); // 绝不写 jc/sfc
+
+        // 不设 BdSpSource：真实 BdSpAsync 自行抓 SP（失败会被吞）
+        var client = await StartHostAsync(spMap: null);
+
+        if (wrote && writtenCap is DateTime cap)
+        {
+            await using var conn = await _factory!.OpenAsync();
+            var latest = await Dapper.SqlMapper.ExecuteScalarAsync<DateTime?>(conn,
+                "SELECT MAX(CapturedAt) FROM dbo.BettingCard WHERE Board='bd'");
+            Assert.Equal(cap, latest);
+        }
+
+        var day = await _picks!.BuildAsync();
+        var steady = day?.Steady.Count ?? 0;
+        var reverse = day?.Reverse.Count ?? 0;
+        var usable = BdTicketBuilder.CountUsableLegs(day?.Steady);
+        if (day?.Steady is { Count: > 0 } legs)
+        {
+            foreach (var p in legs)
+            {
+                Console.WriteLine(
+                    $"[AOR23-steady] mid={p.MatchId} no={p.MatchNo} lg={p.LeagueName} " +
+                    $"hcp={p.Handicap} side={p.Side} odds={p.HandicapOdds}");
+            }
+        }
+
+        var post = await client.PostAsync("/api/bd/ticket-draft/save", null);
+        var body = await post.Content.ReadAsStringAsync();
+        Assert.True(post.IsSuccessStatusCode, body);
+        using var doc = JsonDocument.Parse(body);
+        var saved = doc.RootElement.GetProperty("saved").GetBoolean();
+        Console.WriteLine(
+            $"[AOR23-save] saved={saved} steady={steady} reverse={reverse} usable={usable} body={body}");
+
+        if (saved)
+        {
+            Assert.Equal(BdTicketDraftDb.DatabaseName, doc.RootElement.GetProperty("database").GetString());
+            var tid = doc.RootElement.GetProperty("ticketId").GetInt64();
+            Assert.True(tid > 0);
+            Assert.NotEqual(PreservedTicketId, tid);
+            Assert.NotEqual(Preserved2099TicketId, tid);
+            var ticket = doc.RootElement.GetProperty("ticket");
+            Assert.NotEqual("VOID", ticket.GetProperty("status").GetString(), StringComparer.OrdinalIgnoreCase);
+            var pass = ticket.GetProperty("passType").GetString()!;
+            Assert.True(pass is "15串1#14串1#13串1" or "14串1#13串1" or "13串1", pass);
+            Assert.True(ticket.GetProperty("legCount").GetInt32() >= 13);
+            Assert.Equal(1, ticket.GetProperty("multiple").GetInt32());
+
+            var byId = await client.GetAsync($"/api/bd/ticket-draft/saved?ticketId={tid}");
+            var byIdBody = await byId.Content.ReadAsStringAsync();
+            Assert.True(byId.IsSuccessStatusCode, byIdBody);
+            var byDate = await client.GetAsync($"/api/bd/ticket-draft/saved?date={DateTime.Today:yyyy-MM-dd}");
+            var byDateBody = await byDate.Content.ReadAsStringAsync();
+            Assert.True(byDate.IsSuccessStatusCode, byDateBody);
+            using var d3 = JsonDocument.Parse(byDateBody);
+            Assert.Equal(tid, d3.RootElement.GetProperty("ticket").GetProperty("ticketId").GetInt64());
+            Assert.Equal("explicit-save-via-POST",
+                d3.RootElement.GetProperty("evidence").GetProperty("note").GetString());
+            // 源站真实票：CleanupFixtureAsync 不会按夹具 MatchId 删除它；保留作证据
+        }
+        else
+        {
+            Assert.True(doc.RootElement.TryGetProperty("reason", out var reason));
+            var r = reason.GetString();
+            Assert.True(r is "no-steady-legs" or "insufficient-steady-legs-min-13", r);
+            // 源站未写入或不足 13：阻塞 / 按规则不出票——不是夹具通过
+            if (!wrote)
+                Assert.Equal("no-steady-legs", r);
+        }
+
+        await AssertPreserveUnchangedAsync();
     }
 
     // ---------- 第5节：夹具 ----------
@@ -566,5 +752,19 @@ VALUES (@mid,'EU',0,1,1.90,3.50,4.00,@pre),
         return await Dapper.SqlMapper.ExecuteScalarAsync<int>(conn,
             "SELECT COUNT(*) FROM dbo.BdTicketDraftEvidence WHERE PlanDate=CAST(GETDATE() AS date) AND EvidenceId<>@e",
             new { e = PreservedEvidenceId });
+    }
+
+    private async Task<int> CountBdCardsAsync()
+    {
+        await using var conn = await _factory!.OpenAsync();
+        return await Dapper.SqlMapper.ExecuteScalarAsync<int>(conn,
+            "SELECT COUNT(*) FROM dbo.BettingCard WHERE Board='bd'");
+    }
+
+    private async Task<int> CountNonBdCardsAsync()
+    {
+        await using var conn = await _factory!.OpenAsync();
+        return await Dapper.SqlMapper.ExecuteScalarAsync<int>(conn,
+            "SELECT COUNT(*) FROM dbo.BettingCard WHERE Board<>'bd'");
     }
 }
