@@ -842,4 +842,192 @@ VALUES (209942,3,NULL,N'期多主',N'期多客','2099-04-13',-1,2,0,'3',2.2);");
         Assert.Null(await store.GetByKeyAsync(day, draft.PassType));
         Assert.Null(BdTicketSavedRead.PreferUsable(await store.GetAsync(id)));
     }
+
+    // ---------- 2026-12-15：各 N串1 SQL 保存—结算—读回（2099-08 起；primaryId≥9720）----------
+
+    private static string HitLegsSql(long primaryId, DateTime day, int expect, int n, decimal resultSp, bool nullSp = false)
+    {
+        var sb = new System.Text.StringBuilder();
+        var spSql = nullSp ? "NULL" : resultSp.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        for (var i = 0; i < n; i++)
+        {
+            var mid = i == 0 ? primaryId : primaryId * 1000 + i;
+            sb.Append($@"
+INSERT INTO dbo.FbBdHistory(Expect,MatchNo,MatchId,HomeTeam,AwayTeam,EndTime,Handicap,HomeScore,AwayScore,ResultCode,ResultSp)
+VALUES ({expect},{i + 1},{mid},N'H{mid}',N'A{mid}','{day:yyyy-MM-dd}',-1,3,0,'3',{spSql});");
+        }
+        return sb.ToString();
+    }
+
+    private static string MissFirstHitRestSql(long primaryId, DateTime day, int expect, int n, decimal resultSp)
+    {
+        var sb = new System.Text.StringBuilder();
+        // 第一腿走盘（让平）→ 押让胜未中；其余全中
+        sb.Append($@"
+INSERT INTO dbo.FbBdHistory(Expect,MatchNo,MatchId,HomeTeam,AwayTeam,EndTime,Handicap,HomeScore,AwayScore,ResultCode,ResultSp)
+VALUES ({expect},1,{primaryId},N'H{primaryId}',N'A{primaryId}','{day:yyyy-MM-dd}',-1,2,1,'1',NULL);");
+        for (var i = 1; i < n; i++)
+        {
+            var mid = primaryId * 1000 + i;
+            sb.Append($@"
+INSERT INTO dbo.FbBdHistory(Expect,MatchNo,MatchId,HomeTeam,AwayTeam,EndTime,Handicap,HomeScore,AwayScore,ResultCode,ResultSp)
+VALUES ({expect},{i + 1},{mid},N'H{mid}',N'A{mid}','{day:yyyy-MM-dd}',-1,3,0,'3',{resultSp.ToString(System.Globalization.CultureInfo.InvariantCulture)});");
+        }
+        return sb.ToString();
+    }
+
+    private static decimal ExpectedNChuan1Prize(int n, decimal eachSp)
+    {
+        var pre = 2m;
+        for (var i = 0; i < n; i++) pre *= eachSp;
+        return AfterTax(pre);
+    }
+
+    /// <summary>
+    /// N串1：保存/读回/缺赛果 PENDING/全中具体奖金/一腿未中 LOST。
+    /// HandicapOdds=2.05，ResultSp=2.00，断言按 ResultSp。
+    /// </summary>
+    [Theory]
+    [InlineData(1, 2099, 8, 1, 2099, 8, 2, 9720L, 9721L, 20998101, 20998102)]
+    [InlineData(2, 2099, 8, 3, 2099, 8, 4, 9722L, 9723L, 20998103, 20998104)]
+    [InlineData(3, 2099, 8, 5, 2099, 8, 6, 9724L, 9725L, 20998105, 20998106)]
+    [InlineData(4, 2099, 8, 7, 2099, 8, 8, 9726L, 9727L, 20998107, 20998108)]
+    [InlineData(5, 2099, 8, 9, 2099, 8, 10, 9728L, 9729L, 20998109, 20998110)]
+    [InlineData(7, 2099, 8, 11, 2099, 8, 12, 9730L, 9731L, 20998111, 20998112)]
+    [InlineData(8, 2099, 8, 13, 2099, 8, 14, 9732L, 9733L, 20998113, 20998114)]
+    [InlineData(9, 2099, 8, 15, 2099, 8, 16, 9734L, 9735L, 20998115, 20998116)]
+    [InlineData(10, 2099, 8, 17, 2099, 8, 18, 9736L, 9737L, 20998117, 20998118)]
+    [InlineData(11, 2099, 8, 19, 2099, 8, 20, 9738L, 9739L, 20998119, 20998120)]
+    [InlineData(12, 2099, 8, 21, 2099, 8, 22, 9740L, 9741L, 20998121, 20998122)]
+    [InlineData(14, 2099, 8, 23, 2099, 8, 24, 9742L, 9743L, 20998123, 20998124)]
+    public async Task Sql_NChuan1_Save_Read_Settle_Won_And_Lost(
+        int n, int wy, int wm, int wd, int my, int mm, int md,
+        long winPrimary, long missPrimary, int winExpect, int missExpect)
+    {
+        RequireDb();
+        var store = new BdTicketSqlStore(_factory!);
+        var winDay = new DateTime(wy, wm, wd);
+        var missDay = new DateTime(my, mm, md);
+        const decimal resultSp = 2.00m;
+        const decimal recommendOdds = 2.05m; // 与 ResultSp 刻意不同
+        var expectedPrize = ExpectedNChuan1Prize(n, resultSp);
+
+        var draft = BdTicketBuilder.BuildFromSteady(TicketLegs(winPrimary, n, '3', -1m, recommendOdds), winDay)!;
+        Assert.Equal($"{n}串1", draft.PassType);
+        Assert.Equal(n, draft.LegCount);
+        Assert.Equal(1, draft.BetCount);
+        Assert.Equal(1, draft.Multiple);
+        Assert.Equal(2m, draft.BetAmount);
+        Assert.All(draft.Legs, l => Assert.Equal(recommendOdds, l.Odds));
+
+        var id = await store.UpsertAsync(draft);
+        Assert.True(id > 0);
+        Assert.Equal(id, await store.UpsertAsync(draft));
+
+        var pending = await store.GetAsync(id);
+        Assert.NotNull(pending);
+        Assert.Equal(Boards.Bd, pending!.Board);
+        Assert.Equal($"{n}串1", pending.PassType);
+        Assert.Equal(n, pending.LegCount);
+        Assert.Equal(1, pending.BetCount);
+        Assert.Equal(2m, pending.BetAmount);
+        Assert.Equal("PENDING", pending.Status);
+        Assert.Equal(n, pending.Legs.Count);
+
+        Assert.Equal(0, await store.SettlePendingAsync(winDay));
+        Assert.Equal("PENDING", (await store.GetAsync(id))!.Status);
+
+        await using (var conn = await _factory!.OpenAsync())
+            await Exec(conn, HitLegsSql(winPrimary, winDay, winExpect, n, resultSp));
+
+        Assert.Equal(1, await store.SettlePendingAsync(winDay));
+        var won = await store.GetAsync(id);
+        Assert.Equal("WON", won!.Status);
+        Assert.Equal(n, won.HitLegCount);
+        Assert.Equal(expectedPrize, won.PrizeAmount);
+        Assert.Equal(n, won.Legs.Count);
+        Assert.All(won.Legs, l => Assert.True(l.LineHit == true));
+
+        // 未中：另日另 primary
+        var missDraft = BdTicketBuilder.BuildFromSteady(TicketLegs(missPrimary, n, '3', -1m, recommendOdds), missDay)!;
+        var missId = await store.UpsertAsync(missDraft);
+        Assert.NotEqual(id, missId);
+        await using (var conn = await _factory!.OpenAsync())
+            await Exec(conn, MissFirstHitRestSql(missPrimary, missDay, missExpect, n, resultSp));
+        Assert.Equal(1, await store.SettlePendingAsync(missDay));
+        var lost = await store.GetAsync(missId);
+        Assert.Equal("LOST", lost!.Status);
+        Assert.Equal(0m, lost.PrizeAmount);
+    }
+
+    [Theory]
+    [InlineData(1, 2099, 8, 25, 9750L, 20998150)]
+    [InlineData(14, 2099, 8, 26, 9751L, 20998151)]
+    public async Task Sql_NChuan1_Hit_Missing_ResultSp_Keeps_Pending(int n, int y, int m, int d, long primary, int expect)
+    {
+        RequireDb();
+        var store = new BdTicketSqlStore(_factory!);
+        var day = new DateTime(y, m, d);
+        var draft = BdTicketBuilder.BuildFromSteady(TicketLegs(primary, n, '3', -1m, 2.05m), day)!;
+        var id = await store.UpsertAsync(draft);
+        await using (var conn = await _factory!.OpenAsync())
+            await Exec(conn, HitLegsSql(primary, day, expect, n, 2.00m, nullSp: true));
+        Assert.Equal(0, await store.SettlePendingAsync(day));
+        var after = await store.GetAsync(id);
+        Assert.Equal("PENDING", after!.Status);
+        Assert.Null(after.PrizeAmount);
+    }
+
+    [Fact]
+    public async Task Sql_1Chuan1_Tax_Boundary_Equals_10000_No_Tax()
+    {
+        RequireDb();
+        var store = new BdTicketSqlStore(_factory!);
+        var day = new DateTime(2099, 8, 27);
+        var draft = BdTicketBuilder.BuildFromSteady(TicketLegs(9752, 1, '3', -1m, 2.05m), day)!;
+        var id = await store.UpsertAsync(draft);
+        await using (var conn = await _factory!.OpenAsync())
+            await Exec(conn, HitLegsSql(9752, day, 20998152, 1, 5000.00m));
+        Assert.Equal(1, await store.SettlePendingAsync(day));
+        // 税前 2*5000=10000，不扣税
+        Assert.Equal(10000.00m, (await store.GetAsync(id))!.PrizeAmount);
+    }
+
+    [Fact]
+    public async Task Sql_1Chuan1_Tax_Boundary_Over_10000_Deducts_20pct()
+    {
+        RequireDb();
+        var store = new BdTicketSqlStore(_factory!);
+        var day = new DateTime(2099, 8, 28);
+        var draft = BdTicketBuilder.BuildFromSteady(TicketLegs(9753, 1, '3', -1m, 2.05m), day)!;
+        var id = await store.UpsertAsync(draft);
+        await using (var conn = await _factory!.OpenAsync())
+            await Exec(conn, HitLegsSql(9753, day, 20998153, 1, 5000.01m));
+        Assert.Equal(1, await store.SettlePendingAsync(day));
+        // 税前 10000.02 → 税后 8000.016 → AwayFromZero 2 位 = 8000.02
+        Assert.Equal(8000.02m, (await store.GetAsync(id))!.PrizeAmount);
+    }
+
+    [Fact]
+    public async Task Sql_1Chuan1_Settled_Upsert_Does_Not_Overwrite()
+    {
+        RequireDb();
+        var store = new BdTicketSqlStore(_factory!);
+        var day = new DateTime(2099, 8, 29);
+        var draft = BdTicketBuilder.BuildFromSteady(TicketLegs(9754, 1, '3', -1m, 2.05m), day)!;
+        var id = await store.UpsertAsync(draft);
+        await using (var conn = await _factory!.OpenAsync())
+            await Exec(conn, HitLegsSql(9754, day, 20998154, 1, 2.00m));
+        Assert.Equal(1, await store.SettlePendingAsync(day));
+        var settled = await store.GetAsync(id);
+        Assert.Equal("WON", settled!.Status);
+        Assert.Equal(4.00m, settled.PrizeAmount);
+
+        draft.BetAmount = 99m;
+        Assert.Equal(id, await store.UpsertAsync(draft));
+        var again = await store.GetAsync(id);
+        Assert.Equal("WON", again!.Status);
+        Assert.Equal(4.00m, again.PrizeAmount);
+        Assert.NotEqual(99m, again.BetAmount);
+    }
 }
