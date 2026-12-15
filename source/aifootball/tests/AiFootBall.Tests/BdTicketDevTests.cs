@@ -8,6 +8,7 @@ using TicketLegRecord = AiFootBall.Core.Models.TicketLegRecord;
 namespace AiFootBall.Tests;
 
 /// <summary>北单出票开发单元测试：不连生产库。</summary>
+[Collection("BdAcceptanceEvidence")]
 public class BdTicketDevTests
 {
     public BdTicketDevTests()
