@@ -2,11 +2,32 @@ namespace AiFootBall.Core.Models;
 
 /// <summary>
 /// 北单双概率已结算样本的只读验收评估（纯函数）。
-/// 不写库、不改 <see cref="BdTicketAcceptance.Current"/>、不宣布 PositiveExpectationProven。
-/// edge 分档边界为「候选口径，待用户确认」。
+/// 2026-12-15 17:17 用户接受建议口径（「按照你的建议来」）：正负主分档、单调不递减、
+/// 正期望四项、缺 FinalOdds 按历史 ResultSp 只读入账。非验收通过；不改 200 / EvaluatePassed / 冻结证据。
 /// </summary>
 public static class BdDualProbAcceptanceEval
 {
+    /// <summary>实现建议：每档最少注数；未由用户确认为正式门槛。</summary>
+    public const int SuggestedMinPerBucket = 20;
+
+    /// <summary>覆盖率阈值未经用户确认；在确认前不得据此宣布证明正期望。</summary>
+    public const bool CoverageThresholdUserConfirmed = false;
+
+    public const string PaySourceFinalOdds = "FinalOdds";
+    public const string PaySourceHistoryResultSp = "HistoryResultSp";
+    public const string PaySourceMissing = "Missing";
+    public const string PaySourceAmbiguous = "Ambiguous";
+    public const string PaySourceNotHit = "NotHit";
+
+    public const string VerdictMonotonic = "单调";
+    public const string VerdictNonMonotonic = "不单调";
+    public const string VerdictInconclusive = "无法判定";
+
+    public const string PosExpInconclusiveSample = "无法判定";
+    public const string PosExpNotProven = "未证明";
+    public const string PosExpInconclusiveCoverage = "无法判定（覆盖率阈值未确认）";
+    public const string PosExpProven = "证明正期望";
+
     /// <summary>输入一行双概率已结算注（概率为 0~100 百分数）。</summary>
     public sealed record BetRow(
         long PickId,
@@ -24,15 +45,20 @@ public static class BdDualProbAcceptanceEval
         bool? Hit,
         decimal? FinalOdds,
         decimal? ResultSp,
-        decimal? HandicapOdds);
+        decimal? HandicapOdds,
+        /// <summary>已解析的入账开奖 SP（由 ResolvePaySp / 离线工具填入）。</summary>
+        decimal? ResolvedPaySp = null,
+        /// <summary>开奖 SP 来源：FinalOdds / HistoryResultSp / Missing / Ambiguous / NotHit。</summary>
+        string? PaySpSource = null);
 
     public sealed record BucketStat(
         string Label,
+        string Role,
         decimal? EdgeMinExclusive,
         decimal? EdgeMaxInclusive,
         int N,
         int Hits,
-        int HitMissingFinalOdds,
+        int HitPayMissingOrAmbiguous,
         decimal HitRatePct,
         decimal RoiFinal,
         decimal? AvgPxSp,
@@ -41,12 +67,21 @@ public static class BdDualProbAcceptanceEval
 
     public sealed record SignBucketStat(
         string Label,
+        string Role,
         int N,
         int Hits,
         decimal HitRatePct,
         decimal RoiFinal,
         decimal? AvgPxSp,
-        int AvgPxSpN);
+        int AvgPxSpN,
+        bool SmallN);
+
+    public sealed record PaySourceCounts(
+        int FinalOdds,
+        int HistoryResultSp,
+        int Missing,
+        int Ambiguous,
+        int NotHit);
 
     public sealed record Summary
     {
@@ -55,51 +90,86 @@ public static class BdDualProbAcceptanceEval
         public int ReverseCount { get; init; }
         public int OtherKindCount { get; init; }
         public int Hits { get; init; }
-        public int HitMissingFinalOdds { get; init; }
+        public int HitsWithPaySp { get; init; }
+        public int HitMissingPaySp { get; init; }
+        public int HitAmbiguousPaySp { get; init; }
+        public PaySourceCounts PaySources { get; init; } = new(0, 0, 0, 0, 0);
+        /// <summary>有开奖 SP 入账的命中数 ÷ 全部命中数（%）。</summary>
+        public decimal FinalSpCoveragePct { get; init; }
         public int FinalOddsVsResultSpChecked { get; init; }
         public int FinalOddsVsResultSpMismatch { get; init; }
         public decimal HitRatePct { get; init; }
-        /// <summary>RoiFinal 口径：命中开奖 SP 合计 ÷ 全部已结算注；缺 FinalOdds 的命中不进分子（与 ISNULL 数值等同），并单独计数。</summary>
         public decimal RoiFinal { get; init; }
-        /// <summary>avg(模型概率小数 × 开奖 SP)；仅对有开奖 SP 的命中注；N 见 AvgPxSpN。</summary>
         public decimal? AvgPxSp { get; init; }
         public int AvgPxSpN { get; init; }
         public decimal EdgeMean { get; init; }
         public bool SampleBelowFloor { get; init; }
         public int MinFloor { get; init; } = BdTicketAcceptance.MinDualProbSettledSamples;
         public string SampleFloorNote { get; init; } = "";
-        public IReadOnlyList<SignBucketStat> SignBuckets { get; init; } = Array.Empty<SignBucketStat>();
-        public IReadOnlyList<BucketStat> IntervalBuckets { get; init; } = Array.Empty<BucketStat>();
-        public IReadOnlyList<BucketStat> QuantileBuckets { get; init; } = Array.Empty<BucketStat>();
-        public string ObservedRoiOrderSign { get; init; } = "";
-        public string ObservedRoiOrderIntervals { get; init; } = "";
-        public string MonotonicityNote { get; init; } =
-            "是否算单调的判定标准尚未由用户确认；样本不足时结论为「无法判定」。本工具只描述观察到的 ROI 顺序。";
-        public string PositiveExpectationNote { get; init; } =
-            "只报告 ROI 与 avg(p×SP) 数值；不自行宣布 PositiveExpectationProven=true。";
-        public string BucketBoundaryNote { get; init; } =
-            "分档边界为候选口径，待用户确认（非已确认验收口径）。";
-        /// <summary>始终 false：本工具不下验收通过结论。</summary>
+        /// <summary>主分档：edge&gt;0 / edge&lt;=0。</summary>
+        public IReadOnlyList<SignBucketStat> PrimarySignBuckets { get; init; } = Array.Empty<SignBucketStat>();
+        /// <summary>对照：±5 区间。</summary>
+        public IReadOnlyList<BucketStat> ContrastIntervalBuckets { get; init; } = Array.Empty<BucketStat>();
+        /// <summary>对照：四分位。</summary>
+        public IReadOnlyList<BucketStat> ContrastQuantileBuckets { get; init; } = Array.Empty<BucketStat>();
+        public string MonotonicityVerdict { get; init; } = VerdictInconclusive;
+        public string MonotonicityDetail { get; init; } = "";
+        public string PositiveExpectationVerdict { get; init; } = PosExpInconclusiveSample;
+        public string PositiveExpectationDetail { get; init; } = "";
+        public bool SampleGe200 { get; init; }
+        public bool RoiFinalGt1 { get; init; }
+        public bool AvgPxSpGt1 { get; init; }
+        public int SuggestedMinPerBucketValue { get; init; } = BdDualProbAcceptanceEval.SuggestedMinPerBucket;
+        public string SuggestedMinPerBucketNote { get; init; } =
+            "SuggestedMinPerBucket 默认 20 为实现建议，未由用户确认为正式门槛。";
+        public string CoverageThresholdNote { get; init; } =
+            "开奖 SP 覆盖率阈值未经用户确认；确认前不得据此宣布证明正期望。";
+        public string AcceptedPolicyNote { get; init; } =
+            "2026-12-15 17:17 用户原话「按照你的建议来」接受建议口径；不是验收通过。";
         public bool DeclaresAcceptancePass { get; init; }
-        /// <summary>始终 null：本工具不改冻结证据。</summary>
         public bool? DeclaresPositiveExpectationProven { get; init; }
     }
 
-    /// <summary>edge（百分点）= ModelProb − MarketProb。概率已是 0~100。</summary>
     public static decimal EdgePoints(decimal modelProbPct, decimal marketProbPct)
         => modelProbPct - marketProbPct;
 
     public static decimal ModelProbDecimal(decimal modelProbPct) => modelProbPct / 100m;
 
-    /// <summary>推荐方向：HandicapSide 优先，否则 Side。</summary>
     public static char? ResolveSide(char? handicapSide, char? side)
         => handicapSide is char hs ? hs : side;
 
     /// <summary>
-    /// 候选区间分档（待用户确认）：(-∞,-5]、(-5,0]、(0,5]、(5,+∞)。
-    /// 边界值：edge==-5 → 第一档；edge==0 → 第二档；edge==5 → 第三档。
+    /// 解析入账开奖 SP。Hit≠true → NotHit。
+    /// FinalOdds&gt;1 → FinalOdds。否则用唯一 ResultSp 候选；0 个 Missing；多个不同 Ambiguous。
+    /// 从不使用 HandicapOdds。
     /// </summary>
-    public static readonly (string Label, decimal? MinExcl, decimal? MaxIncl)[] CandidateIntervalBounds =
+    public static (decimal? PaySp, string Source) ResolvePaySp(
+        bool? hit,
+        decimal? finalOdds,
+        decimal? handicapOddsIgnored,
+        IReadOnlyList<decimal>? resultSpCandidates)
+    {
+        _ = handicapOddsIgnored; // 明确不使用
+        if (hit != true)
+            return (null, PaySourceNotHit);
+        if (finalOdds is > 1m)
+            return (finalOdds, PaySourceFinalOdds);
+
+        var vals = (resultSpCandidates ?? Array.Empty<decimal>())
+            .Where(v => v > 1m)
+            .Distinct()
+            .ToList();
+        if (vals.Count == 1)
+            return (vals[0], PaySourceHistoryResultSp);
+        if (vals.Count == 0)
+            return (null, PaySourceMissing);
+        return (null, PaySourceAmbiguous);
+    }
+
+    /// <summary>
+    /// 候选区间（对照，非主判定）：(-∞,-5]、(-5,0]、(0,5]、(5,+∞)。
+    /// </summary>
+    public static readonly (string Label, decimal? MinExcl, decimal? MaxIncl)[] ContrastIntervalBounds =
     {
         ("(-inf,-5]", null, -5m),
         ("(-5,0]", -5m, 0m),
@@ -117,10 +187,11 @@ public static class BdDualProbAcceptanceEval
 
     public static Summary Evaluate(
         IEnumerable<BetRow> rows,
-        int smallNThreshold = 20,
+        int? suggestedMinPerBucket = null,
         int quantileParts = 4)
     {
-        var list = rows.ToList();
+        var minBucket = suggestedMinPerBucket ?? SuggestedMinPerBucket;
+        var list = rows.Select(EnsurePayResolved).ToList();
         var n = list.Count;
         var below = n < BdTicketAcceptance.MinDualProbSettledSamples;
 
@@ -128,13 +199,13 @@ public static class BdDualProbAcceptanceEval
         var reverse = list.Count(r => string.Equals(r.Kind, "reverse", StringComparison.OrdinalIgnoreCase));
         var other = n - steady - reverse;
 
-        int hits = 0, missSp = 0, spCheck = 0, spMismatch = 0;
-        decimal finalOddsSum = 0m;
-        decimal pxSum = 0m;
+        int hits = 0, hitsWithPay = 0, missPay = 0, ambPay = 0;
+        int srcFo = 0, srcHist = 0, srcMiss = 0, srcAmb = 0, srcNotHit = 0;
+        int spCheck = 0, spMismatch = 0;
+        decimal finalOddsSum = 0m, pxSum = 0m, edgeSum = 0m;
         int pxN = 0;
-        decimal edgeSum = 0m;
 
-        var enriched = new List<(BetRow Row, decimal Edge, bool Hit, bool HasFinalSp, decimal? PaySp)>();
+        var enriched = new List<(BetRow Row, decimal Edge, bool Hit, decimal? PaySp, string Source)>();
         foreach (var r in list)
         {
             var edge = EdgePoints(r.HandicapModelProb, r.HandicapMarketProb);
@@ -142,56 +213,70 @@ public static class BdDualProbAcceptanceEval
             var hit = r.Hit == true;
             if (hit) hits++;
 
-            decimal? pay = null;
-            if (hit)
+            var source = r.PaySpSource ?? PaySourceMissing;
+            var pay = r.ResolvedPaySp is > 1m ? r.ResolvedPaySp : null;
+            switch (source)
             {
-                if (r.FinalOdds is > 1m) pay = r.FinalOdds;
-                else missSp++;
-
-                if (r.FinalOdds is decimal fo && r.ResultSp is decimal rs)
-                {
-                    spCheck++;
-                    if (fo != rs) spMismatch++;
-                }
+                case PaySourceFinalOdds: srcFo++; break;
+                case PaySourceHistoryResultSp: srcHist++; break;
+                case PaySourceMissing: if (hit) srcMiss++; else srcNotHit++; break;
+                case PaySourceAmbiguous: srcAmb++; break;
+                case PaySourceNotHit: srcNotHit++; break;
+                default:
+                    if (hit) srcMiss++;
+                    else srcNotHit++;
+                    break;
             }
 
-            if (pay is decimal p)
+            if (hit && pay is decimal p)
             {
+                hitsWithPay++;
                 finalOddsSum += p;
                 pxSum += ModelProbDecimal(r.HandicapModelProb) * p;
                 pxN++;
             }
+            else if (hit && source == PaySourceAmbiguous) ambPay++;
+            else if (hit) missPay++;
 
-            enriched.Add((r, edge, hit, pay is not null, pay));
+            if (hit && r.FinalOdds is decimal fo && r.ResultSp is decimal rs)
+            {
+                spCheck++;
+                if (fo != rs) spMismatch++;
+            }
+
+            enriched.Add((r, edge, hit, pay, source));
         }
 
         var roi = FinalPriceMath.Roi(n, finalOddsSum);
         var hitRate = n <= 0 ? 0m : Math.Round(hits * 100m / n, 2);
         var avgPx = pxN > 0 ? Math.Round(pxSum / pxN, 4) : (decimal?)null;
         var edgeMean = n > 0 ? Math.Round(edgeSum / n, 4) : 0m;
+        var coverage = hits <= 0 ? 0m : Math.Round(hitsWithPay * 100m / hits, 1);
 
-        // Sign buckets (candidate)
-        var pos = enriched.Where(x => x.Edge > 0).ToList();
         var nonPos = enriched.Where(x => x.Edge <= 0).ToList();
-        var signBuckets = new[]
+        var pos = enriched.Where(x => x.Edge > 0).ToList();
+        var primary = new[]
         {
-            StatSign("edge>0 (candidate)", pos),
-            StatSign("edge<=0 (candidate)", nonPos)
+            StatSign("edge<=0 (primary)", "primary", nonPos, minBucket),
+            StatSign("edge>0 (primary)", "primary", pos, minBucket)
         };
-        var signOrder = string.Join(" → ", signBuckets.Select(b => $"{b.Label}:{b.RoiFinal}"));
 
-        // Interval buckets (candidate)
-        var intervalBuckets = new List<BucketStat>();
-        for (var i = 0; i < CandidateIntervalBounds.Length; i++)
+        var (monoVerdict, monoDetail) = JudgeMonotonicityPrimary(primary, n, minBucket);
+
+        var intervals = new List<BucketStat>();
+        for (var i = 0; i < ContrastIntervalBounds.Length; i++)
         {
-            var (label, minEx, maxIn) = CandidateIntervalBounds[i];
+            var (label, minEx, maxIn) = ContrastIntervalBounds[i];
             var xs = enriched.Where(x => IntervalBucketIndex(x.Edge) == i).ToList();
-            intervalBuckets.Add(StatInterval(label, minEx, maxIn, xs, smallNThreshold));
+            intervals.Add(StatInterval(label + " (contrast)", "contrast", minEx, maxIn, xs, minBucket));
         }
-        var intervalOrder = string.Join(" → ", intervalBuckets.Select(b => $"{b.Label}:{b.RoiFinal}"));
 
-        // Quantile buckets (candidate): equal-count by edge ascending
-        var quantileBuckets = BuildQuantileBuckets(enriched, quantileParts, smallNThreshold);
+        var quantiles = BuildQuantileBuckets(enriched, quantileParts, minBucket);
+
+        var sampleGe200 = n >= BdTicketAcceptance.MinDualProbSettledSamples;
+        var roiGt1 = roi > 1m;
+        var avgGt1 = avgPx is > 1m;
+        var (posVerdict, posDetail) = JudgePositiveExpectation(sampleGe200, coverage, roiGt1, avgGt1, roi, avgPx);
 
         return new Summary
         {
@@ -200,7 +285,11 @@ public static class BdDualProbAcceptanceEval
             ReverseCount = reverse,
             OtherKindCount = other,
             Hits = hits,
-            HitMissingFinalOdds = missSp,
+            HitsWithPaySp = hitsWithPay,
+            HitMissingPaySp = missPay,
+            HitAmbiguousPaySp = ambPay,
+            PaySources = new PaySourceCounts(srcFo, srcHist, srcMiss, srcAmb, srcNotHit),
+            FinalSpCoveragePct = coverage,
             FinalOddsVsResultSpChecked = spCheck,
             FinalOddsVsResultSpMismatch = spMismatch,
             HitRatePct = hitRate,
@@ -210,74 +299,119 @@ public static class BdDualProbAcceptanceEval
             EdgeMean = edgeMean,
             SampleBelowFloor = below,
             SampleFloorNote = below
-                ? $"样本 {n} < {BdTicketAcceptance.MinDualProbSettledSamples}，样本不足；不下验收通过结论。"
-                : $"样本 {n} ≥ {BdTicketAcceptance.MinDualProbSettledSamples}（仍须用户确认分档/单调/正期望标准后才能验收）。",
-            SignBuckets = signBuckets,
-            IntervalBuckets = intervalBuckets,
-            QuantileBuckets = quantileBuckets,
-            ObservedRoiOrderSign = signOrder,
-            ObservedRoiOrderIntervals = intervalOrder,
+                ? $"样本 {n} < {BdTicketAcceptance.MinDualProbSettledSamples}，样本不足；无法判定 / 非验收。"
+                : $"样本 {n} ≥ {BdTicketAcceptance.MinDualProbSettledSamples}。",
+            PrimarySignBuckets = primary,
+            ContrastIntervalBuckets = intervals,
+            ContrastQuantileBuckets = quantiles,
+            MonotonicityVerdict = monoVerdict,
+            MonotonicityDetail = monoDetail,
+            PositiveExpectationVerdict = posVerdict,
+            PositiveExpectationDetail = posDetail,
+            SampleGe200 = sampleGe200,
+            RoiFinalGt1 = roiGt1,
+            AvgPxSpGt1 = avgGt1,
+            SuggestedMinPerBucketValue = minBucket,
             DeclaresAcceptancePass = false,
             DeclaresPositiveExpectationProven = null
         };
     }
 
-    /// <summary>描述各档 ROI 从低 edge 到高 edge 是否严格递增；不作为用户确认的「单调」标准。</summary>
-    public static string DescribeObservedMonotonicity(IReadOnlyList<BucketStat> bucketsSortedLowToHighEdge)
+    /// <summary>主分档单调：按 edge 低→高（先 &lt;=0 后 &gt;0），RoiFinal 不递减。</summary>
+    public static (string Verdict, string Detail) JudgeMonotonicityPrimary(
+        IReadOnlyList<SignBucketStat> primaryLowToHigh,
+        int sampleCount,
+        int minPerBucket = SuggestedMinPerBucket)
     {
-        var usable = bucketsSortedLowToHighEdge.Where(b => b.N > 0).ToList();
-        if (usable.Count < 2) return "无法判定（有效档不足 2）";
-        var rois = usable.Select(b => b.RoiFinal).ToList();
-        var nonDec = true;
-        var nonInc = true;
-        for (var i = 1; i < rois.Count; i++)
-        {
-            if (rois[i] < rois[i - 1]) nonDec = false;
-            if (rois[i] > rois[i - 1]) nonInc = false;
-        }
-        if (nonDec && rois.Distinct().Count() > 1) return "观察到 ROI 随 edge 档非严格递减（候选描述，非用户确认标准）";
-        if (nonInc && rois.Distinct().Count() > 1) return "观察到 ROI 随 edge 档非严格递增（候选描述，非用户确认标准）";
-        if (rois.Distinct().Count() == 1) return "各档 ROI 相同（无法谈单调）";
-        return "观察到 ROI 随 edge 档非单调（候选描述，非用户确认标准）";
+        if (sampleCount < BdTicketAcceptance.MinDualProbSettledSamples)
+            return (VerdictInconclusive, $"样本 {sampleCount} < 200，整体不下单调结论。");
+        if (primaryLowToHigh.Count < 2)
+            return (VerdictInconclusive, "主分档不足 2 档。");
+        if (primaryLowToHigh.Any(b => b.N < minPerBucket))
+            return (VerdictInconclusive,
+                $"主分档存在注数 < SuggestedMinPerBucket({minPerBucket}) 的档（实现建议，未用户确认），无法判定。");
+
+        var a = primaryLowToHigh[0].RoiFinal;
+        var b = primaryLowToHigh[1].RoiFinal;
+        var order = string.Join(" → ", primaryLowToHigh.Select(x => $"{x.Label}:{x.RoiFinal}"));
+        if (b >= a)
+            return (VerdictMonotonic, $"主分档 RoiFinal 不递减：{order}");
+        return (VerdictNonMonotonic, $"主分档 RoiFinal 递减：{order}");
     }
 
-    private static SignBucketStat StatSign(string label, List<(BetRow Row, decimal Edge, bool Hit, bool HasFinalSp, decimal? PaySp)> xs)
+    public static (string Verdict, string Detail) JudgePositiveExpectation(
+        bool sampleGe200,
+        decimal coveragePct,
+        bool roiGt1,
+        bool avgPxGt1,
+        decimal roi,
+        decimal? avgPx)
+    {
+        var detail =
+            $"样本>=200={sampleGe200}; 覆盖率={coveragePct}%（阈值未确认）；RoiFinal={roi} (>1={roiGt1}); avg(p×SP)={avgPx} (>1={avgPxGt1})";
+        if (!sampleGe200)
+            return (PosExpInconclusiveSample, detail + "；样本不足 → 无法判定。");
+        if (!roiGt1 || !avgPxGt1)
+            return (PosExpNotProven, detail + "；RoiFinal 或 avg(p×SP) 未同时 >1 → 未证明。");
+        // 覆盖率阈值未确认：即使数值看起来高，也不得宣布证明
+        if (!CoverageThresholdUserConfirmed)
+            return (PosExpInconclusiveCoverage, detail + "；覆盖率阈值未确认 → 不得宣布证明正期望。");
+        return (PosExpProven, detail);
+    }
+
+    private static BetRow EnsurePayResolved(BetRow r)
+    {
+        if (!string.IsNullOrEmpty(r.PaySpSource))
+            return r;
+        // 无显式来源时：仅用 FinalOdds；ResultSp 单值视为历史候选（测试便捷）
+        var candidates = r.ResultSp is > 1m ? new[] { r.ResultSp.Value } : Array.Empty<decimal>();
+        var (pay, src) = ResolvePaySp(r.Hit, r.FinalOdds, r.HandicapOdds, candidates);
+        return r with { ResolvedPaySp = pay, PaySpSource = src };
+    }
+
+    private static SignBucketStat StatSign(
+        string label, string role,
+        List<(BetRow Row, decimal Edge, bool Hit, decimal? PaySp, string Source)> xs,
+        int minBucket)
     {
         var n = xs.Count;
         var hits = xs.Count(x => x.Hit);
-        var sum = xs.Where(x => x.HasFinalSp).Sum(x => x.PaySp!.Value);
-        var px = xs.Where(x => x.HasFinalSp).Select(x => ModelProbDecimal(x.Row.HandicapModelProb) * x.PaySp!.Value).ToList();
+        var sum = xs.Where(x => x.PaySp is > 1m).Sum(x => x.PaySp!.Value);
+        var px = xs.Where(x => x.PaySp is > 1m)
+            .Select(x => ModelProbDecimal(x.Row.HandicapModelProb) * x.PaySp!.Value).ToList();
         return new SignBucketStat(
-            label, n, hits,
-            n <= 0 ? 0m : Math.Round(hits * 100m / n, 2),
-            FinalPriceMath.Roi(n, sum),
-            px.Count > 0 ? Math.Round(px.Average(), 4) : null,
-            px.Count);
-    }
-
-    private static BucketStat StatInterval(
-        string label, decimal? minEx, decimal? maxIn,
-        List<(BetRow Row, decimal Edge, bool Hit, bool HasFinalSp, decimal? PaySp)> xs,
-        int smallN)
-    {
-        var n = xs.Count;
-        var hits = xs.Count(x => x.Hit);
-        var miss = xs.Count(x => x.Hit && !x.HasFinalSp);
-        var sum = xs.Where(x => x.HasFinalSp).Sum(x => x.PaySp!.Value);
-        var px = xs.Where(x => x.HasFinalSp).Select(x => ModelProbDecimal(x.Row.HandicapModelProb) * x.PaySp!.Value).ToList();
-        return new BucketStat(
-            label, minEx, maxIn, n, hits, miss,
+            label, role, n, hits,
             n <= 0 ? 0m : Math.Round(hits * 100m / n, 2),
             FinalPriceMath.Roi(n, sum),
             px.Count > 0 ? Math.Round(px.Average(), 4) : null,
             px.Count,
-            n > 0 && n < smallN);
+            n > 0 && n < minBucket);
+    }
+
+    private static BucketStat StatInterval(
+        string label, string role, decimal? minEx, decimal? maxIn,
+        List<(BetRow Row, decimal Edge, bool Hit, decimal? PaySp, string Source)> xs,
+        int minBucket)
+    {
+        var n = xs.Count;
+        var hits = xs.Count(x => x.Hit);
+        var bad = xs.Count(x => x.Hit && x.PaySp is not > 1m);
+        var sum = xs.Where(x => x.PaySp is > 1m).Sum(x => x.PaySp!.Value);
+        var px = xs.Where(x => x.PaySp is > 1m)
+            .Select(x => ModelProbDecimal(x.Row.HandicapModelProb) * x.PaySp!.Value).ToList();
+        return new BucketStat(
+            label, role, minEx, maxIn, n, hits, bad,
+            n <= 0 ? 0m : Math.Round(hits * 100m / n, 2),
+            FinalPriceMath.Roi(n, sum),
+            px.Count > 0 ? Math.Round(px.Average(), 4) : null,
+            px.Count,
+            n > 0 && n < minBucket);
     }
 
     private static List<BucketStat> BuildQuantileBuckets(
-        List<(BetRow Row, decimal Edge, bool Hit, bool HasFinalSp, decimal? PaySp)> enriched,
+        List<(BetRow Row, decimal Edge, bool Hit, decimal? PaySp, string Source)> enriched,
         int parts,
-        int smallN)
+        int minBucket)
     {
         parts = Math.Clamp(parts, 2, 10);
         if (enriched.Count == 0) return new List<BucketStat>();
@@ -290,8 +424,8 @@ public static class BdDualProbAcceptanceEval
             var slice = ordered.Skip(start).Take(end - start).ToList();
             var eMin = slice.Count > 0 ? slice.Min(x => x.Edge) : (decimal?)null;
             var eMax = slice.Count > 0 ? slice.Max(x => x.Edge) : (decimal?)null;
-            var label = $"Q{q + 1}/{parts} edge[{eMin},{eMax}] (candidate)";
-            list.Add(StatInterval(label, eMin is null ? null : eMin - 0.0001m, eMax, slice, smallN));
+            var label = $"Q{q + 1}/{parts} edge[{eMin},{eMax}] (contrast)";
+            list.Add(StatInterval(label, "contrast", eMin is null ? null : eMin - 0.0001m, eMax, slice, minBucket));
         }
         return list;
     }
