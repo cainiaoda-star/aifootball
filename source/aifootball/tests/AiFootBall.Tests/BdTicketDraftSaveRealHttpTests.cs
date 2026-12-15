@@ -2,6 +2,7 @@ using System.Net.Http.Json;
 using System.Text.Json;
 using AiFootBall.Api;
 using AiFootBall.Core.Models;
+using AiFootBall.Core.Options;
 using AiFootBall.Data;
 using AiFootBall.Sources;
 using Microsoft.AspNetCore.Builder;
@@ -345,13 +346,72 @@ VALUES (@mid,'EU',0,1,1.90,3.50,4.00,@pre),
         return map;
     }
 
-    private async Task<HttpClient> StartHostAsync(Dictionary<long, BdMarketOdds>? spMap)
+    /// <summary>
+    /// 与生产 API 同源的抓取客户端：HttpClients.Create + 只读装载 BotGuard Cookie。
+    /// 不启 TokenRefresher / ChromeBridge；不改 secrets 文件。
+    /// </summary>
+    private static (HttpClient Http, SourceHttpDiag Diag) CreateSourceHttpClient()
+    {
+        var cookiePath = ResolveCookiePath();
+        var found = cookiePath is not null && File.Exists(cookiePath);
+        var loaded = found ? BotGuard.LoadPersisted(cookiePath) : 0;
+        var opt = new CollectorOptions(); // 默认值，与生产未绑定时一致
+        var http = HttpClients.Create(opt);
+        var uaDefault = string.IsNullOrEmpty(BotGuard.UserAgent);
+        var diag = new SourceHttpDiag
+        {
+            CookiePath = cookiePath,
+            CookieFound = found,
+            CookieLoaded = loaded,
+            UaIsDefault = uaDefault
+        };
+        Console.WriteLine(
+            $"[AOR24-http] client=HttpClients.Create cookieFound={found} cookiePath={(cookiePath ?? "(none)")} " +
+            $"cookieLoaded={loaded} uaDefault={uaDefault}");
+        return (http, diag);
+    }
+
+    private static string? ResolveCookiePath()
+    {
+        var env = Environment.GetEnvironmentVariable("AIFOOTBALL_500_COOKIE");
+        if (!string.IsNullOrWhiteSpace(env))
+            return env.Trim();
+
+        var root = @"D:\Setup\AiFootball_迁移包_20261104\WB_AiFootball_代码迁移_261104";
+        foreach (var candidate in new[]
+                 {
+                     Path.Combine(root, "source", "aifootball", "secrets", "500-cookie.txt"),
+                     Path.Combine(root, "deploy-package", "secrets", "500-cookie.txt")
+                 })
+        {
+            if (File.Exists(candidate)) return candidate;
+        }
+        return null;
+    }
+
+    private sealed class SourceHttpDiag
+    {
+        public string? CookiePath { get; init; }
+        public bool CookieFound { get; init; }
+        public int CookieLoaded { get; init; }
+        public bool UaIsDefault { get; init; }
+    }
+
+    /// <param name="useSourceHttp">
+    /// true：当日真实路径，BettingCardSource 用同源客户端（BdSpAsync 可打源站）。
+    /// false（默认）：夹具路径，裸 HttpClient；夹具设了 BdSpSource 本就不打源站。
+    /// </param>
+    private async Task<HttpClient> StartHostAsync(Dictionary<long, BdMarketOdds>? spMap, bool useSourceHttp = false)
     {
         RequireDb();
         BdTicketSwitch.Disable();
         Assert.False(BdTicketSwitch.Enabled);
 
-        var http = new HttpClient(); // 不打源站：BdSpSource 覆盖；Fetch 失败被吞
+        HttpClient http;
+        if (useSourceHttp)
+            (http, _) = CreateSourceHttpClient();
+        else
+            http = new HttpClient(); // 夹具：BdSpSource 覆盖；不打源站
         var cards = new BettingCardSource(http);
         var repo = new BettingRepository(_factory!);
         var jc = new JcOddsRepository(_factory!);
@@ -396,6 +456,7 @@ VALUES (@mid,'EU',0,1,1.90,3.50,4.00,@pre),
     {
         RequireDb();
         await CleanupFixtureAsync();
+        await ClearNonFixtureBdCardsAsync();
         // 不设 BdSpSource、不插 BettingCard → 独立库无当日串关正路
         var client = await StartHostAsync(spMap: null);
         var day = await _picks!.BuildAsync();
@@ -445,14 +506,16 @@ VALUES (@mid,'EU',0,1,1.90,3.50,4.00,@pre),
         var beforeBd = await CountBdCardsAsync();
         var beforeNonBd = await CountNonBdCardsAsync();
         var fetchAt = DateTime.Now;
+        var (http, httpDiag) = CreateSourceHttpClient();
         BoardFetchResult detailed;
-        Dictionary<long, BdMarketOdds> spMap;
-        using (var http = new HttpClient())
+        Dictionary<long, BdMarketOdds> spFetch;
+        using (http)
         {
             var src = new BettingCardSource(http);
+            // 评估阶段：Detailed / Spf 各最多 1 次，失败不重试
             detailed = await src.FetchBdDetailedAsync();
-            try { spMap = await src.FetchBdSpfAsync(); }
-            catch { spMap = new Dictionary<long, BdMarketOdds>(); }
+            try { spFetch = await src.FetchBdSpfAsync(); }
+            catch { spFetch = new Dictionary<long, BdMarketOdds>(); }
         }
 
         var today = DateTime.Today;
@@ -463,14 +526,24 @@ VALUES (@mid,'EU',0,1,1.90,3.50,4.00,@pre),
         var withHcp = detailed.Records.Count(c => c.Handicap is not null);
         var withSpf = detailed.Records.Count(c =>
             c.SpfHome is not null && c.SpfDraw is not null && c.SpfAway is not null);
+        var expects = string.Join(',', detailed.Records
+            .Select(c => c.Expect)
+            .Where(e => !string.IsNullOrEmpty(e))
+            .Distinct(StringComparer.Ordinal));
+        var times = detailed.Records.Where(c => c.MatchTime is not null).Select(c => c.MatchTime!.Value).ToList();
+        DateTime? minT = times.Count > 0 ? times.Min() : null;
+        DateTime? maxT = times.Count > 0 ? times.Max() : null;
 
         // 诊断行进 trx / 标准输出，供报告摘录（不是夹具通过）
         Console.WriteLine(
-            $"[AOR23-source] at={fetchAt:yyyy-MM-dd HH:mm:ss} kind={detailed.Kind} count={detailed.Count} " +
-            $"evidence={detailed.Evidence} inWindow={inWindow} withHcp={withHcp} withSpf={withSpf} sp={spMap.Count}");
+            $"[AOR24-source] at={fetchAt:yyyy-MM-dd HH:mm:ss} kind={detailed.Kind} count={detailed.Count} " +
+            $"evidence={detailed.Evidence} expects={expects} inWindow={inWindow} withHcp={withHcp} " +
+            $"withSpf={withSpf} sp={spFetch.Count} matchTime={minT:yyyy-MM-dd HH:mm}..{maxT:yyyy-MM-dd HH:mm} " +
+            $"cookieFound={httpDiag.CookieFound} cookieLoaded={httpDiag.CookieLoaded} uaDefault={httpDiag.UaIsDefault}");
 
         DateTime? writtenCap = null;
         var wrote = false;
+        var wroteRows = 0;
         if (detailed.Kind == CardFetchKind.Ok && detailed.Count > 0
             && detailed.Records.All(r => string.Equals(r.Board, Boards.Bd, StringComparison.OrdinalIgnoreCase)))
         {
@@ -480,28 +553,31 @@ VALUES (@mid,'EU',0,1,1.90,3.50,4.00,@pre),
                 Assert.Equal(BdTicketDraftDb.DatabaseName, db);
             }
             var repo = new BettingRepository(_factory!);
-            await repo.UpsertCardsAsync(detailed.Records);
+            wroteRows = await repo.UpsertCardsAsync(detailed.Records);
             wrote = true;
             await using (var conn = await _factory!.OpenAsync())
             {
                 writtenCap = await Dapper.SqlMapper.ExecuteScalarAsync<DateTime?>(conn,
                     "SELECT MAX(CapturedAt) FROM dbo.BettingCard WHERE Board='bd'");
+                var afterBd = await Dapper.SqlMapper.ExecuteScalarAsync<int>(conn,
+                    "SELECT COUNT(*) FROM dbo.BettingCard WHERE Board='bd'");
+                Console.WriteLine(
+                    $"[AOR24-source] wrote=true beforeBd={beforeBd} afterBd={afterBd} upsertAffected={wroteRows} " +
+                    $"capturedAt={writtenCap:yyyy-MM-dd HH:mm:ss} url=https://trade.500.com/bjdc/");
             }
-            Console.WriteLine(
-                $"[AOR23-source] wrote=true rows={detailed.Count} capturedAt={writtenCap:yyyy-MM-dd HH:mm:ss} " +
-                "url=https://trade.500.com/bjdc/");
         }
         else
         {
             Assert.Equal(beforeBd, await CountBdCardsAsync());
             Assert.Equal(beforeNonBd, await CountNonBdCardsAsync());
-            Console.WriteLine("[AOR23-source] wrote=false (fetch not Ok or empty); no prod copy");
+            Console.WriteLine(
+                "[AOR24-source] wrote=false (fetch not Ok or empty); client=HttpClients.Create; no prod copy");
         }
 
         Assert.Equal(beforeNonBd, await CountNonBdCardsAsync()); // 绝不写 jc/sfc
 
-        // 不设 BdSpSource：真实 BdSpAsync 自行抓 SP（失败会被吞）
-        var client = await StartHostAsync(spMap: null);
+        // 不设 BdSpSource：同源客户端上真实 BdSpAsync 自行抓 SP（失败会被吞；宿主内再各最多隐含 1 次）
+        var client = await StartHostAsync(spMap: null, useSourceHttp: true);
 
         if (wrote && writtenCap is DateTime cap)
         {
@@ -520,7 +596,7 @@ VALUES (@mid,'EU',0,1,1.90,3.50,4.00,@pre),
             foreach (var p in legs)
             {
                 Console.WriteLine(
-                    $"[AOR23-steady] mid={p.MatchId} no={p.MatchNo} lg={p.LeagueName} " +
+                    $"[AOR24-steady] mid={p.MatchId} no={p.MatchNo} lg={p.LeagueName} " +
                     $"hcp={p.Handicap} side={p.Side} odds={p.HandicapOdds}");
             }
         }
@@ -531,12 +607,14 @@ VALUES (@mid,'EU',0,1,1.90,3.50,4.00,@pre),
         using var doc = JsonDocument.Parse(body);
         var saved = doc.RootElement.GetProperty("saved").GetBoolean();
         Console.WriteLine(
-            $"[AOR23-save] saved={saved} steady={steady} reverse={reverse} usable={usable} body={body}");
+            $"[AOR24-save] saved={saved} steady={steady} reverse={reverse} usable={usable} body={body}");
 
+        long? savedTid = null;
         if (saved)
         {
             Assert.Equal(BdTicketDraftDb.DatabaseName, doc.RootElement.GetProperty("database").GetString());
             var tid = doc.RootElement.GetProperty("ticketId").GetInt64();
+            savedTid = tid;
             Assert.True(tid > 0);
             Assert.NotEqual(PreservedTicketId, tid);
             Assert.NotEqual(Preserved2099TicketId, tid);
@@ -557,19 +635,33 @@ VALUES (@mid,'EU',0,1,1.90,3.50,4.00,@pre),
             Assert.Equal(tid, d3.RootElement.GetProperty("ticket").GetProperty("ticketId").GetInt64());
             Assert.Equal("explicit-save-via-POST",
                 d3.RootElement.GetProperty("evidence").GetProperty("note").GetString());
-            // 源站真实票：CleanupFixtureAsync 不会按夹具 MatchId 删除它；保留作证据
+            Console.WriteLine($"[AOR24-save] keepTicketId={tid} (day-real evidence retained)");
         }
         else
         {
             Assert.True(doc.RootElement.TryGetProperty("reason", out var reason));
             var r = reason.GetString();
             Assert.True(r is "no-steady-legs" or "insufficient-steady-legs-min-13", r);
-            // 源站未写入或不足 13：阻塞 / 按规则不出票——不是夹具通过
             if (!wrote)
                 Assert.Equal("no-steady-legs", r);
         }
 
         await AssertPreserveUnchangedAsync();
+
+        // 源站 BettingCard：按本次 CapturedAt + Board=bd 删除，避免遮住后续夹具 / 空路径用例。
+        // 若 saved=true，票与证据行保留（CleanupFixtureAsync 不按夹具 MatchId 删它们）。
+        if (wrote && writtenCap is DateTime wipeCap)
+        {
+            await using var conn = await _factory!.OpenAsync();
+            var wiped = await Dapper.SqlMapper.ExecuteAsync(conn,
+                @"DELETE FROM dbo.BettingCard
+                   WHERE Board='bd' AND CapturedAt=@cap
+                     AND (MatchId IS NULL OR MatchId < @lo OR MatchId >= @hi)",
+                new { cap = wipeCap, lo = FixtureMatchBase, hi = FixtureMatchBase + 1000 });
+            Console.WriteLine(
+                $"[AOR24-source] wipedSourceCards={wiped} capturedAt={wipeCap:yyyy-MM-dd HH:mm:ss} " +
+                $"keptTicket={(savedTid?.ToString() ?? "none")}");
+        }
     }
 
     // ---------- 第5节：夹具 ----------
@@ -670,6 +762,8 @@ VALUES (@mid,'EU',0,1,1.90,3.50,4.00,@pre),
     {
         RequireDb();
         await CleanupFixtureAsync();
+        // 空路径：清掉非夹具 Board=bd 卡片，避免源站批次遮住「无正路」断言
+        await ClearNonFixtureBdCardsAsync();
         var client = await StartHostAsync(spMap: null);
         var beforePlans = await CountTodayPlansAsync();
         var post = await client.PostAsync("/api/bd/ticket-draft/save", null);
@@ -766,5 +860,15 @@ VALUES (@mid,'EU',0,1,1.90,3.50,4.00,@pre),
         await using var conn = await _factory!.OpenAsync();
         return await Dapper.SqlMapper.ExecuteScalarAsync<int>(conn,
             "SELECT COUNT(*) FROM dbo.BettingCard WHERE Board<>'bd'");
+    }
+
+    private async Task ClearNonFixtureBdCardsAsync()
+    {
+        await using var conn = await _factory!.OpenAsync();
+        await Dapper.SqlMapper.ExecuteAsync(conn,
+            @"DELETE FROM dbo.BettingCard
+               WHERE Board='bd'
+                 AND (MatchId IS NULL OR MatchId < @lo OR MatchId >= @hi)",
+            new { lo = FixtureMatchBase, hi = FixtureMatchBase + 1000 });
     }
 }
