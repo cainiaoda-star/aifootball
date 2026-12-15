@@ -2087,9 +2087,9 @@ async function loadBdSpfPicks(){
         <div class="dim" style="padding:10px 14px">今天没有满足技能的北单场次，或模型未就绪。</div></div>`;
       return;
     }
-    box.innerHTML = renderBdSpfGroup('今日北单推荐 · 串关正路（15串1/14串1/13串1）', steady, 'steady')
+    box.innerHTML = renderBdSpfGroup('今日北单推荐 · 串关正路（≥15 出 15/14/13；不足 15 有多少出多少）', steady, 'steady')
       + renderBdSpfGroup('今日北单推荐 · 爆冷参考（不进串关）', reverse, 'reverse')
-      + `<div class="dim" style="margin:6px 2px 10px">北单主玩法是「让球胜平负」（让胜/让平/让负，按让球数结算）。串关正路只收「绝对把握」，宁缺毋滥取前 ${15} 场；过关按 15串1/14串1/13串1 组合（不足 13 场不出票）。爆冷参考（主队热门但钱跑客队）单独列，<b>不参与串关</b>。让球盘 SP 开奖前会变，以实盘为准。务必只从「串关正路」里挑。只作参考。</div>`;
+      + `<div class="dim" style="margin:6px 2px 10px">北单主玩法是「让球胜平负」（让胜/让平/让负，按让球数结算）。串关正路只收「绝对把握」，宁缺毋滥取前 ${15} 场；可用正路 ≥15 场出 15串1/14串1/13串1，1~14 场有多少出多少（只出一张 N串1），0 场不出票。爆冷参考（主队热门但钱跑客队）单独列，<b>不参与串关</b>。让球盘 SP 开奖前会变，以实盘为准。务必只从「串关正路」里挑。只作参考。</div>`;
   }catch(err){
     if(err.message === 'unauthorized') return;
     box.innerHTML = `<div class="empty">今日北单推荐加载失败：${esc(err.message)}</div>`;
@@ -2158,8 +2158,8 @@ async function loadBdTicketDraft(){
       ? `<span class="dim">已保存 ${esc(saved.database||'')} #${saved.ticket.ticketId}${ev ? ' · 证据#'+ev.evidenceId : ''}</span>`
       : '<span class="dim">独立库尚无保存</span>';
     if(!t){
-      const tip = (r.noTicketReason === 'insufficient-steady-legs-min-13')
-        ? (r.noTicketMessage || '有串关正路，但不足 13 场，无法生成 15串1/14串1/13串1 草稿。')
+      const tip = (r.noTicketReason === 'no-usable-legs' || r.noTicketReason === 'insufficient-steady-legs-min-13')
+        ? (r.noTicketMessage || '有串关正路名单，但过滤后无可组票腿，无法生成草稿。')
         : (r.noTicketMessage || '暂无串关正路，无法生成草稿票。');
       box.innerHTML = `<div class="board bd-spf-board"><div class="board-head">
         <span class="badge badge-bd">北单票面</span>${statusLine}

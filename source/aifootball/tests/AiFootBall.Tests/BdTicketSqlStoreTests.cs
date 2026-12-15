@@ -223,7 +223,7 @@ CREATE TABLE dbo.BdTicketDraftEvidence (
             Kind = "steady"
         };
 
-    /// <summary>最少 13 腿才能出票（现规则 15/14/13）；primary 为第 1 腿，其余用 primary*1000+i 占位。</summary>
+    /// <summary>13 腿出 13串1（历史命名 SixSteady）；primary 为第 1 腿，其余用 primary*1000+i 占位。</summary>
     private static BdSpfPick[] SixSteady(long primaryId, char side = '3', decimal hcp = -1m, decimal odds = 2.0m)
         => TicketLegs(primaryId, 13, side, hcp, odds);
 
@@ -477,6 +477,44 @@ VALUES (209914,1,9601,N'H9601',N'A9601','2099-02-12',-1,2,0,'3',2.2);");
         var read = await store.GetAsync(id);
         Assert.Equal(Boards.Bd, read!.Board);
         Assert.Equal("PENDING", read.Status);
+    }
+
+    /// <summary>2026-12-15：6串1 独立库保存—结算—读回（新口径 N&lt;13）。</summary>
+    [Fact]
+    public async Task Sql_Settle_6Chuan1_All_Hit_Won()
+    {
+        RequireDb();
+        var store = new BdTicketSqlStore(_factory!);
+        var day = new DateTime(2099, 2, 15);
+        var draft = BdTicketBuilder.BuildFromSteady(TicketLegs(9710, 6, '3', -1m, 2.10m), day)!;
+        Assert.Equal("6串1", draft.PassType);
+        Assert.Equal(1, draft.BetCount);
+        Assert.Equal(2m, draft.BetAmount);
+        var id = await store.UpsertAsync(draft);
+        await using (var conn = await _factory!.OpenAsync())
+        {
+            await Exec(conn, @"
+INSERT INTO dbo.FbBdHistory(Expect,MatchNo,MatchId,HomeTeam,AwayTeam,EndTime,Handicap,HomeScore,AwayScore,ResultCode,ResultSp)
+VALUES (209916,1,9710,N'H9710',N'A9710','2099-02-15',-1,3,0,'3',2.10);
+INSERT INTO dbo.FbBdHistory(Expect,MatchNo,MatchId,HomeTeam,AwayTeam,EndTime,Handicap,HomeScore,AwayScore,ResultCode,ResultSp)
+VALUES (209916,2,9710001,N'H9710001',N'A9710001','2099-02-15',-1,3,0,'3',2.00);
+INSERT INTO dbo.FbBdHistory(Expect,MatchNo,MatchId,HomeTeam,AwayTeam,EndTime,Handicap,HomeScore,AwayScore,ResultCode,ResultSp)
+VALUES (209916,3,9710002,N'H9710002',N'A9710002','2099-02-15',-1,3,0,'3',2.00);
+INSERT INTO dbo.FbBdHistory(Expect,MatchNo,MatchId,HomeTeam,AwayTeam,EndTime,Handicap,HomeScore,AwayScore,ResultCode,ResultSp)
+VALUES (209916,4,9710003,N'H9710003',N'A9710003','2099-02-15',-1,3,0,'3',2.00);
+INSERT INTO dbo.FbBdHistory(Expect,MatchNo,MatchId,HomeTeam,AwayTeam,EndTime,Handicap,HomeScore,AwayScore,ResultCode,ResultSp)
+VALUES (209916,5,9710004,N'H9710004',N'A9710004','2099-02-15',-1,3,0,'3',2.00);
+INSERT INTO dbo.FbBdHistory(Expect,MatchNo,MatchId,HomeTeam,AwayTeam,EndTime,Handicap,HomeScore,AwayScore,ResultCode,ResultSp)
+VALUES (209916,6,9710005,N'H9710005',N'A9710005','2099-02-15',-1,3,0,'3',2.00);");
+        }
+        Assert.Equal(1, await store.SettlePendingAsync(day));
+        var after = await store.GetAsync(id);
+        Assert.Equal("WON", after!.Status);
+        Assert.Equal(6, after.HitLegCount);
+        // 税前 2*2.1*2^5 = 134.4 < 10000 → 不扣税
+        var expected = 2m * 2.10m;
+        for (var i = 0; i < 5; i++) expected *= 2.00m;
+        Assert.Equal(expected, after.PrizeAmount);
     }
 
     [Fact]

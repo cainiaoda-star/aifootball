@@ -3,19 +3,14 @@ namespace AiFootBall.Core.Models;
 /// <summary>
 /// 北单票面生成：输入串关正路，输出草稿票（Board=bd）。不等于出票/落库。
 /// 不复用 MilkPickEngine.BuildTicket（那张固定 Board=Jc）。
-/// 用户已确认过关 15串1/14串1/13串1；不足 13 场返回 null（推断落实，见 BdTicketRules）。
+/// 用户原话（2026-12-15）：「场次大于等于15就出15、14、13。小于15有多少出多少」。
+/// 解释：usable=0 → null；1..14 → N串1；&gt;=15 → 15串1#14串1#13串1（取前 15）。
 /// </summary>
 public static class BdTicketBuilder
 {
     /// <summary>
-    /// 从串关正路名单生成草稿。自动丢弃 Kind=reverse。
-    /// 多于 15：沿用现有输入顺序 Take 前 15（正路侧排序已在 BdSpfPickService；此处不另造排序）。
-    /// 15/14/13：按 BdTicketRules.PassTypeForLegCount 出对应组合档。
-    /// 少于 13：返回 null（不出更短串关/单关）。
-    /// </summary>
-    /// <summary>
     /// 与 <see cref="BuildFromSteady"/> 同一过滤：去 reverse、须有让球方向、Odds&gt;1，再 Take 上限。
-    /// 用于 draft/save 在 draft==null 时解释「不足 13 场」——不得用未过滤的 Steady.Count 误导。
+    /// 用于 draft/save 在 draft==null 时解释「无可组票腿」——不得用未过滤的 Steady.Count 误导。
     /// </summary>
     public static int CountUsableLegs(IEnumerable<BdSpfPick>? steadyOrMixed)
         => SelectUsableLegs(steadyOrMixed).Count;
@@ -28,6 +23,11 @@ public static class BdTicketBuilder
             .Take(BdTicketRules.MaxTicketLegs)
             .ToList();
 
+    /// <summary>
+    /// 从串关正路名单生成草稿。自动丢弃 Kind=reverse。
+    /// 多于 15：沿用现有输入顺序 Take 前 15。
+    /// usable=0 → null；1..14 → N串1；15 → 三档组合。
+    /// </summary>
     public static TicketDraft? BuildFromSteady(IEnumerable<BdSpfPick> steadyOrMixed, DateTime planDate)
     {
         var legs = SelectUsableLegs(steadyOrMixed);

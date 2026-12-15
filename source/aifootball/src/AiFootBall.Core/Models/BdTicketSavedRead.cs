@@ -8,11 +8,16 @@ public static class BdTicketSavedRead
 {
     public const string VoidStatus = "VOID";
 
-    /// <summary>无证据时按当日过关键尝试读回（新票型优先；旧键保留兼容）。</summary>
+    /// <summary>
+    /// 无证据时按当日过关尝试读回（新票型优先；旧键保留兼容）。
+    /// 2026-12-15：加入 14/12/11/7/5/4/3/1串1；保留旧 "14串1#13串1" 与 "单关"。
+    /// </summary>
     public static readonly string[] PassFallbackOrder =
     {
-        "15串1#14串1#13串1", "14串1#13串1", "13串1",
-        "6串1", "10串1", "9串1", "8串1", "2串1", "单关"
+        "15串1#14串1#13串1", "14串1#13串1",
+        "14串1", "13串1", "12串1", "11串1", "10串1", "9串1", "8串1",
+        "7串1", "6串1", "5串1", "4串1", "3串1", "2串1", "1串1",
+        "单关"
     };
 
     public static bool IsUsableDraft(TicketRecord? ticket)

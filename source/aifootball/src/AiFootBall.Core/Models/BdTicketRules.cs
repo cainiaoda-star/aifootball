@@ -1,9 +1,11 @@
 namespace AiFootBall.Core.Models;
 
 /// <summary>
-/// 北单出票规则配置（2026-12-14）。
-/// 用户已确认：过关为 15串1、14串1、13串1；倍数 1；单注 2；先验 0.25/500；无期号窗口另见 BdTicketSettleScope。
-/// 组合注数、不足场次档位、选腿上限 15：见各常量/方法注释中「推断落实」标注（非用户原话）。
+/// 北单出票规则配置。
+/// 用户原话（2026-12-15）：「场次大于等于15就出15、14、13。小于15有多少出多少」。
+/// 解释/推断（非用户逐字）：usable&gt;=15 → 15串1#14串1#13串1；1&lt;=N&lt;=14 → 只出 N串1；N=0 不出；
+/// N=1 按「有多少出多少」推断为 1串1（未发现北单禁止单关证据）；14 场不再附带 13串1。
+/// 倍数 1、单注 2、先验 0.25/500 仍为用户已确认；无期号窗口另见 BdTicketSettleScope。
 /// </summary>
 public static class BdTicketRules
 {
@@ -21,7 +23,7 @@ public static class BdTicketRules
     /// </summary>
     public const int MaxSerialLegs = BdSpfPickServiceLimits.MaxSerialPicks;
 
-    /// <summary>同一联赛上限。沿用 BdSpfPickService.MaxPerLeague=3；用户未要求改。后果：凑满 15 场至少需 5 个不同联赛。</summary>
+    /// <summary>同一联赛上限。沿用 BdSpfPickService.MaxPerLeague=3；用户未要求改。</summary>
     public const int MaxPerLeague = BdSpfPickServiceLimits.MaxPerLeague;
 
     /// <summary>反向参考不进串关票。沿用 BdSpfPickService / 页面「不参与串关」。</summary>
@@ -32,23 +34,22 @@ public static class BdTicketRules
 
     /// <summary>
     /// 出票最多腿数。推断落实：与选腿上限一致取 15，Builder Take 前 15。
-    /// 多于 15：沿用现有输入顺序取前 15（不是用户另选的排序）。
+    /// 多于 15：沿用现有输入顺序取前 15。
     /// </summary>
     public const int MaxTicketLegs = 15;
 
     /// <summary>
-    /// 出票最少腿数。推断落实：少于 13 场不出 15/14/13 档，也不改出更短串关/单关。
+    /// 出票最少腿数。2026-12-15 新口径：0 场不出；1 场起可出（1串1 为推断，见类注释）。
     /// </summary>
-    public const int MinTicketLegs = 13;
+    public const int MinTicketLegs = 1;
 
     /// <summary>
-    /// 过关档位（降序）。用户已确认三种：15串1、14串1、13串1。
-    /// 实际出票只含「不超过当前腿数」的档位（推断落实，见 PassTypeForLegCount）。
+    /// &gt;=15 场时使用的过关档位（降序）。用户原话：大于等于 15 就出 15、14、13。
     /// </summary>
     public static readonly int[] PassSizeTiers = { 15, 14, 13 };
 
     /// <summary>
-    /// 过关模式。用户已确认 15/14/13；组合与不足场次档位为推断落实。
+    /// 过关模式标识。&gt;=15 仍为 15/14/13 三档组合；&lt;15 为单档 N串1（2026-12-15）。
     /// </summary>
     public const string PassMode = "15-14-13-combo";
 
@@ -63,32 +64,34 @@ public static class BdTicketRules
 
     /// <summary>
     /// 按腿数生成 PassType。
-    /// 15 → "15串1#14串1#13串1"；14 → "14串1#13串1"；13 → "13串1"；否则 ""。
-    /// "#" 连接沿用 PurchaseSettleMath 多档写法（不是用户规定的写法）。
+    /// &gt;=15 → "15串1#14串1#13串1"；1..14 → "{n}串1"；&lt;=0 或 &gt;MaxTicketLegs → ""。
+    /// Builder 已对输入 Take 前 15，故规则函数对 &gt;15 返回 ""（与 Builder 一致）。
     /// </summary>
     public static string PassTypeForLegCount(int legCount)
     {
-        if (legCount < MinTicketLegs || legCount > MaxTicketLegs) return "";
-        return string.Join("#", PassSizeTiers.Where(k => k <= legCount).Select(k => $"{k}串1"));
+        if (legCount <= 0 || legCount > MaxTicketLegs) return "";
+        if (legCount >= 15)
+            return string.Join("#", PassSizeTiers.Select(k => $"{k}串1"));
+        return $"{legCount}串1";
     }
 
     /// <summary>
-    /// 注数 = Σ C(legCount, k)（k 为不超过腿数的 15/14/13 档）。
-    /// 推断落实：15 场 → C(15,15)+C(15,14)+C(15,13)=121；不是用户逐字规定的公式。
+    /// 注数。&gt;=15：Σ C(15,k) for k in {15,14,13} = 121；1..14：单档 N串1 → 1；否则 0。
     /// PassType 必须与 PassTypeForLegCount(legCount) 一致，否则 0。
     /// </summary>
     public static int BetCount(string passType, int legCount)
     {
-        if (legCount < MinTicketLegs || legCount > MaxTicketLegs) return 0;
+        if (legCount <= 0 || legCount > MaxTicketLegs) return 0;
         var expected = PassTypeForLegCount(legCount);
         if (string.IsNullOrEmpty(expected) || passType != expected) return 0;
-        var sum = 0;
-        foreach (var k in PassSizeTiers)
+        if (legCount >= 15)
         {
-            if (k > legCount) continue;
-            sum += Comb(legCount, k);
+            var sum = 0;
+            foreach (var k in PassSizeTiers)
+                sum += Comb(legCount, k);
+            return sum;
         }
-        return sum;
+        return 1;
     }
 
     public static decimal Stake(string passType, int legCount, int multiple = DefaultMultiple)

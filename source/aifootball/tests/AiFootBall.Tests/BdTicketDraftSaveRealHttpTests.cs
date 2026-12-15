@@ -478,13 +478,13 @@ VALUES (@mid,'EU',0,1,1.90,3.50,4.00,@pre),
         else
         {
             Assert.True(doc.RootElement.TryGetProperty("reason", out var reason));
-            Assert.True(reason.GetString() is "no-steady-legs" or "insufficient-steady-legs-min-13");
+            Assert.True(reason.GetString() is "no-steady-legs" or "no-usable-legs");
         }
 
         await AssertPreserveUnchangedAsync();
-        // 供报告：当日端到端是否形成票
-        Assert.True(!saved || steady >= 13,
-            $"Section4 note: saved={saved} steady={steady} usable={usable} (empty-BdTicketDev expected saved=false)");
+        // 空库：期望 saved=false；若意外有正路且 usable>=1 亦可成票（新口径）
+        Assert.True(!saved || usable >= 1,
+            $"Section4 note: saved={saved} steady={steady} usable={usable}");
     }
 
     /// <summary>
@@ -621,9 +621,25 @@ VALUES (@mid,'EU',0,1,1.90,3.50,4.00,@pre),
             var ticket = doc.RootElement.GetProperty("ticket");
             Assert.NotEqual("VOID", ticket.GetProperty("status").GetString(), StringComparer.OrdinalIgnoreCase);
             var pass = ticket.GetProperty("passType").GetString()!;
-            Assert.True(pass is "15串1#14串1#13串1" or "14串1#13串1" or "13串1", pass);
-            Assert.True(ticket.GetProperty("legCount").GetInt32() >= 13);
+            var legCount = ticket.GetProperty("legCount").GetInt32();
+            var bets = ticket.GetProperty("betCount").GetInt32();
+            var amount = ticket.GetProperty("betAmount").GetDecimal();
             Assert.Equal(1, ticket.GetProperty("multiple").GetInt32());
+            if (usable >= 15)
+            {
+                Assert.Equal("15串1#14串1#13串1", pass);
+                Assert.Equal(15, legCount);
+                Assert.Equal(121, bets);
+                Assert.Equal(242m, amount);
+            }
+            else
+            {
+                Assert.True(usable is >= 1 and <= 14, "usable=" + usable);
+                Assert.Equal($"{usable}串1", pass);
+                Assert.Equal(usable, legCount);
+                Assert.Equal(1, bets);
+                Assert.Equal(2m, amount);
+            }
 
             var byId = await client.GetAsync($"/api/bd/ticket-draft/saved?ticketId={tid}");
             var byIdBody = await byId.Content.ReadAsStringAsync();
@@ -633,17 +649,20 @@ VALUES (@mid,'EU',0,1,1.90,3.50,4.00,@pre),
             Assert.True(byDate.IsSuccessStatusCode, byDateBody);
             using var d3 = JsonDocument.Parse(byDateBody);
             Assert.Equal(tid, d3.RootElement.GetProperty("ticket").GetProperty("ticketId").GetInt64());
+            Assert.Equal(pass, d3.RootElement.GetProperty("ticket").GetProperty("passType").GetString());
             Assert.Equal("explicit-save-via-POST",
                 d3.RootElement.GetProperty("evidence").GetProperty("note").GetString());
-            Console.WriteLine($"[AOR24-save] keepTicketId={tid} (day-real evidence retained)");
+            Console.WriteLine(
+                $"[AOR24-save] keepTicketId={tid} pass={pass} legs={legCount} bets={bets} amount={amount}");
         }
         else
         {
             Assert.True(doc.RootElement.TryGetProperty("reason", out var reason));
             var r = reason.GetString();
-            Assert.True(r is "no-steady-legs" or "insufficient-steady-legs-min-13", r);
-            if (!wrote)
-                Assert.Equal("no-steady-legs", r);
+            Assert.True(r is "no-steady-legs" or "no-usable-legs", r);
+            // 新口径：usable>=1 应能保存；若仍 false 记差异
+            Assert.True(usable < 1,
+                $"expected save when usable>=1; usable={usable} reason={r} wrote={wrote}");
         }
 
         await AssertPreserveUnchangedAsync();
@@ -690,8 +709,9 @@ VALUES (@mid,'EU',0,1,1.90,3.50,4.00,@pre),
         var ticket = doc.RootElement.GetProperty("ticket");
         Assert.NotEqual("VOID", ticket.GetProperty("status").GetString(), StringComparer.OrdinalIgnoreCase);
         var pass = ticket.GetProperty("passType").GetString()!;
-        Assert.True(pass is "15串1#14串1#13串1" or "14串1#13串1" or "13串1", pass);
-        Assert.True(ticket.GetProperty("legCount").GetInt32() >= 13);
+        var fixtureUsable = BdTicketBuilder.CountUsableLegs(day.Steady);
+        Assert.Equal(BdTicketRules.PassTypeForLegCount(Math.Min(fixtureUsable, 15)), pass);
+        Assert.True(ticket.GetProperty("legCount").GetInt32() >= 1);
         Assert.Equal(1, ticket.GetProperty("multiple").GetInt32());
 
         var byId = await client.GetAsync($"/api/bd/ticket-draft/saved?ticketId={tid}");
@@ -731,29 +751,38 @@ VALUES (@mid,'EU',0,1,1.90,3.50,4.00,@pre),
     }
 
     [Fact]
-    public async Task Section5b_Insufficient_Does_Not_Write()
+    public async Task Section5b_Twelve_Saves_12Chuan1()
     {
         RequireDb();
         await CleanupFixtureAsync();
-        // BuildAsync 产出的 Steady 已过滤无价；无法经 BuildAsync 构造「名单≥13 且 usable&lt;13」。
-        // 可重复夹具：12 场可组票 → saved=false，不写库。
+        // 2026-12-15：12 场可组票 → 保存 12串1，1 注 2 元，并可 GET 读回
         await SeedCardsAsync(12);
         var client = await StartHostAsync(SpMap(12));
-        var beforePlans = await CountTodayPlansAsync();
-        var beforeEv = await CountTodayEvidenceAsync();
 
         var post = await client.PostAsync("/api/bd/ticket-draft/save", null);
         var body = await post.Content.ReadAsStringAsync();
         Assert.True(post.IsSuccessStatusCode, body);
         using var doc = JsonDocument.Parse(body);
-        Assert.False(doc.RootElement.GetProperty("saved").GetBoolean(), body);
-        Assert.Equal("insufficient-steady-legs-min-13", doc.RootElement.GetProperty("reason").GetString());
-        var usable = doc.RootElement.GetProperty("usableLegCount").GetInt32();
-        Assert.True(usable < 13, "usable=" + usable);
-        Assert.Contains("过滤后可组票", doc.RootElement.GetProperty("message").GetString());
+        Assert.True(doc.RootElement.GetProperty("saved").GetBoolean(), body);
+        Assert.Equal(BdTicketDraftDb.DatabaseName, doc.RootElement.GetProperty("database").GetString());
+        var tid = doc.RootElement.GetProperty("ticketId").GetInt64();
+        Assert.NotEqual(PreservedTicketId, tid);
+        Assert.NotEqual(Preserved2099TicketId, tid);
+        var ticket = doc.RootElement.GetProperty("ticket");
+        Assert.Equal("12串1", ticket.GetProperty("passType").GetString());
+        Assert.Equal(12, ticket.GetProperty("legCount").GetInt32());
+        Assert.Equal(1, ticket.GetProperty("betCount").GetInt32());
+        Assert.Equal(1, ticket.GetProperty("multiple").GetInt32());
+        Assert.Equal(2m, ticket.GetProperty("betAmount").GetDecimal());
 
-        Assert.Equal(beforePlans, await CountTodayPlansAsync());
-        Assert.Equal(beforeEv, await CountTodayEvidenceAsync());
+        var byDate = await client.GetAsync($"/api/bd/ticket-draft/saved?date={DateTime.Today:yyyy-MM-dd}");
+        var byDateBody = await byDate.Content.ReadAsStringAsync();
+        Assert.True(byDate.IsSuccessStatusCode, byDateBody);
+        using var d3 = JsonDocument.Parse(byDateBody);
+        Assert.Equal(tid, d3.RootElement.GetProperty("ticket").GetProperty("ticketId").GetInt64());
+        Assert.Equal("12串1", d3.RootElement.GetProperty("ticket").GetProperty("passType").GetString());
+        Assert.Equal("explicit-save-via-POST",
+            d3.RootElement.GetProperty("evidence").GetProperty("note").GetString());
         await AssertPreserveUnchangedAsync();
     }
 

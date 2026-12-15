@@ -14,7 +14,7 @@ namespace AiFootBall.Sources;
 ///   · RecHandicap：让球盘方向（3=让胜 / 1=让平 / 0=让负）；
 ///   · HandicapProbability：该让球方向打出的概率（引擎用让球盘去水或欧赔反推）；
 ///   · HandicapOdds：让球盘 SP（开奖前会变，参考值）。
-/// 串关正路按 HandicapProbability 降序取前 15（宁缺毋滥；为 15串1/14串1/13串1 组票）；
+/// 串关正路按 HandicapProbability 降序取前 15（宁缺毋滥；组票规则见 BdTicketRules 2026-12-15 口径）；
 /// 必发反向信号场次（主队热门但钱跑客队）单独列「爆冷参考」，不进串关。
 /// </summary>
 public sealed class BdSpfPickService
