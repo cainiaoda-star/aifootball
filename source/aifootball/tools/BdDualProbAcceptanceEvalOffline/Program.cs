@@ -32,6 +32,16 @@ var payload = new
     queriedAt = queriedAt.ToString("yyyy-MM-dd HH:mm:ss"),
     kind = "预跑只验证流程，不是验收；样本不足 200 → 无法判定",
     acceptedPolicyAt = "2026-12-15 17:17 Asia/Shanghai 用户原话：按照你的建议来",
+    coverageThreshold = new
+    {
+        minPaySpCoverage = BdDualProbAcceptanceEval.MinPaySpCoverage,
+        userConfirmed = BdDualProbAcceptanceEval.CoverageThresholdUserConfirmed,
+        source = "2026-12-15 用户授权安排的正式阈值 95%（非用户逐字）",
+        compareUnrounded = true,
+        coverageRatio = summary.FinalSpCoverageRatio,
+        coveragePctDisplay = summary.FinalSpCoveragePct,
+        coverageMeetsThreshold = summary.CoverageMeetsThreshold
+    },
     compareTo_1711 = new
     {
         sample = 78,
@@ -60,7 +70,10 @@ Console.WriteLine(JsonSerializer.Serialize(new
     hitsWithPay = summary.HitsWithPaySp,
     miss = summary.HitMissingPaySp,
     amb = summary.HitAmbiguousPaySp,
-    coverage = summary.FinalSpCoveragePct,
+    coveragePct = summary.FinalSpCoveragePct,
+    coverageRatio = summary.FinalSpCoverageRatio,
+    coverageMeets = summary.CoverageMeetsThreshold,
+    minPaySpCoverage = BdDualProbAcceptanceEval.MinPaySpCoverage,
     roi = summary.RoiFinal,
     avgPxSp = summary.AvgPxSp,
     avgN = summary.AvgPxSpN,

@@ -3,7 +3,7 @@ using Xunit;
 
 namespace AiFootBall.Tests;
 
-/// <summary>双概率验收评估口径锁定（2026-12-15 17:17 接受建议）。不连生产库。</summary>
+/// <summary>双概率验收评估口径锁定（2026-12-15 17:17 接受建议 + 覆盖率阈值 95%）。不连生产库。</summary>
 [Collection("BdAcceptanceEvidence")]
 public class BdDualProbAcceptanceEvalTests
 {
@@ -161,28 +161,161 @@ public class BdDualProbAcceptanceEvalTests
     }
 
     [Fact]
-    public void PositiveExpectation_Missing_Roi_Or_Avg_Not_Proven()
+    public void PositiveExpectation_Below_200_Even_With_High_Coverage_Is_Inconclusive()
     {
-        // 200 注全不中 → Roi=0 avg null
+        // 当前 78 形态：覆盖率可高可低，样本不足优先 → 无法判定
+        var rows = Enumerable.Range(1, 78).Select(i => Bet(i, 55m, 40m, true, 3m));
+        var s = BdDualProbAcceptanceEval.Evaluate(rows);
+        Assert.Equal(78, s.SampleCount);
+        Assert.True(s.CoverageMeetsThreshold);
+        Assert.Equal(BdDualProbAcceptanceEval.PosExpInconclusiveSample, s.PositiveExpectationVerdict);
+    }
+
+    [Fact]
+    public void PositiveExpectation_Zero_Hits_Coverage_Insufficient()
+    {
+        // 命中 0 → 覆盖率不足，不抛异常；满 200 时亦无法判定（覆盖率不足）而非未证明
         var rows = Enumerable.Range(1, 200).Select(i => Bet(i, 55m, 40m, false, null));
         var s = BdDualProbAcceptanceEval.Evaluate(rows, suggestedMinPerBucket: 1);
         Assert.True(s.SampleGe200);
+        Assert.Equal(0, s.Hits);
+        Assert.Equal(0m, s.FinalSpCoverageRatio);
+        Assert.False(s.CoverageMeetsThreshold);
+        Assert.Equal(BdDualProbAcceptanceEval.PosExpInconclusiveCoverage, s.PositiveExpectationVerdict);
+        Assert.Contains("覆盖率不足", s.PositiveExpectationDetail);
+    }
+
+    [Fact]
+    public void PositiveExpectation_Coverage_Insufficient_Before_Roi_Is_Inconclusive()
+    {
+        // 200 注：100 命中里仅 94 有 SP（94%），RoiFinal 观测会偏低；仍应判覆盖率不足而非未证明
+        var rows = new List<BdDualProbAcceptanceEval.BetRow>();
+        for (var i = 0; i < 100; i++)
+            rows.Add(Bet(1000 + i, 50m, 40m, false, null));
+        for (var i = 0; i < 94; i++)
+            rows.Add(Bet(2000 + i, 50m, 40m, true, 2m));
+        for (var i = 0; i < 6; i++)
+            rows.Add(Bet(3000 + i, 50m, 40m, true, null, resultSp: null));
+        var s = BdDualProbAcceptanceEval.Evaluate(rows, suggestedMinPerBucket: 1);
+        Assert.Equal(200, s.SampleCount);
+        Assert.Equal(100, s.Hits);
+        Assert.Equal(94, s.HitsWithPaySp);
+        Assert.False(s.CoverageMeetsThreshold);
+        Assert.True(s.RoiFinal <= 1m);
+        Assert.Equal(BdDualProbAcceptanceEval.PosExpInconclusiveCoverage, s.PositiveExpectationVerdict);
+    }
+
+    [Fact]
+    public void PositiveExpectation_Coverage_Enough_But_Roi_Avg_Not_Proven()
+    {
+        // 覆盖 100%，但全不中以外：200 注里极少命中 SP 很低 → Roi/avg 未同时 >1 → 未证明
+        // 构造：190 不中 + 10 命中 SP=1.5（覆盖 100%），RoiFinal=15/200=0.075，avg=0.5*1.5=0.75
+        var rows = new List<BdDualProbAcceptanceEval.BetRow>();
+        for (var i = 0; i < 190; i++)
+            rows.Add(Bet(1000 + i, 50m, 40m, false, null));
+        for (var i = 0; i < 10; i++)
+            rows.Add(Bet(2000 + i, 50m, 40m, true, 1.5m));
+        var s = BdDualProbAcceptanceEval.Evaluate(rows, suggestedMinPerBucket: 1);
+        Assert.True(s.SampleGe200);
+        Assert.True(s.CoverageMeetsThreshold);
+        Assert.False(s.RoiFinalGt1);
+        Assert.False(s.AvgPxSpGt1);
         Assert.Equal(BdDualProbAcceptanceEval.PosExpNotProven, s.PositiveExpectationVerdict);
     }
 
     [Fact]
-    public void PositiveExpectation_Coverage_Threshold_Unconfirmed_Blocks_Proven()
+    public void PositiveExpectation_Coverage_Exactly_95_Percent_Meets()
     {
-        // 200 注全中 SP=3，模型 50% → avg(p×SP)=1.5，Roi=3；覆盖率 100%
-        // 但阈值未确认 → 无法判定（覆盖率），不得宣布证明
+        Assert.True(BdDualProbAcceptanceEval.CoverageMeets(100, 95));
+        Assert.False(BdDualProbAcceptanceEval.CoverageMeets(100, 94));
+
+        // 200 注：100 不中 + 95 有 SP + 5 缺 SP；覆盖恰好 95%；SP=3 → Roi>1 avg>1 → 证明
+        var rows = new List<BdDualProbAcceptanceEval.BetRow>();
+        for (var i = 0; i < 100; i++)
+            rows.Add(Bet(1000 + i, 50m, 40m, false, null));
+        for (var i = 0; i < 95; i++)
+            rows.Add(Bet(2000 + i, 50m, 40m, true, 3m));
+        for (var i = 0; i < 5; i++)
+            rows.Add(Bet(3000 + i, 50m, 40m, true, null, resultSp: null));
+        var s = BdDualProbAcceptanceEval.Evaluate(rows, suggestedMinPerBucket: 1);
+        Assert.Equal(100, s.Hits);
+        Assert.Equal(95, s.HitsWithPaySp);
+        Assert.Equal(0.95m, s.FinalSpCoverageRatio);
+        Assert.True(s.CoverageMeetsThreshold);
+        Assert.Equal(BdDualProbAcceptanceEval.PosExpProven, s.PositiveExpectationVerdict);
+        Assert.False(s.DeclaresAcceptancePass);
+        Assert.Null(s.DeclaresPositiveExpectationProven);
+    }
+
+    [Fact]
+    public void PositiveExpectation_Coverage_94_Percent_Insufficient()
+    {
+        Assert.False(BdDualProbAcceptanceEval.CoverageMeets(100, 94));
+        var rows = new List<BdDualProbAcceptanceEval.BetRow>();
+        for (var i = 0; i < 100; i++)
+            rows.Add(Bet(1000 + i, 50m, 40m, false, null));
+        for (var i = 0; i < 94; i++)
+            rows.Add(Bet(2000 + i, 50m, 40m, true, 3m));
+        for (var i = 0; i < 6; i++)
+            rows.Add(Bet(3000 + i, 50m, 40m, true, null, resultSp: null));
+        var s = BdDualProbAcceptanceEval.Evaluate(rows, suggestedMinPerBucket: 1);
+        Assert.Equal(0.94m, s.FinalSpCoverageRatio);
+        Assert.False(s.CoverageMeetsThreshold);
+        Assert.Equal(BdDualProbAcceptanceEval.PosExpInconclusiveCoverage, s.PositiveExpectationVerdict);
+    }
+
+    [Fact]
+    public void PositiveExpectation_Rounding_Trap_9496_Is_Insufficient()
+    {
+        // 2362/2488 ≈ 0.9493569… 展示可近 94.9%；另一构造：2374/2500=0.9496 → 展示 95.0% 但未四舍五入 < 0.95
+        Assert.False(BdDualProbAcceptanceEval.CoverageMeets(2500, 2374)); // 0.9496
+        Assert.Equal(95.0m, Math.Round(2374m * 100m / 2500m, 1)); // 展示陷阱
+
+        // 用较小可构造集合：命中 2500 过大；用 2374 有 SP + 126 缺 SP = 2500 命中，再加非命中凑样本?
+        // 只需覆盖率判定：hits=2500 过大；改用 hits=2500 的 CoverageMeets 已断言。
+        // Evaluate 路径：hits=2500 太大；用 1000 命中中 949 有 SP = 0.949 < 0.95，Round(94.9,1)=94.9
+        // 提示词要 94.95%~95% 之间：2374/2500=0.9496，Round→95.0
+        var rows = new List<BdDualProbAcceptanceEval.BetRow>();
+        // 样本凑满 200 即可测判定；但覆盖率按命中：构造 2500 命中太大。用 200 样本、全部命中、189 有 SP?
+        // 189/200=0.945。需要 ≈94.96%：找 n,k 使 k/n ∈ (0.9495, 0.95)
+        // 2374/2500=0.9496。用 Evaluate 小规模：只测 CoverageMeets + 一个 Evaluate 用命中数较少但比值落入陷阱区间。
+        // 9496/10000 太大。119/125 = 0.952。118/124 = 0.95161。
+        // 94/99 ≈ 0.949494…；95/100=0.95。
+        // 2374/2500 已在 CoverageMeets 断言。Evaluate：造 200 样本中 200 命中、189 有 SP？0.945。
+        // 找 n<=200 命中：k/n in [0.9495, 0.95): n=200 → k=189 或 190。189/200=0.945。
+        // n 必须较大。用 2500 命中不现实。提示词允许「例如命中数使比值约 94.96%」。
+        // 构造：样本 = 2500 命中全中（再加 0 非命中）太大。改为直接 CoverageMeets + Evaluate 用 1250 命中?
+        // 1187/1250 = 0.9496。样本至少 1250。
+        for (var i = 0; i < 1187; i++)
+            rows.Add(Bet(10000 + i, 50m, 40m, true, 3m));
+        for (var i = 0; i < (1250 - 1187); i++)
+            rows.Add(Bet(20000 + i, 50m, 40m, true, null, resultSp: null));
+        // 凑满 >=200 已满足；样本=1250
+        var s = BdDualProbAcceptanceEval.Evaluate(rows, suggestedMinPerBucket: 1);
+        Assert.Equal(1250, s.Hits);
+        Assert.Equal(1187, s.HitsWithPaySp);
+        Assert.Equal(1187m / 1250m, s.FinalSpCoverageRatio); // 0.9496
+        Assert.Equal(95.0m, s.FinalSpCoveragePct); // 展示陷阱
+        Assert.False(s.CoverageMeetsThreshold);
+        Assert.Equal(BdDualProbAcceptanceEval.PosExpInconclusiveCoverage, s.PositiveExpectationVerdict);
+    }
+
+    [Fact]
+    public void PositiveExpectation_Full_Coverage_High_Roi_Is_Proven_Eval_Only()
+    {
+        // 原「阈值未确认」用例：200 全中 SP=3 → 评估层面证明正期望；仍不宣布验收通过
+        Assert.True(BdDualProbAcceptanceEval.CoverageThresholdUserConfirmed);
+        Assert.Equal(0.95m, BdDualProbAcceptanceEval.MinPaySpCoverage);
         var rows = Enumerable.Range(1, 200).Select(i => Bet(i, 50m, 40m, true, 3m));
         var s = BdDualProbAcceptanceEval.Evaluate(rows, suggestedMinPerBucket: 1);
         Assert.True(s.SampleGe200);
+        Assert.True(s.CoverageMeetsThreshold);
         Assert.True(s.RoiFinalGt1);
         Assert.True(s.AvgPxSpGt1);
-        Assert.Equal(BdDualProbAcceptanceEval.PosExpInconclusiveCoverage, s.PositiveExpectationVerdict);
+        Assert.Equal(BdDualProbAcceptanceEval.PosExpProven, s.PositiveExpectationVerdict);
+        Assert.Equal("无法判定（覆盖率不足）", BdDualProbAcceptanceEval.PosExpInconclusiveCoverage);
         Assert.Null(s.DeclaresPositiveExpectationProven);
-        Assert.False(BdDualProbAcceptanceEval.CoverageThresholdUserConfirmed);
+        Assert.False(s.DeclaresAcceptancePass);
     }
 
     [Fact]

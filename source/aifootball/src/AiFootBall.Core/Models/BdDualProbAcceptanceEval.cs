@@ -4,14 +4,24 @@ namespace AiFootBall.Core.Models;
 /// 北单双概率已结算样本的只读验收评估（纯函数）。
 /// 2026-12-15 17:17 用户接受建议口径（「按照你的建议来」）：正负主分档、单调不递减、
 /// 正期望四项、缺 FinalOdds 按历史 ResultSp 只读入账。非验收通过；不改 200 / EvaluatePassed / 冻结证据。
+/// 2026-12-15：用户授权安排开奖 SP 覆盖率正式阈值 95%（非用户逐字给出的数字）。
 /// </summary>
 public static class BdDualProbAcceptanceEval
 {
     /// <summary>实现建议：每档最少注数；未由用户确认为正式门槛。</summary>
     public const int SuggestedMinPerBucket = 20;
 
-    /// <summary>覆盖率阈值未经用户确认；在确认前不得据此宣布证明正期望。</summary>
-    public const bool CoverageThresholdUserConfirmed = false;
+    /// <summary>
+    /// 开奖 SP 覆盖率正式阈值：有开奖 SP 入账的命中数 ÷ 全部命中数 ≥ 95% 视为「覆盖够」。
+    /// 来源：2026-12-15 用户授权安排的正式阈值 95%（非用户逐字给出）。
+    /// 理由：缺 SP 命中按 0 计入 RoiFinal，观测值是真实值下界；若缺 SP 的 SP 与已入账相近，
+    /// 真实值约≈观测÷覆盖率。95% 时低估约 5.3%（90% 时约 11%）；再要求 98%/100% 则少数
+    /// 长期缺失 ResultSp 会使判定长期无法进行。比较使用未四舍五入比值。
+    /// </summary>
+    public const decimal MinPaySpCoverage = 0.95m;
+
+    /// <summary>覆盖率正式阈值已确定（2026-12-15 用户授权安排 95%）。</summary>
+    public const bool CoverageThresholdUserConfirmed = true;
 
     public const string PaySourceFinalOdds = "FinalOdds";
     public const string PaySourceHistoryResultSp = "HistoryResultSp";
@@ -25,7 +35,7 @@ public static class BdDualProbAcceptanceEval
 
     public const string PosExpInconclusiveSample = "无法判定";
     public const string PosExpNotProven = "未证明";
-    public const string PosExpInconclusiveCoverage = "无法判定（覆盖率阈值未确认）";
+    public const string PosExpInconclusiveCoverage = "无法判定（覆盖率不足）";
     public const string PosExpProven = "证明正期望";
 
     /// <summary>输入一行双概率已结算注（概率为 0~100 百分数）。</summary>
@@ -94,8 +104,12 @@ public static class BdDualProbAcceptanceEval
         public int HitMissingPaySp { get; init; }
         public int HitAmbiguousPaySp { get; init; }
         public PaySourceCounts PaySources { get; init; } = new(0, 0, 0, 0, 0);
-        /// <summary>有开奖 SP 入账的命中数 ÷ 全部命中数（%）。</summary>
+        /// <summary>有开奖 SP 入账的命中数 ÷ 全部命中数（%，展示用，保留 1 位小数）。</summary>
         public decimal FinalSpCoveragePct { get; init; }
+        /// <summary>未四舍五入覆盖率比值 hitsWithPay/hits；命中为 0 时为 0。</summary>
+        public decimal FinalSpCoverageRatio { get; init; }
+        /// <summary>未四舍五入比值 ≥ MinPaySpCoverage(0.95)；命中为 0 时为 false。</summary>
+        public bool CoverageMeetsThreshold { get; init; }
         public int FinalOddsVsResultSpChecked { get; init; }
         public int FinalOddsVsResultSpMismatch { get; init; }
         public decimal HitRatePct { get; init; }
@@ -122,8 +136,9 @@ public static class BdDualProbAcceptanceEval
         public int SuggestedMinPerBucketValue { get; init; } = BdDualProbAcceptanceEval.SuggestedMinPerBucket;
         public string SuggestedMinPerBucketNote { get; init; } =
             "SuggestedMinPerBucket 默认 20 为实现建议，未由用户确认为正式门槛。";
+        public decimal MinPaySpCoverageValue { get; init; } = BdDualProbAcceptanceEval.MinPaySpCoverage;
         public string CoverageThresholdNote { get; init; } =
-            "开奖 SP 覆盖率阈值未经用户确认；确认前不得据此宣布证明正期望。";
+            "开奖 SP 覆盖率正式阈值 95%（2026-12-15 用户授权安排，非用户逐字）；用未四舍五入比值比较。";
         public string AcceptedPolicyNote { get; init; } =
             "2026-12-15 17:17 用户原话「按照你的建议来」接受建议口径；不是验收通过。";
         public bool DeclaresAcceptancePass { get; init; }
@@ -251,7 +266,10 @@ public static class BdDualProbAcceptanceEval
         var hitRate = n <= 0 ? 0m : Math.Round(hits * 100m / n, 2);
         var avgPx = pxN > 0 ? Math.Round(pxSum / pxN, 4) : (decimal?)null;
         var edgeMean = n > 0 ? Math.Round(edgeSum / n, 4) : 0m;
-        var coverage = hits <= 0 ? 0m : Math.Round(hitsWithPay * 100m / hits, 1);
+        // 展示用保留 1 位；判定用未四舍五入比值。命中 0 → 比值 0、不达标（勿当 100%）。
+        var coverageRatio = hits <= 0 ? 0m : (decimal)hitsWithPay / hits;
+        var coveragePct = Math.Round(coverageRatio * 100m, 1);
+        var coverageMeets = CoverageMeets(hits, hitsWithPay);
 
         var nonPos = enriched.Where(x => x.Edge <= 0).ToList();
         var pos = enriched.Where(x => x.Edge > 0).ToList();
@@ -276,7 +294,8 @@ public static class BdDualProbAcceptanceEval
         var sampleGe200 = n >= BdTicketAcceptance.MinDualProbSettledSamples;
         var roiGt1 = roi > 1m;
         var avgGt1 = avgPx is > 1m;
-        var (posVerdict, posDetail) = JudgePositiveExpectation(sampleGe200, coverage, roiGt1, avgGt1, roi, avgPx);
+        var (posVerdict, posDetail) = JudgePositiveExpectation(
+            sampleGe200, coverageMeets, coverageRatio, coveragePct, roiGt1, avgGt1, roi, avgPx);
 
         return new Summary
         {
@@ -289,7 +308,9 @@ public static class BdDualProbAcceptanceEval
             HitMissingPaySp = missPay,
             HitAmbiguousPaySp = ambPay,
             PaySources = new PaySourceCounts(srcFo, srcHist, srcMiss, srcAmb, srcNotHit),
-            FinalSpCoveragePct = coverage,
+            FinalSpCoveragePct = coveragePct,
+            FinalSpCoverageRatio = coverageRatio,
+            CoverageMeetsThreshold = coverageMeets,
             FinalOddsVsResultSpChecked = spCheck,
             FinalOddsVsResultSpMismatch = spMismatch,
             HitRatePct = hitRate,
@@ -317,6 +338,15 @@ public static class BdDualProbAcceptanceEval
         };
     }
 
+    /// <summary>
+    /// 覆盖率是否够：命中为 0 → false；否则未四舍五入 hitsWithPay/hits ≥ MinPaySpCoverage。
+    /// </summary>
+    public static bool CoverageMeets(int hits, int hitsWithPay)
+    {
+        if (hits <= 0) return false;
+        return (decimal)hitsWithPay / hits >= MinPaySpCoverage;
+    }
+
     /// <summary>主分档单调：按 edge 低→高（先 &lt;=0 后 &gt;0），RoiFinal 不递减。</summary>
     public static (string Verdict, string Detail) JudgeMonotonicityPrimary(
         IReadOnlyList<SignBucketStat> primaryLowToHigh,
@@ -339,23 +369,29 @@ public static class BdDualProbAcceptanceEval
         return (VerdictNonMonotonic, $"主分档 RoiFinal 递减：{order}");
     }
 
+    /// <summary>
+    /// 正期望判定顺序：样本&lt;200 → 无法判定；覆盖率不足 → 无法判定（覆盖率不足）；
+    /// RoiFinal/avg 未同时 &gt;1 → 未证明；四项都够 → 证明正期望。
+    /// </summary>
     public static (string Verdict, string Detail) JudgePositiveExpectation(
         bool sampleGe200,
-        decimal coveragePct,
+        bool coverageMeets,
+        decimal coverageRatio,
+        decimal coveragePctDisplay,
         bool roiGt1,
         bool avgPxGt1,
         decimal roi,
         decimal? avgPx)
     {
         var detail =
-            $"样本>=200={sampleGe200}; 覆盖率={coveragePct}%（阈值未确认）；RoiFinal={roi} (>1={roiGt1}); avg(p×SP)={avgPx} (>1={avgPxGt1})";
+            $"样本>=200={sampleGe200}; 覆盖率比值={coverageRatio}（展示 {coveragePctDisplay}%）；阈值={MinPaySpCoverage}（95%）；覆盖够={coverageMeets}; RoiFinal={roi} (>1={roiGt1}); avg(p×SP)={avgPx} (>1={avgPxGt1})";
         if (!sampleGe200)
             return (PosExpInconclusiveSample, detail + "；样本不足 → 无法判定。");
+        // 覆盖率检查在 ROI/avg 之前：覆盖不足时不论观测 ROI 高低均无法判定
+        if (!coverageMeets)
+            return (PosExpInconclusiveCoverage, detail + "；覆盖率不足 → 无法判定。");
         if (!roiGt1 || !avgPxGt1)
             return (PosExpNotProven, detail + "；RoiFinal 或 avg(p×SP) 未同时 >1 → 未证明。");
-        // 覆盖率阈值未确认：即使数值看起来高，也不得宣布证明
-        if (!CoverageThresholdUserConfirmed)
-            return (PosExpInconclusiveCoverage, detail + "；覆盖率阈值未确认 → 不得宣布证明正期望。");
         return (PosExpProven, detail);
     }
 
