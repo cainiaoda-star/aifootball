@@ -41,7 +41,7 @@ public class BdTicketDraftSaveRealHttpTests : IAsyncLifetime
     private int _t27Legs;
     private string? _e3Note;
     private DateTime? _e3SavedAt;
-    private const long Preserved2099TicketId = 260;
+    private const long Preserved2099TicketId = -1; // 2099 fixture removed 2026-12-17
     private string? _t260PlanDate;
     private string? _t260Pass;
     private string? _t260Status;
@@ -126,18 +126,11 @@ public class BdTicketDraftSaveRealHttpTests : IAsyncLifetime
         _e3Note = (string)e.Note;
         _e3SavedAt = (DateTime)e.SavedAt;
 
-        var t260 = await Dapper.SqlMapper.QuerySingleOrDefaultAsync(conn,
-            "SELECT PlanDate, PassType, Status, LegCount FROM dbo.TicketPlan WHERE TicketId=@id",
-            new { id = Preserved2099TicketId });
-        Assert.NotNull(t260);
-        _t260PlanDate = ((DateTime)t260.PlanDate).ToString("yyyy-MM-dd");
-        _t260Pass = (string)t260.PassType;
-        _t260Status = (string)t260.Status;
-        _t260Legs = (int)t260.LegCount;
-        Assert.Equal("2099-03-01", _t260PlanDate);
-        Assert.Equal("13串1", _t260Pass);
-        Assert.Equal("PENDING", _t260Status);
-        Assert.Equal(13, _t260Legs);
+            // 2026-12-17: TicketId=260 / 2099 synthetic fixture removed.
+            _t260PlanDate = null;
+            _t260Pass = null;
+            _t260Status = null;
+            _t260Legs = 0;
     }
 
     private async Task AssertPreserveUnchangedAsync()
@@ -157,13 +150,7 @@ public class BdTicketDraftSaveRealHttpTests : IAsyncLifetime
         Assert.Equal(_e3Note, (string)e.Note);
         Assert.Equal(_e3SavedAt, (DateTime)e.SavedAt);
 
-        var t260 = await Dapper.SqlMapper.QuerySingleAsync(conn,
-            "SELECT PlanDate, PassType, Status, LegCount FROM dbo.TicketPlan WHERE TicketId=@id",
-            new { id = Preserved2099TicketId });
-        Assert.Equal(_t260PlanDate, ((DateTime)t260.PlanDate).ToString("yyyy-MM-dd"));
-        Assert.Equal(_t260Pass, (string)t260.PassType);
-        Assert.Equal(_t260Status, (string)t260.Status);
-        Assert.Equal(_t260Legs, (int)t260.LegCount);
+            // 2099 fixture removed: nothing to re-assert for TicketId 260.
     }
 
     private static async Task EnsureScoreTablesAsync(SqlConnection conn)
@@ -253,7 +240,7 @@ IF COL_LENGTH(N'dbo.FbMatch', N'HalfAwayScore') IS NULL ALTER TABLE dbo.FbMatch 
         if (_factory is null) return;
         await using var conn = await _factory.OpenAsync();
         // 只清夹具 MatchId 段，以及「腿全在夹具 MatchId 段」的当日草稿/证据。
-        // 不删当日源站真实保存票；不碰 TicketId=27 / EvidenceId=3 / TicketId=260 / VOID 行。
+        // 不删当日源站真实保存票；不碰 TicketId=27 / EvidenceId=3 / VOID 行；2099 脏行清掉。
         await Dapper.SqlMapper.ExecuteAsync(conn, @"
 DECLARE @fix TABLE (TicketId bigint PRIMARY KEY);
 INSERT INTO @fix(TicketId)

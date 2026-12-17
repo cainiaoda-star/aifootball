@@ -2333,7 +2333,11 @@ app.MapGet("/api/bd/spf-record", async (BdSpfPickRepository repo, int? days, Can
 // 北单票面草稿 + 出票开关（2026-12-14）。
 // GET 只预览、不写库。显式 POST .../save 才写入 AiFootBall_BdTicketDev 并留证据。GET .../saved 读回。
 // 路由实现在 BdTicketDraftEndpoints（TestServer 与生产同码，禁止再抄一份绕过 VOID）。
-app.MapGet("/api/bd/ticket-switch", () => Results.Ok(BdTicketSwitch.Status));
+app.MapGet("/api/bd/ticket-switch", async ([Microsoft.AspNetCore.Mvc.FromServices] BdSpfPickRepository repo, CancellationToken ct) =>
+{
+    var live = await repo.GetDualProbLiveStatsAsync(ct);
+    return Results.Ok(BdTicketSwitch.StatusWithLive(live));
+});
 BdTicketDraftEndpoints.Map(app);
 
 // 稳胆榜（2026-11-09 加，用户拍板「开稳胆栏目」）。

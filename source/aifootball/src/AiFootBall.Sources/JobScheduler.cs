@@ -1314,7 +1314,7 @@ public sealed class JobScheduler
                     result = CollectionResult.Fail("北单台账未注入");
                     break;
                 }
-                var settled = await _bdSpfRepo.SettleAsync(7, ct);
+                var settled = await _bdSpfRepo.SettleAsync(BdSpfSettleEligibility.DefaultLookbackDays, ct);
                 var rec = await _bdSpfRepo.GetRecordAsync(30, ct);
                 var t = rec.Total;
                 result = CollectionResult.Ok(settled, settled == 0

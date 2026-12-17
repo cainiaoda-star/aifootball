@@ -11,7 +11,7 @@ public static class BdTicketDraftEndpoints
 {
     public static void Map(WebApplication app)
     {
-        app.MapGet("/api/bd/ticket-draft", async (BdSpfPickService svc, RecommendationService rec, CancellationToken ct) =>
+        app.MapGet("/api/bd/ticket-draft", async (BdSpfPickService svc, RecommendationService rec, [Microsoft.AspNetCore.Mvc.FromServices] BdSpfPickRepository picks, CancellationToken ct) =>
         {
             var day = await svc.BuildAsync(ct);
             var draft = day is null ? null : BdTicketBuilder.BuildFromSteady(day.Steady, DateTime.Today);
@@ -28,7 +28,8 @@ public static class BdTicketDraftEndpoints
                 usableLegCount = explain.UsableLegCount;
             }
 
-            var switchStatus = BdTicketSwitch.Status;
+            var live = await picks.GetDualProbLiveStatsAsync(ct);
+            var switchStatus = BdTicketSwitch.StatusWithLive(live);
             var prior = rec.LastBdHistoryPrior;
             return Results.Ok(new
             {
@@ -36,8 +37,9 @@ public static class BdTicketDraftEndpoints
                 acceptance = new
                 {
                     passed = BdTicketAcceptance.Current.Passed,
-                    dualProbSettledSamples = BdTicketAcceptance.Current.DualProbSettledSamples,
+                    dualProbSettledSamples = live.DualProbSettledSamples,
                     minRequired = BdTicketAcceptance.MinDualProbSettledSamples,
+                    openingSpCoverageRatio = live.OpeningSpCoverageRatio,
                     legacy55 = BdTicketAcceptance.Legacy55Conclusion
                 },
                 historyPrior = prior is null ? null : new { prior.SampleCount, prior.BucketCount },

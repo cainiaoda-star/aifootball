@@ -38,13 +38,13 @@ IF DB_ID(N'{TestDatabase}') IS NULL
             // 以及冻结夹具 TicketId=260（2099-03-01 13串1）与 FbBdHistory MatchId=9901 两行。
             await Exec(db, @"
 IF OBJECT_ID(N'dbo.BdTicketDraftEvidence', N'U') IS NOT NULL
-  DELETE FROM dbo.BdTicketDraftEvidence WHERE PlanDate >= '2099-01-01' AND TicketId <> 260;
+  DELETE FROM dbo.BdTicketDraftEvidence WHERE PlanDate >= '2099-01-01' ;
 DELETE FROM dbo.TicketPlanLine WHERE TicketId IN (
-  SELECT TicketId FROM dbo.TicketPlan WHERE PlanDate >= '2099-01-01' AND TicketId <> 260);
-DELETE FROM dbo.TicketPlan WHERE PlanDate >= '2099-01-01' AND TicketId <> 260;
+  SELECT TicketId FROM dbo.TicketPlan WHERE PlanDate >= '2099-01-01' );
+DELETE FROM dbo.TicketPlan WHERE PlanDate >= '2099-01-01' ;
 DELETE FROM dbo.FbBdHistory
  WHERE (Expect >= 209900 OR (EndTime IS NOT NULL AND CAST(EndTime AS date) >= '2099-01-01'))
-   AND NOT (MatchId = 9901 AND Expect IN (209920, 209921));");
+   ;");
         }
         catch (Exception ex)
         {
@@ -62,13 +62,13 @@ DELETE FROM dbo.FbBdHistory
             // 套件结束后只留冻结夹具 260 / 9901 历史；清掉本类写入的其它 2099 残留。
             await Exec(db, @"
 IF OBJECT_ID(N'dbo.BdTicketDraftEvidence', N'U') IS NOT NULL
-  DELETE FROM dbo.BdTicketDraftEvidence WHERE PlanDate >= '2099-01-01' AND TicketId <> 260;
+  DELETE FROM dbo.BdTicketDraftEvidence WHERE PlanDate >= '2099-01-01' ;
 DELETE FROM dbo.TicketPlanLine WHERE TicketId IN (
-  SELECT TicketId FROM dbo.TicketPlan WHERE PlanDate >= '2099-01-01' AND TicketId <> 260);
-DELETE FROM dbo.TicketPlan WHERE PlanDate >= '2099-01-01' AND TicketId <> 260;
+  SELECT TicketId FROM dbo.TicketPlan WHERE PlanDate >= '2099-01-01' );
+DELETE FROM dbo.TicketPlan WHERE PlanDate >= '2099-01-01' ;
 DELETE FROM dbo.FbBdHistory
  WHERE (Expect >= 209900 OR (EndTime IS NOT NULL AND CAST(EndTime AS date) >= '2099-01-01'))
-   AND NOT (MatchId = 9901 AND Expect IN (209920, 209921));");
+   ;");
         }
         catch { /* best-effort */ }
     }

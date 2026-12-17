@@ -121,13 +121,14 @@ public static class TokenRefresher
         {
             if (IsCircuitOpen) return false;
 
-            _circuitStreak++;
-            // 30 → 60 → 120（封顶）：风控降温通常按小时计，头一次给半小时就够，
-            // 连续无效说明不是抖动，退到 2 小时一次，避免一天弹 48 个浏览器窗口。
-            var minutes = CircuitBreakMinutes << Math.Min(_circuitStreak - 1, 4);
-            if (minutes > CircuitBreakMaxMinutes) minutes = CircuitBreakMaxMinutes;
-            _circuitUntil = DateTime.Now.AddMinutes(minutes);
+                        _circuitStreak++;
+            // 30 -> 60 -> 120 cap; night 22:00-08:00 force max (upstream TEOCaptcha).
+            var now = DateTime.Now;
+            var minutes = TokenUpstreamGuard.ComputeCircuitMinutes(
+                _circuitStreak, now, CircuitBreakMinutes, CircuitBreakMaxMinutes);
+            _circuitUntil = now.AddMinutes(minutes);
             return true;
+
         }
     }
 
@@ -185,6 +186,7 @@ public static class TokenRefresher
         lock (Sync)
         {
             var recent = History.ToArray();
+            var localNow = DateTime.Now;
             return new
             {
                 enabled = Enabled,
@@ -199,6 +201,8 @@ public static class TokenRefresher
                 circuitOpen = IsCircuitOpen,
                 circuitUntil = _circuitUntil == DateTime.MinValue ? (DateTime?)null : _circuitUntil,
                 circuitStreak = _circuitStreak,
+                likelyUpstreamNightWindow = TokenUpstreamGuard.IsLikelyUpstreamDegradedWindow(localNow),
+                failureClassHint = TokenUpstreamGuard.FailureClassHint(localNow, refreshProvenIneffective: IsCircuitOpen),
                 recent
             };
         }

@@ -165,24 +165,35 @@ public sealed class BdSpfPickRepository
     ///
     /// 幂等：只动 Hit IS NULL 的行，重复跑不会改写已结算结果。
     /// </summary>
-    public async Task<int> SettleAsync(int lookbackDays = 7, CancellationToken ct = default)
+    public async Task<int> SettleAsync(int lookbackDays = BdSpfSettleEligibility.DefaultLookbackDays, CancellationToken ct = default)
     {
         var lookback = Math.Clamp(lookbackDays, 1, 90);
         await using var conn = await _factory.OpenAsync(ct);
+        // 2026-12-17：比分只信「本场次」FbBdHistory（MatchId+MatchNo），不信 FbMatch。
+        // 延期场在当期 History 无比分；补赛是新期号/新 MatchNo，不得拿来结旧 Pick。
+        // 同 MatchId+Kind 已有结算则跳过，防止 582/610 这类重复计票。
         var pending = (await conn.QueryAsync<PendingRow>(new CommandDefinition(
             @"SELECT p.PickId,
                      p.Side,
                      p.HandicapSide,
                      p.Handicap,
-                     CAST(m.HomeScore AS INT) AS HomeScore,
-                     CAST(m.AwayScore AS INT) AS AwayScore
+                     CAST(h.HomeScore AS INT) AS HomeScore,
+                     CAST(h.AwayScore AS INT) AS AwayScore
                 FROM dbo.FbBdSpfPick p
-                JOIN dbo.FbMatch m ON m.MatchId = p.MatchId
+                INNER JOIN dbo.FbBdHistory h
+                        ON h.MatchId = p.MatchId
+                       AND h.MatchNo = TRY_CONVERT(int, p.MatchNo)
                WHERE p.Hit IS NULL
                  AND p.Handicap IS NOT NULL
                  AND p.PickDate >= DATEADD(day, -@lookback, CAST(SYSDATETIME() AS DATE))
-                 AND m.HomeScore IS NOT NULL AND m.AwayScore IS NOT NULL
-                 AND (m.Status = 3 OR p.MatchTime <= DATEADD(minute, -150, SYSDATETIME()))",
+                 AND h.HomeScore IS NOT NULL AND h.AwayScore IS NOT NULL
+                 AND NOT EXISTS (
+                        SELECT 1
+                          FROM dbo.FbBdSpfPick x
+                         WHERE x.MatchId = p.MatchId
+                           AND x.Kind = p.Kind
+                           AND x.Hit IS NOT NULL
+                           AND x.PickId <> p.PickId)",
             new { lookback }, cancellationToken: ct))).ToList();
         if (pending.Count == 0) return 0;
 
@@ -190,6 +201,9 @@ public sealed class BdSpfPickRepository
         var settled = 0;
         foreach (var r in pending)
         {
+            // 再走纯函数准入（与 SQL 条件对齐；单测锁的是这里的语义）。
+            if (!BdSpfSettleEligibility.CanSettle(r.HomeScore, r.AwayScore, sameMatchKindAlreadySettled: false))
+                continue;
             var side = !string.IsNullOrEmpty(r.HandicapSide) ? r.HandicapSide![0] : r.Side[0];
             var hit = BdSpfSettlement.Judge(side, r.HomeScore, r.AwayScore, r.Handicap);
             settled += await conn.ExecuteAsync(new CommandDefinition(
@@ -208,17 +222,29 @@ public sealed class BdSpfPickRepository
     }
 
     /// <summary>
-    /// 北单战绩（近 N 天，按 steady / reverse 分组）。
-    ///
-    /// ★ 口径：分母只算**已结算**注数（Hit 非空）。
-    /// ★ 两栏（2026-11-10 加）：
-    ///   · <c>Roi</c> = 命中注**推荐时点 SP** 合计 ÷ 注数。实购终版 SP 与它常有 10~46% 差距，
-    ///     只能看方向，不能当账本（场16 让胜 2.91→实购 4.25、场36 让负 2.07→3.74）。
-    ///   · <c>RoiFinal</c> = 命中注**开奖 SP**（FbBdHistory.ResultSp）合计 ÷ 注数。
-    ///     北单按 SP 派奖，这是**真实赔付**，跟单能不能赚只看这一栏。
-    ///     只有命中的注有开奖 SP（没开出的选项没有 SP），未命中赔付本来就是 0，
-    ///     分母仍是全部已结算注数，所以这个回报是精确值而非估计值。
+    /// 双概率已结算样本实时统计（模型概率+市场概率均非空且已结算）。
+    /// 只读展示；不会改 <see cref="BdTicketAcceptance.Current"/>，更不会打开出票开关。
     /// </summary>
+    public async Task<BdDualProbLiveStats> GetDualProbLiveStatsAsync(CancellationToken ct = default)
+    {
+        await using var conn = await _factory.OpenAsync(ct);
+        var row = await conn.QuerySingleAsync<DualProbLiveRow>(new CommandDefinition(
+            @"SELECT COUNT(*) AS DualProbSettledSamples,
+                     SUM(CASE WHEN Hit = 1 THEN 1 ELSE 0 END) AS Hits,
+                     SUM(CASE WHEN Hit = 1 AND FinalOdds IS NOT NULL THEN 1 ELSE 0 END) AS HitsWithOpeningSp
+                FROM dbo.FbBdSpfPick
+               WHERE Hit IS NOT NULL
+                 AND HandicapModelProb IS NOT NULL
+                 AND HandicapMarketProb IS NOT NULL",
+            cancellationToken: ct));
+        return new BdDualProbLiveStats
+        {
+            DualProbSettledSamples = row.DualProbSettledSamples,
+            Hits = row.Hits,
+            HitsWithOpeningSp = row.HitsWithOpeningSp
+        };
+    }
+
     public async Task<BdSpfRecord> GetRecordAsync(int days = 30, CancellationToken ct = default)
     {
         var n = Math.Clamp(days, 1, 365);
@@ -290,6 +316,13 @@ public sealed class BdSpfPickRepository
         return record;
     }
 
+
+    private sealed class DualProbLiveRow
+    {
+        public int DualProbSettledSamples { get; set; }
+        public int Hits { get; set; }
+        public int HitsWithOpeningSp { get; set; }
+    }
     private sealed class PendingRow
     {
         public long PickId { get; set; }
