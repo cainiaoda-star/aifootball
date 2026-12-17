@@ -1399,17 +1399,21 @@ public sealed class JobScheduler
                 break;
             }
 
-            // 北单开奖补采（2026-11-10 加）。
+            // 北单开奖补采（2026-11-10 加；2026-12-17 提频）。
             //
             // 为什么必须有这条：开奖 SP 是北单唯一真实的赔付价，而它只能从「开奖页」按**期号**抓。
             // 在此之前只有手动 `bdback` CLI 会去抓，最后一次是 11-05（期 26107），
             // 于是 11-06 之后的 45 注北单全部拿不到开奖 SP —— 终版价口径有一半是空的。
-            // 自动补采把这个缺口焊死：每天跑一次，只抓「库里没有的期」和「还没开完奖的期」。
+            // 自动补采把这个缺口焊死：只抓「库里没有的期」和「还没开完奖的期」。
+            //
+            // 开发默认 Cron（jobs.json）：`25 1,5,9,13,17,21 * * *`（每 4 小时 :25），
+            // 兼顾赛前欧赔刷新与凌晨完场后的比分/SP 补抓。单次仍限 MaxFetchPerRun=6、期间隔 1.5s。
+            // MERGE 幂等；COALESCE 防止把已有 ResultSp/比分盖回 NULL（见 BdHistoryRepository）。
             //
             // 期号 = 两位年 + 两位月 + 期序（26091 = 2026 年 9 月第 1 期）。所以只扫本月和上月。
             //
-            // done 口径（2026-12-14）：见 BdHistoryExpectCompletion —— 稳健截止已过一天，
-            // 且 ResultSp 基本齐全；缺 SP / 异常超远 EndTime 不再误标 done、也不再永久占额度。
+            // done 口径（2026-12-14/17）：见 BdHistoryExpectCompletion —— 稳健截止、短期宽限期、
+            // ≤5% 终结保护；缺 SP / 异常超远 EndTime 不再误标 done、也不再永久占额度。
             case "bd-history":
             {
                 if (_bdHistory is null || _cards is null)

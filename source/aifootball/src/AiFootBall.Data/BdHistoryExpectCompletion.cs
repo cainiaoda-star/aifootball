@@ -7,6 +7,11 @@ namespace AiFootBall.Data;
 /// （例如 26117）误标为 done 永远不重抓；也会被一笔异常超远 EndTime
 /// （例如 26121 → 2027）卡住，既不算 done 又占满每轮 6 期额度。
 /// </para>
+/// <para>
+/// 2026-12-17：增加短期补采宽限期 —— 稳健截止后 <see cref="ShortGapGraceDays"/> 天内，
+/// 只要仍有任意场 <c>ResultSp IS NULL</c>，即使空 SP 比例 ≤ 5% 也不判收完，避免少量缺 SP
+/// （如 26124 的 3/277）在次日就被永久漏补。超过宽限期后再用 ≤5% 终结保护收尾。
+/// </para>
 /// </summary>
 public static class BdHistoryExpectCompletion
 {
@@ -18,8 +23,16 @@ public static class BdHistoryExpectCompletion
 
     /// <summary>
     /// ResultSp 空行占比上限。超过则即使截止已过也不算收完（允许少量延期/取消场）。
+    /// 宽限期过后才启用此终结保护。
     /// </summary>
     public const double MaxNullSpRatio = 0.05;
+
+    /// <summary>
+    /// 短期补采宽限期（天）。稳健截止后此窗口内，只要还有空 ResultSp 就不判收完。
+    /// 取 3–7 天建议区间的中位 5 天：给 500 开奖页晚出 SP 的场次留补抓窗口，
+    /// 又不对很久以前的延期/取消场无限重抓。
+    /// </summary>
+    public const int ShortGapGraceDays = 5;
 
     /// <summary>一期补采完成所需的汇总输入（由仓储 SQL 聚出）。</summary>
     public readonly record struct Input(
@@ -64,9 +77,12 @@ public static class BdHistoryExpectCompletion
         if (input.RobustMaxEnd is not DateTime robustMax) return false;
         // 稳健截止仍落在「昨天及以后」：在售或刚截止，下次还要抓。
         if (robustMax >= now.AddDays(-1)) return false;
-        // 已完场却无开奖 SP：必须重抓。
+        // 已完场却无开奖 SP：必须重抓（不依赖宽限期）。
         if (input.ScoredMissingSp > 0) return false;
-        // ResultSp 大面积为空（常见于只采到赛前盘、开奖后从未重抓）：不算收完。
+        // 短期宽限：仍有空 SP 且稳健截止未超过 ShortGapGraceDays → 继续补采。
+        if (input.NullSp > 0 && robustMax >= now.AddDays(-ShortGapGraceDays))
+            return false;
+        // 宽限期后：空 SP 大面积（>5%）仍不算收完；≤5% 允许少量延期/取消终结。
         if (input.NullSp > input.Cnt * MaxNullSpRatio) return false;
         return true;
     }

@@ -132,6 +132,8 @@ public sealed class FinalPriceRepository
         // 拿它算回报是精确的：未命中赔付 0，不缺分子。
         // ResultCode 用 FbBdHistory 自己的（那是按北单让球数算出来的结果），
         // 与台账的 HandicapSide 同一套编码（3 让胜 / 1 让平 / 0 让负）。
+        // 只写 FinalOdds IS NULL：ResultSp 后补时下次运行可幂等回填；已有价永不覆盖。
+        // 判定口径与 FinalPriceMath.ShouldFillBdFinalOdds 对齐（无库单测锁死）。
         var bd = await conn.ExecuteAsync(new CommandDefinition(
             @"UPDATE p
                  SET FinalOdds = x.ResultSp, FinalAt = x.CapturedAt, FinalSource = @src

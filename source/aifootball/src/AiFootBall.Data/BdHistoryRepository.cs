@@ -10,16 +10,29 @@ public sealed class BdHistoryRepository
 
     public BdHistoryRepository(SqlConnectionFactory factory) => _factory = factory;
 
-    public async Task<int> UpsertAsync(IReadOnlyList<BdHistoryRow> rows, CancellationToken ct = default)
-    {
-        if (rows.Count == 0) return 0;
-        const string sql = @"
+    /// <summary>
+    /// MERGE 幂等写入。一天多次 bd-history 安全：键 (Expect, MatchNo) 不重复插行。
+    /// 比分 / ResultCode / ResultSp / 欧赔：入参为 NULL 时用 COALESCE 保留库内已有非空值，
+    /// 避免页面临时缺字段把已开奖 SP 或比分盖回 NULL。
+    /// </summary>
+    public const string UpsertMergeSql = @"
 MERGE dbo.FbBdHistory AS t
 USING (SELECT @Expect AS Expect, @MatchNo AS MatchNo) AS s ON t.Expect = s.Expect AND t.MatchNo = s.MatchNo
 WHEN MATCHED THEN UPDATE SET
-    MatchId = @MatchId, LeagueName = @LeagueName, EndTime = @EndTime, HomeTeam = @HomeTeam, AwayTeam = @AwayTeam,
-    Handicap = @Handicap, AvgHome = @AvgHome, AvgDraw = @AvgDraw, AvgAway = @AvgAway, AsianHand = @AsianHand,
-    HomeScore = @HomeScore, AwayScore = @AwayScore, ResultCode = @ResultCode, ResultSp = @ResultSp,
+    MatchId = COALESCE(@MatchId, t.MatchId),
+    LeagueName = COALESCE(@LeagueName, t.LeagueName),
+    EndTime = COALESCE(@EndTime, t.EndTime),
+    HomeTeam = COALESCE(@HomeTeam, t.HomeTeam),
+    AwayTeam = COALESCE(@AwayTeam, t.AwayTeam),
+    Handicap = COALESCE(@Handicap, t.Handicap),
+    AvgHome = COALESCE(@AvgHome, t.AvgHome),
+    AvgDraw = COALESCE(@AvgDraw, t.AvgDraw),
+    AvgAway = COALESCE(@AvgAway, t.AvgAway),
+    AsianHand = COALESCE(@AsianHand, t.AsianHand),
+    HomeScore = COALESCE(@HomeScore, t.HomeScore),
+    AwayScore = COALESCE(@AwayScore, t.AwayScore),
+    ResultCode = COALESCE(@ResultCode, t.ResultCode),
+    ResultSp = COALESCE(@ResultSp, t.ResultSp),
     CapturedAt = SYSDATETIME()
 WHEN NOT MATCHED THEN INSERT
     (Expect, MatchNo, MatchId, LeagueName, EndTime, HomeTeam, AwayTeam, Handicap, AvgHome, AvgDraw, AvgAway,
@@ -27,9 +40,13 @@ WHEN NOT MATCHED THEN INSERT
     VALUES (@Expect, @MatchNo, @MatchId, @LeagueName, @EndTime, @HomeTeam, @AwayTeam, @Handicap, @AvgHome, @AvgDraw,
             @AvgAway, @AsianHand, @HomeScore, @AwayScore, @ResultCode, @ResultSp);";
 
+    public async Task<int> UpsertAsync(IReadOnlyList<BdHistoryRow> rows, CancellationToken ct = default)
+    {
+        if (rows.Count == 0) return 0;
+
         await using var conn = await _factory.OpenAsync(ct);
         await using var tx = await conn.BeginTransactionAsync(ct);
-        var n = await conn.ExecuteAsync(new CommandDefinition(sql, rows, tx, cancellationToken: ct));
+        var n = await conn.ExecuteAsync(new CommandDefinition(UpsertMergeSql, rows, tx, cancellationToken: ct));
         await tx.CommitAsync(ct);
         return n;
     }

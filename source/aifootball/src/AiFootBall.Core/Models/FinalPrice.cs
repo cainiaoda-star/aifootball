@@ -65,4 +65,15 @@ public static class FinalPriceMath
     /// <summary>这个回报能不能当账本引用（覆盖率够 + 有命中注）。</summary>
     public static bool Trustworthy(int hits, int finalHits)
         => hits > 0 && HitCoverage(hits, finalHits) >= MinHitCoverage;
+
+    /// <summary>
+    /// 北单 FinalOdds 是否应被 finalize-prices 回填（纯判定，与 FinalPriceRepository SQL 对齐）：
+    /// 仅命中注、仅 FinalOdds 仍为空、且有可用 ResultSp。未命中不填（赔付 0，不缺分子）；
+    /// 已有 FinalOdds 不覆盖（幂等）。
+    /// </summary>
+    public static bool ShouldFillBdFinalOdds(bool? hit, decimal? existingFinalOdds, decimal? resultSp)
+        => hit == true
+           && existingFinalOdds is null
+           && resultSp is decimal sp
+           && sp > 1m;
 }

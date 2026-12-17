@@ -239,7 +239,7 @@
                               },
                               {
                                   "Name": "bd-history",
-                                  "Cron": "25 5 * * *",
+                                  "Cron": "25 1,5,9,13,17,21 * * *",
                                   "Type": "bd-history",
                                   "Enabled": false
                               }

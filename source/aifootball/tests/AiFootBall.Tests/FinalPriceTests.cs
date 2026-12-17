@@ -83,4 +83,29 @@ public class FinalPriceTests
         Assert.True(FinalPriceMath.Trustworthy(hits, finalHits));
         Assert.Equal(0.95m, FinalPriceMath.Roi(10, 9.5m));
     }
+
+    [Fact]
+    public void BdFill_Only_Hit_With_Null_FinalOdds_And_ResultSp()
+    {
+        Assert.True(FinalPriceMath.ShouldFillBdFinalOdds(true, null, 2.40m));
+        Assert.False(FinalPriceMath.ShouldFillBdFinalOdds(false, null, 2.40m));
+        Assert.False(FinalPriceMath.ShouldFillBdFinalOdds(null, null, 2.40m));
+        Assert.False(FinalPriceMath.ShouldFillBdFinalOdds(true, null, null));
+        Assert.False(FinalPriceMath.ShouldFillBdFinalOdds(true, null, 1.0m));
+    }
+
+    [Fact]
+    public void BdFill_Idempotent_Does_Not_Overwrite_Existing_FinalOdds()
+    {
+        Assert.False(FinalPriceMath.ShouldFillBdFinalOdds(true, 2.10m, 2.40m));
+        Assert.False(FinalPriceMath.ShouldFillBdFinalOdds(true, 2.40m, 2.40m));
+    }
+
+    [Fact]
+    public void BdFill_After_ResultSp_Arrives_Can_Fill_Once()
+    {
+        // ResultSp 后补：先前 FinalOdds 为空 → 下次 finalize-prices 可回填
+        Assert.False(FinalPriceMath.ShouldFillBdFinalOdds(true, null, null));
+        Assert.True(FinalPriceMath.ShouldFillBdFinalOdds(true, null, 3.15m));
+    }
 }
