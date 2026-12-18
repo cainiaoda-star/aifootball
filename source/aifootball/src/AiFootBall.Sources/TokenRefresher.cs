@@ -361,7 +361,7 @@ public static class TokenRefresher
                     return first.Trim();
             }
         }
-        catch { /* 忽略，走兜底 */ }
+        catch (Exception ex) { CollectExceptionLog.Warn("TokenRefresher/resolve-node", ex); }
 
         foreach (var candidate in new[]
                  {

@@ -114,10 +114,10 @@ public static class BdDualProbAcceptanceEval
         public int FinalOddsVsResultSpMismatch { get; init; }
         public decimal HitRatePct { get; init; }
         public decimal RoiFinal { get; init; }
-        /// <summary>毛 RoiFinal × 65%；判定仍用 RoiFinal，本字段仅展示（口径待用户确认）。</summary>
+        /// <summary>毛 RoiFinal × 65%；正期望判定用本字段（2026-12-18 用户授权净口径）。</summary>
         public decimal NetRoiFinal { get; init; }
         public decimal? AvgPxSp { get; init; }
-        /// <summary>avg(p×SP) × 65%；判定仍用 AvgPxSp。</summary>
+        /// <summary>avg(p×SP) × 65%；正期望判定用本字段。</summary>
         public decimal? NetEv { get; init; }
         public int AvgPxSpN { get; init; }
         public decimal EdgeMean { get; init; }
@@ -137,6 +137,10 @@ public static class BdDualProbAcceptanceEval
         public bool SampleGe200 { get; init; }
         public bool RoiFinalGt1 { get; init; }
         public bool AvgPxSpGt1 { get; init; }
+        public bool NetRoiFinalGt1 { get; init; }
+        public bool NetEvGt1 { get; init; }
+        public string JudgmentBasisNote { get; init; } =
+            "正期望判定口径：NetRoiFinal 与 NetEv（×65% 北单返奖率），2026-12-18 用户授权。";
         public int SuggestedMinPerBucketValue { get; init; } = BdDualProbAcceptanceEval.SuggestedMinPerBucket;
         public string SuggestedMinPerBucketNote { get; init; } =
             "SuggestedMinPerBucket 默认 20 为实现建议，未由用户确认为正式门槛。";
@@ -300,8 +304,10 @@ public static class BdDualProbAcceptanceEval
         var sampleGe200 = n >= BdTicketAcceptance.MinDualProbSettledSamples;
         var roiGt1 = roi > 1m;
         var avgGt1 = avgPx is > 1m;
+        var netRoiGt1 = netRoiFinal > 1m;
+        var netEvGt1 = netEv is > 1m;
         var (posVerdict, posDetail) = JudgePositiveExpectation(
-            sampleGe200, coverageMeets, coverageRatio, coveragePct, roiGt1, avgGt1, roi, avgPx);
+            sampleGe200, coverageMeets, coverageRatio, coveragePct, netRoiGt1, netEvGt1, netRoiFinal, netEv);
 
         return new Summary
         {
@@ -340,6 +346,8 @@ public static class BdDualProbAcceptanceEval
             SampleGe200 = sampleGe200,
             RoiFinalGt1 = roiGt1,
             AvgPxSpGt1 = avgGt1,
+            NetRoiFinalGt1 = netRoiGt1,
+            NetEvGt1 = netEvGt1,
             SuggestedMinPerBucketValue = minBucket,
             DeclaresAcceptancePass = false,
             DeclaresPositiveExpectationProven = null
@@ -379,27 +387,27 @@ public static class BdDualProbAcceptanceEval
 
     /// <summary>
     /// 正期望判定顺序：样本&lt;200 → 无法判定；覆盖率不足 → 无法判定（覆盖率不足）；
-    /// RoiFinal/avg 未同时 &gt;1 → 未证明；四项都够 → 证明正期望。
+    /// NetRoiFinal/NetEv 未同时 &gt;1 → 未证明；四项都够 → 证明正期望（净口径 ×65%）。
     /// </summary>
     public static (string Verdict, string Detail) JudgePositiveExpectation(
         bool sampleGe200,
         bool coverageMeets,
         decimal coverageRatio,
         decimal coveragePctDisplay,
-        bool roiGt1,
-        bool avgPxGt1,
-        decimal roi,
-        decimal? avgPx)
+        bool netRoiGt1,
+        bool netEvGt1,
+        decimal netRoi,
+        decimal? netEv)
     {
         var detail =
-            $"样本>=200={sampleGe200}; 覆盖率比值={coverageRatio}（展示 {coveragePctDisplay}%）；阈值={MinPaySpCoverage}（95%）；覆盖够={coverageMeets}; RoiFinal={roi} (>1={roiGt1}); avg(p×SP)={avgPx} (>1={avgPxGt1})";
+            $"样本>=200={sampleGe200}; 覆盖率比值={coverageRatio}（展示 {coveragePctDisplay}%）；阈值={MinPaySpCoverage}（95%）；覆盖够={coverageMeets}; NetRoiFinal={netRoi} (>1={netRoiGt1}); NetEv={netEv} (>1={netEvGt1})";
         if (!sampleGe200)
             return (PosExpInconclusiveSample, detail + "；样本不足 → 无法判定。");
         // 覆盖率检查在 ROI/avg 之前：覆盖不足时不论观测 ROI 高低均无法判定
         if (!coverageMeets)
             return (PosExpInconclusiveCoverage, detail + "；覆盖率不足 → 无法判定。");
-        if (!roiGt1 || !avgPxGt1)
-            return (PosExpNotProven, detail + "；RoiFinal 或 avg(p×SP) 未同时 >1 → 未证明。");
+        if (!netRoiGt1 || !netEvGt1)
+            return (PosExpNotProven, detail + "；NetRoiFinal 或 NetEv 未同时 >1 → 未证明。");
         return (PosExpProven, detail);
     }
 

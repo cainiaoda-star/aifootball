@@ -260,7 +260,7 @@ public sealed class RecommendationService
         try { snap = await _hit.GetSnapshotAsync(ct); }
         catch (OperationCanceledException) { throw; }
         catch (MaintenanceUnavailableException) { throw; }
-        catch { snap = HitProbabilityService.Snapshot.Empty; }
+            catch (Exception ex) { CollectExceptionLog.Warn("RecommendMilk/snap", ex); snap = HitProbabilityService.Snapshot.Empty; }
         AfterMilkSnapshotCaptured?.Invoke();
 
         // 亚盘初/终盘只用于诱盘告警（亚盘不当方向用，它的历史方向命中率 47.7%）。
@@ -268,7 +268,7 @@ public sealed class RecommendationService
         Dictionary<long, (decimal? Open, decimal? Close)> asian;
         try { asian = await _repo.GetAsianMoveAsync(fids, ct, MarketTtlHours); }
         catch (OperationCanceledException) { throw; }
-        catch { asian = new(); }
+        catch (Exception ex) { CollectExceptionLog.Warn("RecommendMilk/asian", ex); asian = new(); }
 
         // 净胜球诊断（每 2 分钟刷新）：临场转向信号，主胜方向注 + 转向客队 → 撤注。
         // 取不到就整批跳过，别让一个可选字段把整张榜拖死。
@@ -284,14 +284,14 @@ public sealed class RecommendationService
                 }
         }
         catch (OperationCanceledException) { throw; }
-        catch { scoreDiags = new(); }
+        catch (Exception ex) { CollectExceptionLog.Warn("RecommendMilk/scoreDiags", ex); scoreDiags = new(); }
 
         // 主胜「开盘→临场」水位（2026-11-07，技能11升水否决）：升水≥12% 撤主胜方向注。
         // 取不到就算了，别让一个可选字段把整张榜拖死。
         Dictionary<long, (decimal? Open, decimal? Curr)> spfWater;
         try { spfWater = _oddsCapture is not null ? await _oddsCapture.GetSpfWaterAsync(fids, ct) : new(); }
         catch (OperationCanceledException) { throw; }
-        catch { spfWater = new(); }
+        catch (Exception ex) { CollectExceptionLog.Warn("RecommendMilk/spfWater", ex); spfWater = new(); }
 
         // 俱乐部画像（2026-11-07）：热门方历史反转倾向，高反转队反向档提级、碾压队抑制反向。
         // 取不到就算了，别让一个可选字段把整张榜拖死。
@@ -304,14 +304,14 @@ public sealed class RecommendationService
                 : new();
         }
         catch (OperationCanceledException) { throw; }
-        catch { teamProfiles = new(); }
+        catch (Exception ex) { CollectExceptionLog.Warn("RecommendMilk/teamProfiles", ex); teamProfiles = new(); }
 
         // 竞彩/必发定价背离（2026-11-08，曼城复盘落地）：竞彩客胜被单边砸价而必发不认 → 客胜方向注撤。
         // 回测见 PriceDivergence。取不到就算了，不能让一个可选信号把整张榜拖死。
         Dictionary<long, PriceDivergence.PriceSpan> priceSpans;
         try { priceSpans = _oddsCapture is not null ? await _oddsCapture.GetPriceSpanAsync(fids, ct) : new(); }
         catch (OperationCanceledException) { throw; }
-        catch { priceSpans = new(); }
+        catch (Exception ex) { CollectExceptionLog.Warn("RecommendMilk/priceSpans", ex); priceSpans = new(); }
 
         // 体能/状态（2026-11-08，曼城复盘）：休息小时数、上一场是否欧战、最近三场胜负。
         // 只用于标注 FatigueTag，不参与概率——回测说「累了的强队会输」是反的（见 TeamForm）。
@@ -333,7 +333,7 @@ public sealed class RecommendationService
                 : await _oddsCapture.GetTeamFormAsync(formNames, DateTime.Now, ct);
         }
         catch (OperationCanceledException) { throw; }
-        catch { teamForms = new(); }
+        catch (Exception ex) { CollectExceptionLog.Warn("RecommendMilk/teamForms", ex); teamForms = new(); }
 
         var built = MilkPickEngine.BuildDetailed(
             recs, odds, snap.Scores, asian, scoreDiags, spfWater, teamProfiles, priceSpans, teamForms, perMatch);
@@ -447,7 +447,7 @@ public sealed class RecommendationService
             try { hitSnap = await _hit.GetSnapshotAsync(ct); }
             catch (OperationCanceledException) { throw; }
             catch (MaintenanceUnavailableException) { throw; }
-            catch { /* 模型拟合失败时仍给出推荐，只是没有预计命中率 */ }
+            catch (Exception ex) { CollectExceptionLog.Warn("ScoreAsync/hitSnap", ex); }
         }
 
         // 胜负彩等板块 MatchTime 可能缺失（页面未直接给），从 FbMatch 关联补齐
@@ -472,7 +472,7 @@ public sealed class RecommendationService
         {
             try { bdHistoryPrior = await GetBdHistoryPriorAsync(ct); }
             catch (OperationCanceledException) { throw; }
-            catch { /* 历史先验失败时退回纯欧赔反推，不阻塞推荐 */ }
+            catch (Exception ex) { CollectExceptionLog.Warn("ScoreAsync/bdHistoryPrior", ex); }
         }
 
         // 生产不注入 Clock，开赛和在售仍分别用本机时间与北京时间。
@@ -649,9 +649,10 @@ public sealed class RecommendationService
                 if (map.Count > 0) { _bdSp = map; _bdSpAt = DateTime.Now; }
             }
             catch (OperationCanceledException) { throw; }
-            catch
+            catch (Exception ex)
             {
                 LastBdSpFetchFailed = true;
+                CollectExceptionLog.Warn("BdSpAsync", ex);
             }
             return _bdSp;
         }
@@ -1433,18 +1434,18 @@ public sealed class RecommendationService
         Dictionary<long, (decimal? PnlIdxHome, decimal? PnlIdxAway)> exPnl;
         try { exPnl = await _repo.GetExchangePnlAsync(matchIds, ct); }
         catch (OperationCanceledException) { throw; }
-        catch { exPnl = new(); }
+        catch (Exception ex) { CollectExceptionLog.Warn("RecommendMilk/exPnl", ex); exPnl = new(); }
         Dictionary<long, (decimal? Home, decimal? Draw, decimal? Away)> exRatio;
         try { exRatio = await _repo.GetExchangeRatioAsync(matchIds, ct); }
         catch (OperationCanceledException) { throw; }
-        catch { exRatio = new(); }
+        catch (Exception ex) { CollectExceptionLog.Warn("RecommendMilk/exRatio", ex); exRatio = new(); }
 
         // 定价背离（2026-11-08）：让告警和选注共用同一个判据（PriceDivergence），
         // 而不是各写一套——上一轮的教训就是「告警在喊、选注不动」，两模块零联动。
         Dictionary<long, PriceDivergence.PriceSpan> priceSpans;
         try { priceSpans = await _oddsCapture.GetPriceSpanAsync(matchIds, ct); }
         catch (OperationCanceledException) { throw; }
-        catch { priceSpans = new(); }
+        catch (Exception ex) { CollectExceptionLog.Warn("RecommendMilk/turnGuardPriceSpans", ex); priceSpans = new(); }
 
         var alerts = result;
         foreach (var p in open)
@@ -2078,14 +2079,14 @@ public sealed class RecommendationService
         {
             try { games = await _repo.GetRecentTeamGamesAsync(unresolved, ct: ct); }
             catch (OperationCanceledException) { throw; }
-            catch { games = new(StringComparer.Ordinal); }   // 查不到 → 全部按「无法证明」处理
+            catch (Exception ex) { CollectExceptionLog.Warn("RecommendMilk/recentTeamGames", ex); games = new(StringComparer.Ordinal); }
 
             // 第二条查询（2026-11-14 第十一轮加，第十二轮起**只作诊断**）：
             // 查到相近写法就能把「这是队名解析缺陷」说清楚；查不到也不放行，
             // 因为「附近没有相似写法」证明不了「这支队是新的」。查不到 → 空字典 → 报「探查未完成」。
             try { variants = await _repo.GetTeamNameVariantsAsync(unresolved, ct: ct); }
             catch (OperationCanceledException) { throw; }
-            catch { variants = new(StringComparer.Ordinal); }
+            catch (Exception ex) { CollectExceptionLog.Warn("RecommendMilk/teamNameVariants", ex); variants = new(StringComparer.Ordinal); }
         }
         var gamesSnapshot = games;
         var variantsSnapshot = variants;

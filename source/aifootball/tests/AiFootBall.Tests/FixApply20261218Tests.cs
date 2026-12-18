@@ -71,13 +71,61 @@ public sealed class BdDualProbNetFieldTests
     {
         var rows = Enumerable.Range(0, 200).Select(i => new BdDualProbAcceptanceEval.BetRow(
             i, DateTime.Today, "steady", i, "m", "h", "a", '3', '3', -1m,
-            60m, 50m, true, 2.0m, 2.0m, 2.0m, 2.0m, "FinalOdds")).ToList();
+            80m, 50m, true, 2.0m, 2.0m, 2.0m, 2.0m, "FinalOdds")).ToList();
         var s = BdDualProbAcceptanceEval.Evaluate(rows);
         Assert.True(s.NetRoiFinal > 0);
         Assert.True(s.NetEv > 0);
+        Assert.True(s.NetRoiFinalGt1);
+        Assert.True(s.NetEvGt1);
         Assert.Equal(s.PositiveExpectationVerdict,
             BdDualProbAcceptanceEval.JudgePositiveExpectation(
                 s.SampleGe200, s.CoverageMeetsThreshold, s.FinalSpCoverageRatio,
-                s.FinalSpCoveragePct, s.RoiFinalGt1, s.AvgPxSpGt1, s.RoiFinal, s.AvgPxSp).Verdict);
+                s.FinalSpCoveragePct, s.NetRoiFinalGt1, s.NetEvGt1, s.NetRoiFinal, s.NetEv).Verdict);
+    }
+
+    [Fact]
+    public void NetJudgment_Gross_Above_One_But_Net_Below_Is_Not_Proven()
+    {
+        var rows = Enumerable.Range(1, 200).Select(i => new BdDualProbAcceptanceEval.BetRow(
+            i, DateTime.Today, "steady", i, "m", "h", "a", '3', '3', -1m,
+            50m, 40m, true, 1.5m, 1.5m, 1.5m, 1.5m, "FinalOdds")).ToList();
+        var s = BdDualProbAcceptanceEval.Evaluate(rows);
+        Assert.True(s.RoiFinalGt1);
+        Assert.False(s.NetRoiFinalGt1);
+        Assert.Equal(BdDualProbAcceptanceEval.PosExpNotProven, s.PositiveExpectationVerdict);
+    }
+}
+
+public sealed class PersistenceSemanticsTests
+{
+    [Fact]
+    public void Recommendation_Delete_Protects_Started_Matches()
+    {
+        Assert.Contains("MatchTime > SYSDATETIME()", RecommendationPersistenceSql.DeleteRecommendationsByBoardDate);
+        Assert.Contains("MatchTime > SYSDATETIME()", RecommendationPersistenceSql.DeleteVetoesByBoardDate);
+    }
+
+    [Fact]
+    public void BdSpfPick_Delete_And_Insert_Guard_Clauses()
+    {
+        Assert.Contains("MatchTime > SYSDATETIME()", BdSpfPickPersistenceSql.DeleteUnsettledByPickDate);
+        Assert.Contains("NOT EXISTS", BdSpfPickPersistenceSql.InsertPickIfNotExists);
+    }
+}
+
+public sealed class BdSpfPickRuleFilterTests
+{
+    [Fact]
+    public void Deep_No_Total_Flags_Bd_Pick()
+    {
+        var rec = new MatchRecommendation { Handicap = -2m, TotalLine = null };
+        RecommendationSelection.ApplyBdHandicap(rec, 2m, 3m, 3m, null, 2m, 3m, 3m, null);
+        Assert.True(RecommendationSelection.IsBdDeepWithoutTotal(rec));
+    }
+
+    [Fact]
+    public void Extreme_Hot_Ratio_Uses_Scoring_Constant()
+    {
+        Assert.Equal(75m, RecommendationScoring.ExtremeHotRatio);
     }
 }

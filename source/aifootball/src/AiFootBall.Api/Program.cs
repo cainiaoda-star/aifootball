@@ -1032,12 +1032,13 @@ if (isolate)
 }
 
 app.MapGet("/api/health", async (
+    HttpContext http,
     JobScheduler scheduler,
-    [Microsoft.AspNetCore.Mvc.FromServices] JobsOptions jobs,
     IWebHostEnvironment env,
     SqlConnectionFactory db,
     CancellationToken ct) =>
 {
+    var jobs = http.RequestServices.GetRequiredService<JobsOptions>();
     var tick = scheduler.LastTickAt;
     var seconds = tick == DateTime.MinValue
         ? (double?)null

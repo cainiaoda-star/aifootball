@@ -229,12 +229,12 @@ public class BdDualProbAcceptanceEvalTests
         Assert.True(BdDualProbAcceptanceEval.CoverageMeets(100, 95));
         Assert.False(BdDualProbAcceptanceEval.CoverageMeets(100, 94));
 
-        // 200 注：100 不中 + 95 有 SP + 5 缺 SP；覆盖恰好 95%；SP=3 → Roi>1 avg>1 → 证明
+        // 200 注：100 不中 + 95 有 SP + 5 缺 SP；覆盖恰好 95%；SP=4 → 净 Roi/净 Ev 同时 >1 → 证明
         var rows = new List<BdDualProbAcceptanceEval.BetRow>();
         for (var i = 0; i < 100; i++)
             rows.Add(Bet(1000 + i, 50m, 40m, false, null));
         for (var i = 0; i < 95; i++)
-            rows.Add(Bet(2000 + i, 50m, 40m, true, 3m));
+            rows.Add(Bet(2000 + i, 80m, 40m, true, 4m));
         for (var i = 0; i < 5; i++)
             rows.Add(Bet(3000 + i, 50m, 40m, true, null, resultSp: null));
         var s = BdDualProbAcceptanceEval.Evaluate(rows, suggestedMinPerBucket: 1);
@@ -242,6 +242,8 @@ public class BdDualProbAcceptanceEvalTests
         Assert.Equal(95, s.HitsWithPaySp);
         Assert.Equal(0.95m, s.FinalSpCoverageRatio);
         Assert.True(s.CoverageMeetsThreshold);
+        Assert.True(s.NetRoiFinalGt1);
+        Assert.True(s.NetEvGt1);
         Assert.Equal(BdDualProbAcceptanceEval.PosExpProven, s.PositiveExpectationVerdict);
         Assert.False(s.DeclaresAcceptancePass);
         Assert.Null(s.DeclaresPositiveExpectationProven);
@@ -306,7 +308,7 @@ public class BdDualProbAcceptanceEvalTests
         // 原「阈值未确认」用例：200 全中 SP=3 → 评估层面证明正期望；仍不宣布验收通过
         Assert.True(BdDualProbAcceptanceEval.CoverageThresholdUserConfirmed);
         Assert.Equal(0.95m, BdDualProbAcceptanceEval.MinPaySpCoverage);
-        var rows = Enumerable.Range(1, 200).Select(i => Bet(i, 50m, 40m, true, 3m));
+        var rows = Enumerable.Range(1, 200).Select(i => Bet(i, 80m, 40m, true, 3m));
         var s = BdDualProbAcceptanceEval.Evaluate(rows, suggestedMinPerBucket: 1);
         Assert.True(s.SampleGe200);
         Assert.True(s.CoverageMeetsThreshold);

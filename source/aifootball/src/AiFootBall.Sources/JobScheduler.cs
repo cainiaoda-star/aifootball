@@ -461,7 +461,7 @@ public sealed class JobScheduler
         if (detached.Count > 0)
         {
             try { await Task.WhenAll(detached).WaitAsync(TimeSpan.FromSeconds(15)); }
-            catch { /* 收尾超时就算了，下次启动会重新采。超时本身不是排空成功。 */ }
+            catch (Exception ex) { CollectExceptionLog.Warn("JobScheduler/drain-on-stop", ex); }
         }
     }
 
@@ -1118,7 +1118,7 @@ public sealed class JobScheduler
                         if (!string.IsNullOrEmpty(gap)) gap = "；" + gap;
                     }
                     catch (OperationCanceledException) { throw; }
-                    catch { /* 计数失败不掩盖采集结果 */ }
+                    catch (Exception ex) { CollectExceptionLog.Warn("cards-daily/gapNote", ex); }
                 }
                 result = cards.SyncSuccess
                     ? CollectionResult.Ok(cards.TotalRows, cards.SyncMessage + gap)

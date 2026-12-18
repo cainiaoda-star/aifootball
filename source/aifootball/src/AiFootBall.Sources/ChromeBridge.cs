@@ -109,8 +109,9 @@ public static class ChromeBridge
                 _probedOk = tcp.ConnectAsync("127.0.0.1", CdpPort).Wait(TimeSpan.FromSeconds(2))
                             && tcp.Connected;
             }
-            catch
+            catch (Exception ex)
             {
+                CollectExceptionLog.Warn("ChromeBridge/cdp-probe", ex);
                 _probedOk = false;
             }
             return _probedOk;
@@ -239,8 +240,9 @@ public static class ChromeBridge
             using var doc = JsonDocument.Parse(json);
             return doc.RootElement.TryGetProperty("webSocketDebuggerUrl", out var w) ? w.GetString() : null;
         }
-        catch
+        catch (Exception ex)
         {
+            CollectExceptionLog.Warn("ChromeBridge/json-version", ex);
             return null;
         }
     }
