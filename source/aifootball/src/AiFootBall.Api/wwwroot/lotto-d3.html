@@ -1,0 +1,94 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>福彩3D / 排列三 · 五行组号</title>
+<style>
+  :root{--bg:#0d1117;--panel:#161b22;--line:#272e38;--text:#e6edf3;--dim:#8b949e;--accent:#4c9aff;--green:#3fb950}
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--text);font:14px/1.6 "Segoe UI","Microsoft YaHei",system-ui,sans-serif}
+  header{display:flex;align-items:center;gap:12px;padding:14px 20px;border-bottom:1px solid var(--line);background:var(--panel)}
+  header h1{margin:0;font-size:16px;font-weight:600}
+  header a{margin-left:auto;color:var(--dim);text-decoration:none;font-size:13px;border:1px solid var(--line);padding:6px 12px;border-radius:8px}
+  main{max-width:900px;margin:0 auto;padding:18px 20px 48px}
+  .panel{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:16px 18px;margin-bottom:14px}
+  .row{display:flex;flex-wrap:wrap;gap:12px;align-items:center;margin-bottom:10px}
+  label{color:var(--dim);min-width:72px}
+  input,select{padding:8px 10px;background:#1c232c;border:1px solid var(--line);border-radius:8px;color:var(--text)}
+  button{padding:9px 20px;background:var(--accent);color:#fff;border:none;border-radius:8px;font-weight:600;cursor:pointer}
+  button:disabled{opacity:.5;cursor:not-allowed}
+  pre{background:#1c232c;border:1px solid var(--line);border-radius:8px;padding:12px;overflow:auto;font-size:12px}
+  .ok{color:var(--green)}
+  .err{color:#ff6b6b}
+</style>
+</head>
+<body>
+<header>
+  <h1>五行组号 · 福彩3D / 排列三</h1>
+  <a href="/lotto.html">避热门号选号器</a>
+</header>
+<main>
+  <div class="panel">
+    <div class="row">
+      <label>彩种</label>
+      <select id="code"><option value="fc3d">福彩3D</option><option value="pl3">排列三</option></select>
+      <label>目标期号</label>
+      <input id="issue" placeholder="必填 5～8 位" />
+      <label>开奖日</label>
+      <input id="drawDate" type="date" />
+    </div>
+    <div class="row">
+      <button id="btnPreview">预览日历/研判</button>
+      <button id="btnRun">运行并排程</button>
+    </div>
+    <p class="dim" style="color:var(--dim);font-size:12px;margin:8px 0 0">期号不自动推算；运行会写入推荐、过滤结果与出票草稿（需库已迁移 LottoD3 表）。</p>
+  </div>
+  <div class="panel"><div id="msg"></div><pre id="out">选择彩种并填写期号</pre></div>
+</main>
+<script>
+(function(){
+  var $ = function(id){ return document.getElementById(id); };
+  function today(){ var d=new Date(); return d.toISOString().slice(0,10); }
+  $('drawDate').value = today();
+
+  async function loadPreview(){
+    $('msg').textContent = '';
+    var date = $('drawDate').value;
+    var code = $('code').value;
+    var r = await fetch('/api/lotto/d3/preview?code='+encodeURIComponent(code)+'&date='+encodeURIComponent(date));
+    var j = await r.json();
+    if(!r.ok) throw new Error(j.message||r.statusText);
+    return j;
+  }
+
+  $('btnPreview').onclick = async function(){
+    try{
+      $('btnPreview').disabled = true;
+      var j = await loadPreview();
+      $('out').textContent = JSON.stringify(j, null, 2);
+    }catch(e){ $('msg').innerHTML = '<span class="err">'+e.message+'</span>'; }
+    finally{ $('btnPreview').disabled = false; }
+  };
+
+  $('btnRun').onclick = async function(){
+    var issue = $('issue').value.trim();
+    if(!issue){ $('msg').innerHTML = '<span class="err">请填写目标期号</span>'; return; }
+    try{
+      $('btnRun').disabled = true;
+      $('msg').textContent = '运行中…';
+      var r = await fetch('/api/lotto/d3/run', {
+        method:'POST', headers:{'Content-Type':'application/json'},
+        body: JSON.stringify({ code: $('code').value, targetIssue: issue, recDate: $('drawDate').value })
+      });
+      var j = await r.json();
+      if(!r.ok) throw new Error(j.message||r.statusText);
+      $('msg').innerHTML = '<span class="ok">'+ (j.summary||'完成') +'</span>';
+      $('out').textContent = JSON.stringify(j, null, 2);
+    }catch(e){ $('msg').innerHTML = '<span class="err">'+e.message+'</span>'; }
+    finally{ $('btnRun').disabled = false; }
+  };
+})();
+</script>
+</body>
+</html>

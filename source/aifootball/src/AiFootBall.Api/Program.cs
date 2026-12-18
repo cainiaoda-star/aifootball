@@ -3,6 +3,7 @@ using System.Globalization;
 using System.Text.Json.Serialization;
 using AiFootBall.Api;
 using AiFootBall.Core.Models;
+using AiFootBall.Core.Models.LottoD3;
 using AiFootBall.Core.Models.Candidate;
 using AiFootBall.Core.Options;
 using AiFootBall.Data;
@@ -349,6 +350,47 @@ app.MapGet("/api/lotto/d3/run/{code}/{targetIssue}", async (string code, string 
     code = LottoCodes.Normalize(code);
     var run = await repo.GetRunAsync(code, targetIssue, ct: ct);
     return run is null ? Results.NotFound() : Results.Ok(run);
+});
+
+app.MapGet("/api/lotto/d3/calendar", (DateOnly? date) =>
+{
+    var d = date ?? DateOnly.FromDateTime(DateTime.Now);
+    var cal = LottoD3SolarCalendar.Compute(d);
+    var core = LottoD3CoreResolver.Resolve(cal.DayWuxing1, cal.DayWuxing2, cal.DayWuxing3);
+    return Results.Ok(new { calendar = cal, core });
+});
+
+app.MapGet("/api/lotto/d3/preview", async (string code, DateOnly? date, LotteryRepository lotto, LottoD3Repository d3,
+    LottoD3WuxingPipelineService svc, CancellationToken ct) =>
+{
+    code = LottoCodes.Normalize(code);
+    if (code is not (LottoCodes.Fc3d or LottoCodes.Pl3))
+        return Results.BadRequest(new { message = "仅 fc3d / pl3" });
+    var lt = await lotto.GetLotteryTypeAsync(code, ct);
+    if (lt is null) return Results.BadRequest(new { message = "彩种不存在" });
+    var day = date ?? DateOnly.FromDateTime(DateTime.Now);
+    var hist = await d3.GetRecentDrawExtAsync(lt.LotteryId, 12, ct);
+    var profile = await d3.GetActiveFilterProfileAsync(ct: ct);
+    var plan = svc.PreviewPlan(day,
+        hist.Select(h => h.WuxingArchCode).ToList(),
+        hist.Select(h => h.AdjustModeCode).ToList(),
+        profile);
+    return Results.Ok(new
+    {
+        plan.Calendar,
+        plan.Core,
+        plan.Arch,
+        plan.Mode,
+        formula = new { plan.WxH, plan.WxT, plan.WxU, plan.FormulaRef },
+        candidateCount = plan.Candidates.Count,
+        top = plan.Candidates.Where(c => c.Primary).Take(3)
+    });
+});
+
+app.MapGet("/api/lotto/d3/detail/{runId:long}", async (long runId, LottoD3Repository repo, CancellationToken ct) =>
+{
+    var detail = await repo.GetRunDetailAsync(runId, ct);
+    return detail is null ? Results.NotFound() : Results.Ok(detail);
 });
 
 // 彩种列表
