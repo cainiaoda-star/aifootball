@@ -60,28 +60,53 @@
   function today(){ var d=new Date(); return d.toISOString().slice(0,10); }
   $('drawDate').value = today();
 
-  async function loadPreview(){
+  function requireIssue(){
+    var issue = $('issue').value.trim();
+    if(!issue){
+      $('msg').innerHTML = '<span class="err">请填写目标期号（预览与运行均必填）</span>';
+      $('issue').focus();
+      return null;
+    }
+    if(!/^\d{5,8}$/.test(issue)){
+      $('msg').innerHTML = '<span class="err">目标期号须为 5～8 位数字</span>';
+      $('issue').focus();
+      return null;
+    }
+    return issue;
+  }
+
+  async function readJsonResponse(r){
+    var text = await r.text();
+    if(!text) throw new Error(r.ok ? '响应为空' : (r.status + ' ' + r.statusText));
+    try { return JSON.parse(text); }
+    catch(_){ throw new Error(r.ok ? '响应不是合法 JSON' : (r.status + ' ' + r.statusText)); }
+  }
+
+  async function loadPreview(issue){
     $('msg').textContent = '';
     var date = $('drawDate').value;
     var code = $('code').value;
-    var r = await fetch('/api/lotto/d3/preview?code='+encodeURIComponent(code)+'&date='+encodeURIComponent(date));
-    var j = await r.json();
+    var q = 'code='+encodeURIComponent(code)+'&issue='+encodeURIComponent(issue)+'&date='+encodeURIComponent(date);
+    var r = await fetch('/api/lotto/d3/preview?'+q);
+    var j = await readJsonResponse(r);
     if(!r.ok) throw new Error(j.message||r.statusText);
     return j;
   }
 
   $('btnPreview').onclick = async function(){
+    var issue = requireIssue();
+    if(!issue) return;
     try{
       $('btnPreview').disabled = true;
-      var j = await loadPreview();
+      var j = await loadPreview(issue);
       $('out').textContent = JSON.stringify(j, null, 2);
     }catch(e){ $('msg').innerHTML = '<span class="err">'+e.message+'</span>'; }
     finally{ $('btnPreview').disabled = false; }
   };
 
   $('btnRun').onclick = async function(){
-    var issue = $('issue').value.trim();
-    if(!issue){ $('msg').innerHTML = '<span class="err">请填写目标期号</span>'; return; }
+    var issue = requireIssue();
+    if(!issue) return;
     try{
       $('btnRun').disabled = true;
       $('msg').textContent = '运行中…';
@@ -89,7 +114,7 @@
         method:'POST', headers:{'Content-Type':'application/json'},
         body: JSON.stringify({ code: $('code').value, targetIssue: issue, recDate: $('drawDate').value })
       });
-      var j = await r.json();
+      var j = await readJsonResponse(r);
       if(!r.ok) throw new Error(j.message||r.statusText);
       $('msg').innerHTML = '<span class="ok">'+ (j.summary||'完成') +'</span>';
       $('out').textContent = JSON.stringify(j, null, 2);

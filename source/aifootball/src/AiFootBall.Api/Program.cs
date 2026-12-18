@@ -363,32 +363,52 @@ app.MapGet("/api/lotto/d3/calendar", (DateOnly? date) =>
     return Results.Ok(new { calendar = cal, core });
 });
 
-app.MapGet("/api/lotto/d3/preview", async (string code, DateOnly? date, LotteryRepository lotto, LottoD3Repository d3,
-    LottoD3WuxingPipelineService svc, CancellationToken ct) =>
+app.MapGet("/api/lotto/d3/preview", async (string? code, string? issue, DateOnly? date, LotteryRepository lotto,
+    LottoD3Repository d3, LottoD3WuxingPipelineService svc, CancellationToken ct) =>
 {
-    code = LottoCodes.Normalize(code);
-    if (code is not (LottoCodes.Fc3d or LottoCodes.Pl3))
-        return Results.BadRequest(new { message = "仅 fc3d / pl3" });
-    var lt = await lotto.GetLotteryTypeAsync(code, ct);
-    if (lt is null) return Results.BadRequest(new { message = "彩种不存在" });
-    var day = date ?? DateOnly.FromDateTime(DateTime.Now);
-    var hist = await d3.GetRecentDrawExtAsync(lt.LotteryId, 12, ct);
-    var profile = await d3.GetActiveFilterProfileAsync(ct: ct);
-    var plan = svc.PreviewPlan(day,
-        hist.Select(h => h.WuxingArchCode).ToList(),
-        hist.Select(h => h.AdjustModeCode).ToList(),
-        profile);
-    return Results.Ok(new
+    try
     {
-        plan.Calendar,
-        plan.Core,
-        plan.Arch,
-        plan.Mode,
-        formula = new { plan.WxH, plan.WxT, plan.WxU, plan.FormulaRef },
-        sixPool = plan.SixPool,
-        candidateCount = plan.Candidates.Count,
-        top = plan.Candidates.Where(c => c.Primary).Take(3)
-    });
+        if (string.IsNullOrWhiteSpace(code))
+            return Results.Json(new { ok = false, message = "code 不能为空" }, statusCode: StatusCodes.Status400BadRequest);
+        if (string.IsNullOrWhiteSpace(issue))
+            return Results.Json(new { ok = false, message = "目标期号不能为空" }, statusCode: StatusCodes.Status400BadRequest);
+        var issueNorm = issue.Trim();
+        if (issueNorm.Length is < 5 or > 8 || !issueNorm.All(char.IsDigit))
+            return Results.Json(new { ok = false, message = "目标期号须为 5～8 位数字" },
+                statusCode: StatusCodes.Status400BadRequest);
+
+        code = LottoCodes.Normalize(code);
+        if (code is not (LottoCodes.Fc3d or LottoCodes.Pl3))
+            return Results.Json(new { ok = false, message = "仅 fc3d / pl3" }, statusCode: StatusCodes.Status400BadRequest);
+        var lt = await lotto.GetLotteryTypeAsync(code, ct);
+        if (lt is null)
+            return Results.Json(new { ok = false, message = "彩种不存在" }, statusCode: StatusCodes.Status400BadRequest);
+        var day = date ?? DateOnly.FromDateTime(DateTime.Now);
+        var hist = await d3.GetRecentDrawExtAsync(lt.LotteryId, 12, ct);
+        var profile = await d3.GetActiveFilterProfileAsync(ct: ct);
+        var plan = svc.PreviewPlan(day,
+            hist.Select(h => h.WuxingArchCode).ToList(),
+            hist.Select(h => h.AdjustModeCode).ToList(),
+            profile);
+        return Results.Ok(new
+        {
+            ok = true,
+            issue = issueNorm,
+            code,
+            plan.Calendar,
+            plan.Core,
+            plan.Arch,
+            plan.Mode,
+            formula = new { plan.WxH, plan.WxT, plan.WxU, plan.FormulaRef },
+            sixPool = plan.SixPool,
+            candidateCount = plan.Candidates.Count,
+            top = plan.Candidates.Where(c => c.Primary).Take(3)
+        });
+    }
+    catch (Exception ex)
+    {
+        return Results.Json(new { ok = false, message = ex.Message }, statusCode: StatusCodes.Status500InternalServerError);
+    }
 });
 
 app.MapGet("/api/lotto/d3/candidates/{runId:long}", async (long runId, int? page, int? pageSize,
