@@ -8,15 +8,29 @@ public class LottoD3CalendarTests
     [Fact]
     public void Anchor_day_is_jiazi()
     {
-        var cal = LottoD3SolarCalendar.Compute(new DateOnly(1924, 2, 5));
+        var cal = LottoD3SolarCalendar.Compute(LottoD3SolarCalendar.JiaZiAnchor);
         Assert.Equal('甲', cal.Gan);
         Assert.Equal('子', cal.Zhi);
+    }
+
+    [Theory]
+    [InlineData(2024, 1, 1, '甲', '子')]
+    [InlineData(2026, 12, 17, '乙', '丑')]
+    [InlineData(2026, 12, 18, '丙', '寅')]
+    [InlineData(2026, 12, 19, '丁', '卯')]
+    public void Known_solar_days_match_almanac(int y, int m, int d, char gan, char zhi)
+    {
+        var cal = LottoD3SolarCalendar.Compute(new DateOnly(y, m, d));
+        Assert.Equal(gan, cal.Gan);
+        Assert.Equal(zhi, cal.Zhi);
     }
 
     [Fact]
     public void Three_slots_are_tail_gan_zhi_wuxing()
     {
         var cal = LottoD3SolarCalendar.Compute(new DateOnly(2026, 12, 18));
+        Assert.Equal('丙', cal.Gan);
+        Assert.Equal('寅', cal.Zhi);
         Assert.Equal(LottoD3WuxingMath.DayTailWuxing(18), cal.DayWuxing1);
         Assert.Equal(cal.GanWuxing, cal.DayWuxing2);
         Assert.Equal(cal.ZhiWuxing, cal.DayWuxing3);

@@ -1,9 +1,18 @@
 namespace AiFootBall.Core.Models.LottoD3;
 
-/// <summary>阳历万年历：日干支 + 三五行槽位（无农历闰月，按开奖日阳历）。</summary>
+/// <summary>
+/// 阳历万年历：日干支 + 三五行槽位（无农历闰月，按开奖日阳历）。
+/// <para>
+/// <b>锚点公式</b>：取锚定日 <see cref="JiaZiAnchor"/> 为「甲子」日。
+/// <c>delta = drawDate.DayNumber - JiaZiAnchor.DayNumber</c>（整数天，锚日算第 0 天）；
+/// <c>天干 = Gan[delta mod 10]</c>，<c>地支 = Zhi[delta mod 12]</c>（mod 取非负余数）。
+/// 校验：锚日本身甲子；2024-01-01 甲子；2026-12-18 丙寅。
+/// </para>
+/// </summary>
 public static class LottoD3SolarCalendar
 {
-    private static readonly DateOnly JiaZiAnchor = new(1924, 2, 5);
+    /// <summary>六十甲子循环锚定日（阳历 1924-02-15 = 甲子）。勿用 1924-02-05（与万年历差一旬）。</summary>
+    public static readonly DateOnly JiaZiAnchor = new(1924, 2, 15);
 
     private static readonly char[] Gan = ['甲', '乙', '丙', '丁', '戊', '己', '庚', '辛', '壬', '癸'];
     private static readonly char[] Zhi = ['子', '丑', '寅', '卯', '辰', '巳', '午', '未', '申', '酉', '戌', '亥'];
