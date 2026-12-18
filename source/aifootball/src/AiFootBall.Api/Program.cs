@@ -1033,7 +1033,7 @@ if (isolate)
 
 app.MapGet("/api/health", async (
     JobScheduler scheduler,
-    JobsOptions jobs,
+    [Microsoft.AspNetCore.Mvc.FromServices] JobsOptions jobs,
     IWebHostEnvironment env,
     SqlConnectionFactory db,
     CancellationToken ct) =>
