@@ -45,6 +45,17 @@ public class LottoD3CalendarTests
     }
 
     [Fact]
+    public void Core_resolver_bing_yin_day_20261218_is_fire()
+    {
+        var cal = LottoD3SolarCalendar.Compute(new DateOnly(2026, 12, 18));
+        Assert.Equal('丙', cal.Gan);
+        Assert.Equal('寅', cal.Zhi);
+        var d = LottoD3CoreResolver.Resolve(cal.DayWuxing1, cal.DayWuxing2, cal.DayWuxing3);
+        Assert.Equal('F', d.CoreWuxing);
+        Assert.Contains("相生", d.Reason);
+    }
+
+    [Fact]
     public void History_mode_rotates_after_many_direct()
     {
         var modes = Enumerable.Repeat(LottoD3AdjustModes.DirectCtrl, 4).Cast<string?>().ToList();

@@ -28,11 +28,32 @@ public static class LottoD3CoreResolver
         if (slots.Contains('G') && slots.Contains('M'))
             return new CoreDecision('G', 'M', "金木同现，金克木，取金为核");
 
+        // 干支相生（PDF §四）：如丙寅木生火、火生土地支，核心取天干五行 day2（生出之气的落点）
+        if (ShengChild.TryGetValue(day3, out var shengFromZhi) && shengFromZhi == day2)
+        {
+            var (c, inf) = PickInfluence(slots, day2);
+            return new CoreDecision(c, inf, "干支相生：地支生天干，取天干五行为核心");
+        }
+
+        if (ShengChild.TryGetValue(day2, out var shengFromGan) && shengFromGan == day3)
+        {
+            var (c, inf) = PickInfluence(slots, day2);
+            return new CoreDecision(c, inf, "干支相生：天干生地支，取天干五行为核心");
+        }
+
         // 默认：日尾槽位 day1 + 相生下一位为影响
         var core = day1;
         var influence = slots.FirstOrDefault(x => x != core && KeVictim.GetValueOrDefault(core) == x);
         if (influence == '\0')
             influence = ShengChild.GetValueOrDefault(core, slots[1]);
         return new CoreDecision(core, influence, "三五行默认：日尾为核心，影响元取生克链");
+    }
+
+    private static (char Core, char Influence) PickInfluence(char[] slots, char core)
+    {
+        var influence = slots.FirstOrDefault(x => x != core && KeVictim.GetValueOrDefault(core) == x);
+        if (influence == '\0')
+            influence = ShengChild.GetValueOrDefault(core, slots.First(x => x != core));
+        return (core, influence);
     }
 }
