@@ -53,6 +53,9 @@ builder.Services.AddSingleton(new SqlConnectionFactory(connectionString));
 builder.Services.AddSingleton<LotteryRepository>();
 builder.Services.AddSingleton<LottoRecommendationRepository>();
 builder.Services.AddSingleton<LottoUserTicketRepository>();
+builder.Services.AddSingleton<LottoD3Repository>();
+builder.Services.AddSingleton<LottoD3DrawBackfillService>();
+builder.Services.AddSingleton<LottoD3WuxingPipelineService>();
 builder.Services.AddSingleton<LottoRecommendationService>();
 builder.Services.AddSingleton<FootballRepository>();
 builder.Services.AddSingleton<OddsRepository>();
@@ -321,6 +324,31 @@ app.MapGet("/api/lotto/tickets", async (string? code, int? days, LottoRecommenda
     if (string.IsNullOrWhiteSpace(code) || !LottoCodes.All.Contains(code, StringComparer.OrdinalIgnoreCase))
         return Results.BadRequest(new { message = "code 应为 " + string.Join('/', LottoCodes.All) });
     return Results.Ok(await svc.GetUserTicketsAsync(code, days ?? 30, ct));
+});
+
+// 福彩3D / 排列三 五行组号（P0 最小闭环）
+app.MapPost("/api/lotto/d3/run", async (LottoD3RunRequest? body, LottoD3WuxingPipelineService svc, CancellationToken ct) =>
+{
+    if (body is null || string.IsNullOrWhiteSpace(body.Code))
+        return Results.BadRequest(new { message = "code 不能为空" });
+    try
+    {
+        var result = await svc.RunAndPublishAsync(body.Code, body.TargetIssue ?? "", body.BasedOnIssue,
+            body.RecDate is null ? null : DateOnly.Parse(body.RecDate), ct);
+        return Results.Ok(result);
+    }
+    catch (InvalidOperationException ex)
+    {
+        return Results.BadRequest(new { message = ex.Message });
+    }
+});
+
+app.MapGet("/api/lotto/d3/run/{code}/{targetIssue}", async (string code, string targetIssue, LottoD3Repository repo,
+    CancellationToken ct) =>
+{
+    code = LottoCodes.Normalize(code);
+    var run = await repo.GetRunAsync(code, targetIssue, ct: ct);
+    return run is null ? Results.NotFound() : Results.Ok(run);
 });
 
 // 彩种列表

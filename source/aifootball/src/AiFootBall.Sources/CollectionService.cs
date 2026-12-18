@@ -130,9 +130,11 @@ public sealed class CollectionService
     private readonly OddsRepository _odds;
     private readonly ExchangeRepository _exchange;
     private readonly SyncLogRepository _sync;
+    private readonly LottoD3DrawBackfillService? _d3Backfill;
 
     public CollectionService(HttpClient http, CollectorOptions opt, LotteryRepository lotto,
-        FootballRepository fb, OddsRepository odds, ExchangeRepository exchange, SyncLogRepository sync)
+        FootballRepository fb, OddsRepository odds, ExchangeRepository exchange, SyncLogRepository sync,
+        LottoD3DrawBackfillService? d3Backfill = null)
     {
         _http = http;
         _opt = opt;
@@ -141,6 +143,7 @@ public sealed class CollectionService
         _odds = odds;
         _exchange = exchange;
         _sync = sync;
+        _d3Backfill = d3Backfill;
     }
 
     /* ---------------- 彩票 ---------------- */
@@ -222,6 +225,11 @@ public sealed class CollectionService
             }
 
             var written = await _lotto.UpsertDrawsAsync(lt, normalized, ct);
+            if (written > 0 && _d3Backfill is not null)
+            {
+                var ext = await _d3Backfill.BackfillAfterUpsertAsync(lt, normalized, ct);
+                if (ext > 0) log?.Report($"  [d3] DrawExt 回填 {ext} 期");
+            }
             total += written;
             log?.Report($"  入库 {written} 期（解析 {all.Count} 条，去重 {normalized.Count} 期）");
             await _sync.WriteAsync($"lotto:{lt.Code}", pinble.Name, "SUCCESS", written, null, ct);

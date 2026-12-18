@@ -25,7 +25,9 @@ public static class RecommendationSchema
         "14_milk_pick.sql",
         "15_jc_odds_index.sql",
         "16_lotto_user_ticket.sql",
-        "18_milk_retry_task.sql"
+        "18_milk_retry_task.sql",
+        "25_lotto_d3_schema.sql",
+        "25_lotto_d3_seed.sql"
     };
 
     private static readonly Regex GoSplitter = new(@"^\s*GO\s*$", RegexOptions.Multiline | RegexOptions.IgnoreCase);
