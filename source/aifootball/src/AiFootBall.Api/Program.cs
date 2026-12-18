@@ -402,7 +402,11 @@ app.MapGet("/api/lotto/d3/preview", async (string? code, string? issue, DateOnly
             formula = new { plan.WxH, plan.WxT, plan.WxU, plan.FormulaRef },
             sixPool = plan.SixPool,
             candidateCount = plan.Candidates.Count,
-            top = plan.Candidates.Where(c => c.Primary).Take(3)
+            top = plan.Candidates
+                .OrderByDescending(c => c.Primary)
+                .ThenByDescending(c => c.Score)
+                .Take(3)
+                .Select(c => new { h = c.H, t = c.T, u = c.U, score = c.Score, primary = c.Primary, filterPassed = c.FilterPassed })
         });
     }
     catch (Exception ex)

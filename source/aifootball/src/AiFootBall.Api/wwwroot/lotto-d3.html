@@ -18,9 +18,17 @@
   input,select{padding:8px 10px;background:#1c232c;border:1px solid var(--line);border-radius:8px;color:var(--text)}
   button{padding:9px 20px;background:var(--accent);color:#fff;border:none;border-radius:8px;font-weight:600;cursor:pointer}
   button:disabled{opacity:.5;cursor:not-allowed}
-  pre{background:#1c232c;border:1px solid var(--line);border-radius:8px;padding:12px;overflow:auto;font-size:12px}
+  pre{background:#1c232c;border:1px solid var(--line);border-radius:8px;padding:12px;overflow:auto;font-size:12px;max-height:420px}
   .ok{color:var(--green)}
   .err{color:#ff6b6b}
+  #summary{display:grid;gap:10px;margin-bottom:12px}
+  #summary:empty{display:none}
+  .card{border:1px solid var(--line);border-radius:10px;padding:12px 14px;background:#1c232c}
+  .card h3{margin:0 0 8px;font-size:13px;font-weight:600;color:var(--accent)}
+  .card dl{display:grid;grid-template-columns:auto 1fr;gap:4px 14px;margin:0;font-size:13px}
+  .card dt{color:var(--dim);margin:0}
+  .card dd{margin:0}
+  .digits{letter-spacing:.08em;font-weight:600;font-size:15px}
 </style>
 </head>
 <body>
@@ -52,7 +60,11 @@
     </div>
     <p class="dim" style="color:var(--dim);font-size:12px;margin:8px 0 0">期号不自动推算；运行会写入推荐、过滤结果与出票草稿（需库已迁移 LottoD3 表）。</p>
   </div>
-  <div class="panel"><div id="msg"></div><pre id="out">选择彩种并填写期号</pre></div>
+  <div class="panel">
+    <div id="msg"></div>
+    <div id="summary"></div>
+    <pre id="out">选择彩种并填写目标期号，点「预览日历/研判」</pre>
+  </div>
 </main>
 <script>
 (function(){
@@ -82,6 +94,34 @@
     catch(_){ throw new Error(r.ok ? '响应不是合法 JSON' : (r.status + ' ' + r.statusText)); }
   }
 
+  var WX = { M:'木', F:'火', E:'土', G:'金', W:'水' };
+  function wxLabel(c){ return c ? (WX[c]||c) : '—'; }
+
+  function renderPreview(j){
+    var cal = j.calendar || {};
+    var core = j.core || {};
+    var pool = j.sixPool || {};
+    var formula = j.formula || {};
+    var top = (j.top || []).map(function(c){
+      if(c.h == null && c.t == null && c.u == null) return '';
+      return (c.h!=null?c.h:'?')+''+(c.t!=null?c.t:'?')+''+(c.u!=null?c.u:'?')+(c.primary?' ★':'');
+    }).filter(Boolean).join('、') || '（见下方 JSON）';
+    $('summary').innerHTML =
+      '<div class="card"><h3>日历 · '+ (cal.drawDate||'') +'</h3>'+
+      '<dl>'+
+      '<dt>日干支</dt><dd>'+ (cal.gan||'') + (cal.zhi||'') +' · 日尾五行 '+ wxLabel(cal.dayTailWuxing) +'</dd>'+
+      '<dt>当日三五行</dt><dd>'+ wxLabel(cal.dayWuxing1) +' / '+ wxLabel(cal.dayWuxing2) +' / '+ wxLabel(cal.dayWuxing3) +'</dd>'+
+      '<dt>核心</dt><dd>'+ wxLabel(core.coreWuxing) +'（'+ (core.reason||'') +'）</dd>'+
+      '</dl></div>'+
+      '<div class="card"><h3>六码复式 · 公式 '+ (formula.formulaRef||'') +'</h3>'+
+      '<dl>'+
+      '<dt>百/十/个五行</dt><dd>'+ wxLabel(formula.wxH) +' / '+ wxLabel(formula.wxT) +' / '+ wxLabel(formula.wxU) +'</dd>'+
+      '<dt>六码</dt><dd class="digits">'+ (pool.digitsCsv||'—').replace(/,/g, ' ') +'</dd>'+
+      '<dt>注数</dt><dd>'+ (pool.expectedBetCount!=null ? pool.expectedBetCount : '—') +' · 候选 '+ (j.candidateCount!=null?j.candidateCount:'?') +' 组</dd>'+
+      '<dt>主推直选</dt><dd class="digits">'+ top +'</dd>'+
+      '</dl></div>';
+  }
+
   async function loadPreview(issue){
     $('msg').textContent = '';
     var date = $('drawDate').value;
@@ -90,6 +130,7 @@
     var r = await fetch('/api/lotto/d3/preview?'+q);
     var j = await readJsonResponse(r);
     if(!r.ok) throw new Error(j.message||r.statusText);
+    if(j.ok === false) throw new Error(j.message || '预览失败');
     return j;
   }
 
@@ -98,9 +139,16 @@
     if(!issue) return;
     try{
       $('btnPreview').disabled = true;
+      $('msg').textContent = '预览中…';
+      $('summary').innerHTML = '';
       var j = await loadPreview(issue);
+      renderPreview(j);
+      $('msg').innerHTML = '<span class="ok">预览成功 · 期号 '+ (j.issue||issue) +'</span>';
       $('out').textContent = JSON.stringify(j, null, 2);
-    }catch(e){ $('msg').innerHTML = '<span class="err">'+e.message+'</span>'; }
+    }catch(e){
+      $('summary').innerHTML = '';
+      $('msg').innerHTML = '<span class="err">'+e.message+'</span>';
+    }
     finally{ $('btnPreview').disabled = false; }
   };
 
