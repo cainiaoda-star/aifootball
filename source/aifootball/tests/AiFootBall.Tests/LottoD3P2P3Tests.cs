@@ -27,4 +27,15 @@ public class LottoD3P2P3Tests
         Assert.Contains("2", pool.DigitsCsv);
         Assert.True(pool.ExpectedBetCount >= 8);
     }
+
+    [Theory]
+    [InlineData("04,02,03", 4, 2, 3)]
+    [InlineData("423", 4, 2, 3)]
+    public void Direct_number_csv_parses_for_user_ticket_expand(string csv, int h, int t, int u)
+    {
+        Assert.True(LottoD3DirectNumber.TryParseCsv(csv, out var dh, out var dt, out var du));
+        Assert.Equal(h, dh);
+        Assert.Equal(t, dt);
+        Assert.Equal(u, du);
+    }
 }

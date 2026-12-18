@@ -457,6 +457,89 @@ UPDATE dbo.LottoD3TicketDraft SET Status=@status, UpdatedAt=SYSDATETIME() WHERE 
         return n > 0;
     }
 
+    public async Task<LottoD3TicketDraftRecord?> GetTicketDraftAsync(long draftId, CancellationToken ct = default)
+    {
+        await using var conn = await _factory.OpenAsync(ct);
+        return await conn.QuerySingleOrDefaultAsync<LottoD3TicketDraftRecord>(new CommandDefinition(@"
+SELECT DraftId, RunId, LotteryCode, TargetIssue, Status, TotalBetCount, TotalAmount
+FROM dbo.LottoD3TicketDraft WHERE DraftId=@draftId",
+            new { draftId }, cancellationToken: ct));
+    }
+
+    public async Task<List<LottoD3DraftBetRow>> ListDraftBetsAsync(long draftId, CancellationToken ct = default)
+    {
+        await using var conn = await _factory.OpenAsync(ct);
+        return (await conn.QueryAsync<LottoD3DraftBetRow>(new CommandDefinition(@"
+SELECT BetId, DraftId, Seq, PlayType, NumberCsv, Multiple, BetCount, Amount
+FROM dbo.LottoD3TicketDraftBet WHERE DraftId=@draftId ORDER BY Seq, BetId",
+            new { draftId }, cancellationToken: ct))).ToList();
+    }
+
+    /// <summary>清除无效 UserTicketId（0 或指向已删票），便于重新展开写票。</summary>
+    public async Task<int> RepairExpandUserTicketLinksAsync(long draftId, CancellationToken ct = default)
+    {
+        await using var conn = await _factory.OpenAsync(ct);
+        return await conn.ExecuteAsync(new CommandDefinition(@"
+UPDATE e SET UserTicketId = NULL
+FROM dbo.LottoD3TicketDraftExpand e
+LEFT JOIN dbo.LottoUserTicket t ON t.TicketId = e.UserTicketId
+WHERE e.DraftId = @draftId
+  AND (e.UserTicketId = 0 OR (e.UserTicketId IS NOT NULL AND t.TicketId IS NULL))",
+            new { draftId }, cancellationToken: ct));
+    }
+
+    /// <summary>从草稿注单（单式直选）补齐缺失的 DraftExpand 行。</summary>
+    public async Task<int> EnsureDraftExpandsFromBetsAsync(long draftId, CancellationToken ct = default)
+    {
+        var draft = await GetTicketDraftAsync(draftId, ct)
+                    ?? throw new InvalidOperationException($"草稿 #{draftId} 不存在");
+
+        var bets = await ListDraftBetsAsync(draftId, ct);
+        if (bets.Count == 0) return 0;
+
+        var existing = await ListDraftExpandsAsync(draftId, ct);
+        var keys = new HashSet<string>(existing.Select(e =>
+            ExpandKey(e.DigitH, e.DigitT, e.DigitU, e.Multiple)));
+
+        var added = 0;
+        await using var conn = await _factory.OpenAsync(ct);
+        foreach (var bet in bets)
+        {
+            if (!LottoD3DirectNumber.TryParseCsv(bet.NumberCsv, out var h, out var t, out var u))
+                continue;
+
+            var multiple = bet.Multiple < 1 ? 1 : bet.Multiple;
+            var key = ExpandKey(h, t, u, multiple);
+            if (keys.Contains(key)) continue;
+
+            var unitAmount = bet.BetCount > 0 ? bet.Amount / bet.BetCount : bet.Amount;
+            await conn.ExecuteAsync(new CommandDefinition(@"
+INSERT INTO dbo.LottoD3TicketDraftExpand
+    (DraftId, BetId, LotteryCode, TargetIssue, PlayType, DigitH, DigitT, DigitU, Multiple, Amount)
+VALUES
+    (@draftId, @betId, @code, @issue, @playType, @h, @t, @u, @multiple, @amount)",
+                new
+                {
+                    draftId,
+                    betId = bet.BetId,
+                    code = draft.LotteryCode,
+                    issue = draft.TargetIssue,
+                    playType = bet.PlayType,
+                    h,
+                    t,
+                    u,
+                    multiple,
+                    amount = unitAmount
+                }, cancellationToken: ct));
+            keys.Add(key);
+            added++;
+        }
+
+        return added;
+    }
+
+    private static string ExpandKey(int h, int t, int u, int multiple) => $"{h}:{t}:{u}:x{multiple}";
+
     public async Task<List<LottoD3ExpandRow>> ListExpandsByIssueAsync(string code, string issue,
         CancellationToken ct = default)
     {
@@ -628,6 +711,18 @@ public sealed class LottoD3BacktestSummaryRow
     public bool? DirectHit { get; set; }
     public bool? GroupHit { get; set; }
     public string? DetailJson { get; set; }
+}
+
+public sealed class LottoD3DraftBetRow
+{
+    public long BetId { get; set; }
+    public long DraftId { get; set; }
+    public int Seq { get; set; }
+    public string PlayType { get; set; } = "";
+    public string NumberCsv { get; set; } = "";
+    public int Multiple { get; set; }
+    public int BetCount { get; set; }
+    public decimal Amount { get; set; }
 }
 
 public sealed class LottoD3ExpandRow

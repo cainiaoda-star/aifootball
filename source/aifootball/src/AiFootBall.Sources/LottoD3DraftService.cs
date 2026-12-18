@@ -1,4 +1,3 @@
-using AiFootBall.Core.Models;
 using AiFootBall.Core.Models.LottoD3;
 using AiFootBall.Data;
 
@@ -7,6 +6,8 @@ namespace AiFootBall.Sources;
 public sealed class LottoD3DraftExpandResult
 {
     public int TicketRowsWritten { get; init; }
+    public int ExpandRowsSynced { get; init; }
+    public int LinksRepaired { get; init; }
     public string DraftStatus { get; init; } = "";
 }
 
@@ -27,12 +28,22 @@ public sealed class LottoD3DraftService
     /// <summary>将草稿展开行写入 LottoUserTicket（单式），并标记草稿已出票。</summary>
     public async Task<LottoD3DraftExpandResult> ExpandToUserTicketsAsync(long draftId, CancellationToken ct = default)
     {
+        var draft = await _d3.GetTicketDraftAsync(draftId, ct)
+                    ?? throw new InvalidOperationException($"草稿 #{draftId} 不存在");
+
+        if (draft.Status is LottoD3DraftStatus.Editing)
+            throw new InvalidOperationException("请先锁定草稿后再展开写用户票");
+
+        var synced = await _d3.EnsureDraftExpandsFromBetsAsync(draftId, ct);
+        var repaired = await _d3.RepairExpandUserTicketLinksAsync(draftId, ct);
+
         var expands = await _d3.ListDraftExpandsAsync(draftId, ct);
-        if (expands.Count == 0) throw new InvalidOperationException("草稿无展开行");
+        if (expands.Count == 0)
+            throw new InvalidOperationException("草稿无展开行：当前仅支持从单式直选注单（NumberCsv）生成展开");
 
         var code = expands[0].LotteryCode;
         var issue = expands[0].TargetIssue;
-        var toWrite = expands.Where(e => e.UserTicketId is null).ToList();
+        var toWrite = expands.Where(NeedsUserTicket).ToList();
         var batch = toWrite.Select(e => new LottoUserTicketIn
         {
             Reds = [e.DigitH, e.DigitT, e.DigitU],
@@ -46,19 +57,31 @@ public sealed class LottoD3DraftService
         if (batch.Count > 0)
         {
             written = await _tickets.SaveAsync(code, issue, recDate, batch, ct);
-            // UserTicketId 回填：按插入顺序近似关联（同批仅主推单式）
+            if (written < batch.Count) written = batch.Count;
+
             var recent = await _tickets.GetRecentAsync(code, 1, ct);
             foreach (var e in toWrite)
             {
+                var redCsv = LottoD3DirectNumber.ToRedNumbersCsv(e.DigitH, e.DigitT, e.DigitU);
                 var match = recent.FirstOrDefault(t =>
                     t.TargetIssue == issue &&
-                    t.RedNumbers.Contains(e.DigitH.ToString("D2")));
+                    string.Equals(t.RedNumbers, redCsv, StringComparison.Ordinal) &&
+                    string.Equals(t.Source, "d3draft", StringComparison.OrdinalIgnoreCase));
                 if (match is not null)
                     await _d3.LinkExpandUserTicketAsync(e.ExpandId, match.TicketId, ct);
             }
         }
 
         await _d3.UpdateDraftStatusAsync(draftId, LottoD3DraftStatus.Printed, ct);
-        return new LottoD3DraftExpandResult { TicketRowsWritten = written, DraftStatus = LottoD3DraftStatus.Printed };
+        return new LottoD3DraftExpandResult
+        {
+            TicketRowsWritten = written,
+            ExpandRowsSynced = synced,
+            LinksRepaired = repaired,
+            DraftStatus = LottoD3DraftStatus.Printed
+        };
     }
+
+    private static bool NeedsUserTicket(LottoD3ExpandRow e) =>
+        e.UserTicketId is null or <= 0;
 }
