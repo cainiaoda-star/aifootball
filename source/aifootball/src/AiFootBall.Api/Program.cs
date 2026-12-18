@@ -57,6 +57,9 @@ builder.Services.AddSingleton<LottoUserTicketRepository>();
 builder.Services.AddSingleton<LottoD3Repository>();
 builder.Services.AddSingleton<LottoD3DrawBackfillService>();
 builder.Services.AddSingleton<LottoD3WuxingPipelineService>();
+builder.Services.AddSingleton<LottoD3BacktestService>();
+builder.Services.AddSingleton<LottoD3DraftService>();
+builder.Services.AddSingleton<LottoD3SettlementService>();
 builder.Services.AddSingleton<LottoRecommendationService>();
 builder.Services.AddSingleton<FootballRepository>();
 builder.Services.AddSingleton<OddsRepository>();
@@ -382,9 +385,54 @@ app.MapGet("/api/lotto/d3/preview", async (string code, DateOnly? date, LotteryR
         plan.Arch,
         plan.Mode,
         formula = new { plan.WxH, plan.WxT, plan.WxU, plan.FormulaRef },
+        sixPool = plan.SixPool,
         candidateCount = plan.Candidates.Count,
         top = plan.Candidates.Where(c => c.Primary).Take(3)
     });
+});
+
+app.MapGet("/api/lotto/d3/candidates/{runId:long}", async (long runId, int? page, int? pageSize,
+    LottoD3Repository repo, CancellationToken ct) =>
+{
+    var (items, total) = await repo.ListCandidatesPagedAsync(runId, page ?? 1, pageSize ?? 50, ct);
+    return Results.Ok(new { page = page ?? 1, pageSize = pageSize ?? 50, total, items });
+});
+
+app.MapGet("/api/lotto/d3/pools/{runId:long}", async (long runId, LottoD3Repository repo, CancellationToken ct) =>
+    Results.Ok(await repo.ListDigitPoolsAsync(runId, ct)));
+
+app.MapPost("/api/lotto/d3/backtest/{code}", async (string code, int? take, LottoD3BacktestService svc,
+    CancellationToken ct) =>
+{
+    code = LottoCodes.Normalize(code);
+    try { return Results.Ok(await svc.RunBatchAsync(code, take ?? 30, ct)); }
+    catch (InvalidOperationException ex) { return Results.BadRequest(new { message = ex.Message }); }
+});
+
+app.MapGet("/api/lotto/d3/backtest/{code}", async (string code, int? take, LotteryRepository lotto, LottoD3Repository d3,
+    CancellationToken ct) =>
+{
+    code = LottoCodes.Normalize(code);
+    var lt = await lotto.GetLotteryTypeAsync(code, ct);
+    if (lt is null) return Results.NotFound();
+    return Results.Ok(await d3.ListBacktestAsync(lt.LotteryId, take ?? 30, ct));
+});
+
+app.MapPost("/api/lotto/d3/draft/{draftId:long}/lock", async (long draftId, LottoD3DraftService svc, CancellationToken ct) =>
+    Results.Ok(new { locked = await svc.LockDraftAsync(draftId, ct) }));
+
+app.MapPost("/api/lotto/d3/draft/{draftId:long}/expand-tickets", async (long draftId, LottoD3DraftService svc,
+    CancellationToken ct) =>
+{
+    try { return Results.Ok(await svc.ExpandToUserTicketsAsync(draftId, ct)); }
+    catch (InvalidOperationException ex) { return Results.BadRequest(new { message = ex.Message }); }
+});
+
+app.MapPost("/api/lotto/d3/settle/{code}/{issue}", async (string code, string issue, LottoD3SettlementService svc,
+    CancellationToken ct) =>
+{
+    try { return Results.Ok(await svc.SettleIssueAsync(code, issue, ct)); }
+    catch (InvalidOperationException ex) { return Results.BadRequest(new { message = ex.Message }); }
 });
 
 app.MapGet("/api/lotto/d3/detail/{runId:long}", async (long runId, LottoD3Repository repo, CancellationToken ct) =>

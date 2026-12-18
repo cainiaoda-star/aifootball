@@ -11,6 +11,7 @@ public static class LottoD3PipelinePlanner
         char[] Chain,
         char WxH, char WxT, char WxU,
         string FormulaRef,
+        LottoD3DigitPoolBuilder.SixCompound SixPool,
         List<(int H, int T, int U, decimal Score, bool Primary, bool FilterPassed)> Candidates);
 
     public static Plan Build(
@@ -52,6 +53,7 @@ public static class LottoD3PipelinePlanner
             list[0] = (top.Item1, top.Item2, top.Item3, top.Item4 + 10m, true, top.Item6);
         }
 
-        return new Plan(cal, core, arch, mode, chain, wxH, wxT, wxU, formulaRef, list);
+        var pool = LottoD3DigitPoolBuilder.BuildSixCompound(wxH, wxT, wxU);
+        return new Plan(cal, core, arch, mode, chain, wxH, wxT, wxU, formulaRef, pool, list);
     }
 }

@@ -41,6 +41,14 @@
     <div class="row">
       <button id="btnPreview">预览日历/研判</button>
       <button id="btnRun">运行并排程</button>
+      <button id="btnBacktest" type="button" style="background:#3a434f">批跑回测</button>
+    </div>
+    <div class="row" id="postRun" style="display:none">
+      <label>RunId</label><input id="runId" readonly style="width:100px" />
+      <label>DraftId</label><input id="draftId" readonly style="width:100px" />
+      <button id="btnCand" type="button">候选分页</button>
+      <button id="btnLock" type="button">锁定草稿</button>
+      <button id="btnExpand" type="button">展开写用户票</button>
     </div>
     <p class="dim" style="color:var(--dim);font-size:12px;margin:8px 0 0">期号不自动推算；运行会写入推荐、过滤结果与出票草稿（需库已迁移 LottoD3 表）。</p>
   </div>
@@ -85,8 +93,35 @@
       if(!r.ok) throw new Error(j.message||r.statusText);
       $('msg').innerHTML = '<span class="ok">'+ (j.summary||'完成') +'</span>';
       $('out').textContent = JSON.stringify(j, null, 2);
+      if(j.runId){ $('runId').value=j.runId; $('draftId').value=j.draftId; $('postRun').style.display='flex'; }
     }catch(e){ $('msg').innerHTML = '<span class="err">'+e.message+'</span>'; }
     finally{ $('btnRun').disabled = false; }
+  };
+
+  $('btnBacktest').onclick = async function(){
+    try{
+      $('btnBacktest').disabled=true;
+      var r=await fetch('/api/lotto/d3/backtest/'+encodeURIComponent($('code').value)+'?take=20',{method:'POST'});
+      var j=await r.json(); if(!r.ok) throw new Error(j.message||r.statusText);
+      $('out').textContent=JSON.stringify(j,null,2);
+    }catch(e){$('msg').innerHTML='<span class="err">'+e.message+'</span>';}
+    finally{$('btnBacktest').disabled=false;}
+  };
+
+  $('btnCand').onclick = async function(){
+    var id=$('runId').value; if(!id) return;
+    var r=await fetch('/api/lotto/d3/candidates/'+id+'?page=1&pageSize=30');
+    $('out').textContent=JSON.stringify(await r.json(),null,2);
+  };
+  $('btnLock').onclick = async function(){
+    var id=$('draftId').value; if(!id) return;
+    var r=await fetch('/api/lotto/d3/draft/'+id+'/lock',{method:'POST'});
+    $('out').textContent=JSON.stringify(await r.json(),null,2);
+  };
+  $('btnExpand').onclick = async function(){
+    var id=$('draftId').value; if(!id) return;
+    var r=await fetch('/api/lotto/d3/draft/'+id+'/expand-tickets',{method:'POST'});
+    $('out').textContent=JSON.stringify(await r.json(),null,2);
   };
 })();
 </script>

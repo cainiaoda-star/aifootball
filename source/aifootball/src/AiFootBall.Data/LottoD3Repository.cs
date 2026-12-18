@@ -21,7 +21,7 @@ public sealed class LottoD3Repository
     }
 
     public async Task UpsertDrawExtAsync(int lotteryId, string issue, LottoD3DrawMetrics.DrawExtSnapshot snap,
-        CancellationToken ct = default)
+        string? adjustModeCode = null, string microAdjCode = "NONE", CancellationToken ct = default)
     {
         const string sql = @"
 MERGE dbo.LottoD3DrawExt AS t
@@ -32,13 +32,14 @@ WHEN MATCHED THEN UPDATE SET
     WxH = @WxH, WxT = @WxT, WxU = @WxU,
     SumValue = @SumValue, SumTail = @SumTail, Span = @Span,
     OddCount = @OddCount, BigCount = @BigCount,
-    Road0 = @Road0, Road1 = @Road1, Road2 = @Road2
+    Road0 = @Road0, Road1 = @Road1, Road2 = @Road2,
+    AdjustModeCode = @AdjustMode, MicroAdjCode = @MicroAdj
 WHEN NOT MATCHED THEN INSERT
     (LotteryId, Issue, FormCode, WuxingArchCode, WxH, WxT, WxU,
-     SumValue, SumTail, Span, OddCount, BigCount, Road0, Road1, Road2, MicroAdjCode)
+     SumValue, SumTail, Span, OddCount, BigCount, Road0, Road1, Road2, AdjustModeCode, MicroAdjCode)
 VALUES
     (@LotteryId, @Issue, @FormCode, @WuxingArchCode, @WxH, @WxT, @WxU,
-     @SumValue, @SumTail, @Span, @OddCount, @BigCount, @Road0, @Road1, @Road2, 'NONE');";
+     @SumValue, @SumTail, @Span, @OddCount, @BigCount, @Road0, @Road1, @Road2, @AdjustMode, @MicroAdj);";
 
         await using var conn = await _factory.OpenAsync(ct);
         await conn.ExecuteAsync(new CommandDefinition(sql, new
@@ -57,7 +58,9 @@ VALUES
             snap.BigCount,
             snap.Road0,
             snap.Road1,
-            snap.Road2
+            snap.Road2,
+            AdjustMode = adjustModeCode,
+            MicroAdj = microAdjCode
         }, cancellationToken: ct));
     }
 
@@ -213,6 +216,12 @@ INSERT INTO dbo.LottoD3PermutePattern (RunId, RankNo, SlotOrder, Basis)
 VALUES (@runId, 1, '1,2,3', 'MICRO_ROTATE');",
                 new { runId }, tx, cancellationToken: ct));
 
+            await conn.ExecuteAsync(new CommandDefinition(@"
+INSERT INTO dbo.LottoD3DigitPool (RunId, PoolKind, DigitsCsv, ExpectedBetCount)
+VALUES (@runId, 'SIX_COMPOUND', @csv, @cnt);",
+                new { runId, csv = plan.SixPool.DigitsCsv, cnt = plan.SixPool.ExpectedBetCount },
+                tx, cancellationToken: ct));
+
             foreach (var c in candidates)
             {
                 var candidateId = await conn.ExecuteScalarAsync<long>(new CommandDefinition(@"
@@ -334,6 +343,166 @@ WHERE LotteryCode = @code AND TargetIssue = @issue AND RunVersion = @ver",
             new { code, issue = targetIssue, ver = version }, cancellationToken: ct));
     }
 
+    public async Task<(List<LottoD3CandidateRecord> Items, int Total)> ListCandidatesPagedAsync(
+        long runId, int page, int pageSize, CancellationToken ct = default)
+    {
+        page = page < 1 ? 1 : page;
+        pageSize = pageSize is < 1 or > 200 ? 50 : pageSize;
+        var skip = (page - 1) * pageSize;
+        await using var conn = await _factory.OpenAsync(ct);
+        var total = await conn.ExecuteScalarAsync<int>(new CommandDefinition(
+            "SELECT COUNT(*) FROM dbo.LottoD3Candidate WHERE RunId=@runId", new { runId }, cancellationToken: ct));
+        var items = (await conn.QueryAsync<LottoD3CandidateRecord>(new CommandDefinition(@"
+SELECT CandidateId, RunId, PlayType, DigitH, DigitT, DigitU, NumberKey, Score, IsPrimaryDirect, SignalDesc
+FROM dbo.LottoD3Candidate WHERE RunId=@runId
+ORDER BY Score DESC, CandidateId
+OFFSET @skip ROWS FETCH NEXT @take ROWS ONLY",
+            new { runId, skip, take = pageSize }, cancellationToken: ct))).ToList();
+        return (items, total);
+    }
+
+    public async Task<List<LottoD3DigitPoolRow>> ListDigitPoolsAsync(long runId, CancellationToken ct = default)
+    {
+        await using var conn = await _factory.OpenAsync(ct);
+        return (await conn.QueryAsync<LottoD3DigitPoolRow>(new CommandDefinition(@"
+SELECT PoolId, RunId, PoolKind, DigitsCsv, DanDigitsCsv, TuoDigitsCsv, ExpectedBetCount
+FROM dbo.LottoD3DigitPool WHERE RunId=@runId ORDER BY PoolId",
+            new { runId }, cancellationToken: ct))).ToList();
+    }
+
+    public async Task<List<LottoD3DrawBacktestRow>> ListDrawsForBacktestAsync(int lotteryId, int take,
+        CancellationToken ct = default)
+    {
+        await using var conn = await _factory.OpenAsync(ct);
+        return (await conn.QueryAsync<LottoD3DrawBacktestRow>(new CommandDefinition(@"
+SELECT TOP (@take) d.Issue, d.DrawDate, e.WuxingArchCode, e.AdjustModeCode,
+       e.WxH, e.WxT, e.WxU, n1.Number AS D1, n2.Number AS D2, n3.Number AS D3
+FROM dbo.LotteryDraw d
+JOIN dbo.LottoD3DrawExt e ON e.LotteryId=d.LotteryId AND e.Issue=d.Issue
+JOIN dbo.LotteryDrawNumber n1 ON n1.LotteryId=d.LotteryId AND n1.Issue=d.Issue AND n1.Seq=1 AND n1.BallType='R'
+JOIN dbo.LotteryDrawNumber n2 ON n2.LotteryId=d.LotteryId AND n2.Issue=d.Issue AND n2.Seq=2 AND n2.BallType='R'
+JOIN dbo.LotteryDrawNumber n3 ON n3.LotteryId=d.LotteryId AND n3.Issue=d.Issue AND n3.Seq=3 AND n3.BallType='R'
+WHERE d.LotteryId=@lotteryId
+ORDER BY d.DrawDate DESC, d.Issue DESC",
+            new { lotteryId, take }, cancellationToken: ct))).ToList();
+    }
+
+    public async Task<LottoD3RunPredictionRow?> GetRunPredictionAsync(string code, string targetIssue,
+        CancellationToken ct = default)
+    {
+        await using var conn = await _factory.OpenAsync(ct);
+        return await conn.QuerySingleOrDefaultAsync<LottoD3RunPredictionRow>(new CommandDefinition(@"
+SELECT TOP 1 r.RunId, a.ArchCode, adj.ModeCode,
+       w.WxH, w.WxT, w.WxU,
+       c.DigitH AS PrimaryH, c.DigitT AS PrimaryT, c.DigitU AS PrimaryU
+FROM dbo.LottoD3AnalysisRun r
+JOIN dbo.LottoD3ArchDecision a ON a.RunId=r.RunId
+JOIN dbo.LottoD3AdjustDecision adj ON adj.RunId=r.RunId
+JOIN dbo.LottoD3WuxingConfig w ON w.RunId=r.RunId AND w.RankNo=1
+LEFT JOIN dbo.LottoD3Candidate c ON c.RunId=r.RunId AND c.IsPrimaryDirect=1
+WHERE r.LotteryCode=@code AND r.TargetIssue=@issue AND r.Status IN ('PUBLISHED','SETTLED')
+ORDER BY r.RunVersion DESC",
+            new { code, issue = targetIssue }, cancellationToken: ct));
+    }
+
+    public async Task UpsertFormulaBacktestAsync(LottoD3BacktestMath.Row row, int lotteryId, long? runId,
+        CancellationToken ct = default)
+    {
+        const string sql = @"
+MERGE dbo.LottoD3FormulaBacktest AS t
+USING (SELECT @LotteryId AS LotteryId, @Issue AS Issue) AS s
+    ON t.LotteryId = s.LotteryId AND t.Issue = s.Issue
+WHEN MATCHED THEN UPDATE SET
+    RunId=@runId, PredictArch=@pArch, ActualArch=@aArch, PredictMode=@pMode, ActualMode=@aMode,
+    WxConfigHit=@wxHit, DirectHit=@direct, GroupHit=@group, DetailJson=@detail
+WHEN NOT MATCHED THEN INSERT
+    (LotteryId, Issue, RunId, PredictArch, ActualArch, PredictMode, ActualMode, WxConfigHit, DirectHit, GroupHit, DetailJson)
+VALUES
+    (@LotteryId, @Issue, @runId, @pArch, @aArch, @pMode, @aMode, @wxHit, @direct, @group, @detail);";
+        await using var conn = await _factory.OpenAsync(ct);
+        await conn.ExecuteAsync(new CommandDefinition(sql, new
+        {
+            lotteryId,
+            issue = row.Issue,
+            runId,
+            pArch = row.PredictArch,
+            aArch = row.ActualArch,
+            pMode = row.PredictMode,
+            aMode = row.ActualMode,
+            wxHit = row.WxConfigHit,
+            direct = row.DirectHit,
+            group = row.GroupHit,
+            detail = row.DetailJson
+        }, cancellationToken: ct));
+    }
+
+    public async Task<List<LottoD3BacktestSummaryRow>> ListBacktestAsync(int lotteryId, int take,
+        CancellationToken ct = default)
+    {
+        await using var conn = await _factory.OpenAsync(ct);
+        return (await conn.QueryAsync<LottoD3BacktestSummaryRow>(new CommandDefinition(@"
+SELECT TOP (@take) Issue, PredictArch, ActualArch, PredictMode, ActualMode,
+       WxConfigHit, DirectHit, GroupHit, DetailJson
+FROM dbo.LottoD3FormulaBacktest WHERE LotteryId=@lotteryId
+ORDER BY Issue DESC",
+            new { lotteryId, take }, cancellationToken: ct))).ToList();
+    }
+
+    public async Task<bool> UpdateDraftStatusAsync(long draftId, string status, CancellationToken ct = default)
+    {
+        await using var conn = await _factory.OpenAsync(ct);
+        var n = await conn.ExecuteAsync(new CommandDefinition(@"
+UPDATE dbo.LottoD3TicketDraft SET Status=@status, UpdatedAt=SYSDATETIME() WHERE DraftId=@draftId",
+            new { draftId, status }, cancellationToken: ct));
+        return n > 0;
+    }
+
+    public async Task<List<LottoD3ExpandRow>> ListExpandsByIssueAsync(string code, string issue,
+        CancellationToken ct = default)
+    {
+        await using var conn = await _factory.OpenAsync(ct);
+        return (await conn.QueryAsync<LottoD3ExpandRow>(new CommandDefinition(@"
+SELECT ExpandId, DraftId, LotteryCode, TargetIssue, PlayType, DigitH, DigitT, DigitU, Multiple, Amount, UserTicketId
+FROM dbo.LottoD3TicketDraftExpand
+WHERE LotteryCode=@code AND TargetIssue=@issue
+ORDER BY ExpandId",
+            new { code, issue }, cancellationToken: ct))).ToList();
+    }
+
+    public async Task<List<LottoD3ExpandRow>> ListDraftExpandsAsync(long draftId, CancellationToken ct = default)
+    {
+        await using var conn = await _factory.OpenAsync(ct);
+        return (await conn.QueryAsync<LottoD3ExpandRow>(new CommandDefinition(@"
+SELECT ExpandId, DraftId, LotteryCode, TargetIssue, PlayType, DigitH, DigitT, DigitU, Multiple, Amount, UserTicketId
+FROM dbo.LottoD3TicketDraftExpand WHERE DraftId=@draftId ORDER BY ExpandId",
+            new { draftId }, cancellationToken: ct))).ToList();
+    }
+
+    public async Task LinkExpandUserTicketAsync(long expandId, long userTicketId, CancellationToken ct = default)
+    {
+        await using var conn = await _factory.OpenAsync(ct);
+        await conn.ExecuteAsync(new CommandDefinition(
+            "UPDATE dbo.LottoD3TicketDraftExpand SET UserTicketId=@tid WHERE ExpandId=@eid",
+            new { tid = userTicketId, eid = expandId }, cancellationToken: ct));
+    }
+
+    public async Task UpsertSettlementAsync(int lotteryId, string issue, string refType, long refId,
+        string playType, string hitStatus, CancellationToken ct = default)
+    {
+        const string sql = @"
+MERGE dbo.LottoD3Settlement AS t
+USING (SELECT @refType AS RefType, @refId AS RefId, @lotteryId AS LotteryId, @issue AS Issue) AS s
+    ON t.RefType=s.RefType AND t.RefId=s.RefId AND t.LotteryId=s.LotteryId AND t.Issue=s.Issue
+WHEN MATCHED THEN UPDATE SET PlayType=@play, HitStatus=@hit, SettledAt=SYSDATETIME()
+WHEN NOT MATCHED THEN INSERT (LotteryId, Issue, RefType, RefId, PlayType, HitStatus)
+VALUES (@lotteryId, @issue, @refType, @refId, @play, @hit);";
+        await using var conn = await _factory.OpenAsync(ct);
+        await conn.ExecuteAsync(new CommandDefinition(sql, new
+        {
+            lotteryId, issue, refType, refId, play = playType, hit = hitStatus
+        }, cancellationToken: ct));
+    }
+
     public async Task<LottoD3RunDetailDto?> GetRunDetailAsync(long runId, CancellationToken ct = default)
     {
         await using var conn = await _factory.OpenAsync(ct);
@@ -408,6 +577,72 @@ public sealed class LottoD3RunDetailDto
     public int? FilterPassed { get; set; }
     public int? FilterTotal { get; set; }
     public LottoD3TicketDraftRecord? Draft { get; set; }
+}
+
+public sealed class LottoD3DigitPoolRow
+{
+    public long PoolId { get; set; }
+    public long RunId { get; set; }
+    public string PoolKind { get; set; } = "";
+    public string DigitsCsv { get; set; } = "";
+    public string? DanDigitsCsv { get; set; }
+    public string? TuoDigitsCsv { get; set; }
+    public int? ExpectedBetCount { get; set; }
+}
+
+public sealed class LottoD3DrawBacktestRow
+{
+    public string Issue { get; set; } = "";
+    public DateTime DrawDate { get; set; }
+    public string WuxingArchCode { get; set; } = "";
+    public string? AdjustModeCode { get; set; }
+    public string WxH { get; set; } = "";
+    public string WxT { get; set; } = "";
+    public string WxU { get; set; } = "";
+    public byte D1 { get; set; }
+    public byte D2 { get; set; }
+    public byte D3 { get; set; }
+}
+
+public sealed class LottoD3RunPredictionRow
+{
+    public long RunId { get; set; }
+    public string ArchCode { get; set; } = "";
+    public string ModeCode { get; set; } = "";
+    public string WxH { get; set; } = "";
+    public string WxT { get; set; } = "";
+    public string WxU { get; set; } = "";
+    public int? PrimaryH { get; set; }
+    public int? PrimaryT { get; set; }
+    public int? PrimaryU { get; set; }
+}
+
+public sealed class LottoD3BacktestSummaryRow
+{
+    public string Issue { get; set; } = "";
+    public string? PredictArch { get; set; }
+    public string? ActualArch { get; set; }
+    public string? PredictMode { get; set; }
+    public string? ActualMode { get; set; }
+    public bool? WxConfigHit { get; set; }
+    public bool? DirectHit { get; set; }
+    public bool? GroupHit { get; set; }
+    public string? DetailJson { get; set; }
+}
+
+public sealed class LottoD3ExpandRow
+{
+    public long ExpandId { get; set; }
+    public long DraftId { get; set; }
+    public string LotteryCode { get; set; } = "";
+    public string TargetIssue { get; set; } = "";
+    public string PlayType { get; set; } = "";
+    public int DigitH { get; set; }
+    public int DigitT { get; set; }
+    public int DigitU { get; set; }
+    public int Multiple { get; set; }
+    public decimal Amount { get; set; }
+    public long? UserTicketId { get; set; }
 }
 
 public sealed class LottoD3RunRequest
