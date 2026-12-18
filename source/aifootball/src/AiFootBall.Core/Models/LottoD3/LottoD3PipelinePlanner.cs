@@ -19,15 +19,19 @@ public static class LottoD3PipelinePlanner
         IReadOnlyList<string> recentArchCodes,
         IReadOnlyList<string?> recentModes,
         LottoD3FilterProfileDto? filterProfile,
-        int maxCandidates = 128)
+        int maxCandidates = 128,
+        bool pdfMicroTune = true)
     {
         var cal = LottoD3SolarCalendar.Compute(drawDate);
-        var core = LottoD3CoreResolver.Resolve(cal.DayWuxing1, cal.DayWuxing2, cal.DayWuxing3);
+        var core = pdfMicroTune
+            ? LottoD3CoreResolver.Resolve(cal.DayWuxing1, cal.DayWuxing2, cal.DayWuxing3)
+            : LottoD3CoreResolver.ResolveLegacy(cal.DayWuxing1, cal.DayWuxing2, cal.DayWuxing3);
         var arch = LottoD3HistoryDecision.DecideArch(recentArchCodes);
         var mode = LottoD3HistoryDecision.DecideMode(recentModes);
         var chain = LottoD3WuxingMath.BuildShengChain(core.CoreWuxing);
         var (wxH, wxT, wxU, formulaRef) = LottoD3WuxingMath.PickFormulaTriple(
-            core.CoreWuxing, core.InfluenceWuxing, mode.ModeCode, chain);
+            core.CoreWuxing, core.InfluenceWuxing, mode.ModeCode, chain, pdfMicroTune);
+        (wxH, wxT, wxU) = LottoD3WuxingMath.ApplyArchShape(arch.ArchCode, wxH, wxT, wxU);
 
         var expanded = LottoD3WuxingMath.ExpandDirect(wxH, wxT, wxU, maxCandidates * 2);
         var list = new List<(int, int, int, decimal, bool, bool)>();

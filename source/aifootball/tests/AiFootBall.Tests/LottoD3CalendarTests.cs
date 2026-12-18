@@ -52,6 +52,7 @@ public class LottoD3CalendarTests
         Assert.Equal('寅', cal.Zhi);
         var d = LottoD3CoreResolver.Resolve(cal.DayWuxing1, cal.DayWuxing2, cal.DayWuxing3);
         Assert.Equal('F', d.CoreWuxing);
+        Assert.Equal('G', d.InfluenceWuxing);
         Assert.Contains("相生", d.Reason);
     }
 

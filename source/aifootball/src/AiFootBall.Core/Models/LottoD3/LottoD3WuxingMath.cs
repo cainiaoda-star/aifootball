@@ -6,6 +6,16 @@ public static class LottoD3WuxingMath
     /// <summary>相生序：水→木→火→土→金。</summary>
     private static readonly char[] ShengCycle = ['W', 'M', 'F', 'T', 'G'];
 
+    private static readonly Dictionary<char, char> ShengChild = new()
+    {
+        ['W'] = 'M', ['M'] = 'F', ['F'] = 'T', ['T'] = 'G', ['G'] = 'W'
+    };
+
+    private static readonly Dictionary<char, char> KeVictim = new()
+    {
+        ['W'] = 'F', ['F'] = 'G', ['G'] = 'M', ['M'] = 'T', ['T'] = 'W'
+    };
+
     private static readonly Dictionary<char, char[]> DigitByWuxing = new()
     {
         ['W'] = ['1', '6'],
@@ -58,9 +68,26 @@ public static class LottoD3WuxingMath
 
     /// <summary>从相生链按调节模式取三位配置（百十个顺序）。</summary>
     public static (char WxH, char WxT, char WxU, string FormulaRef) PickFormulaTriple(
-        char core, char influence, string modeCode, char[] chain)
+        char core, char influence, string modeCode, char[] chain, bool pdfMicroTune = true)
     {
         if (chain.Length != 5) throw new ArgumentException("链长度须为 5");
+        if (!pdfMicroTune)
+            return PickFormulaTripleLegacy(modeCode, chain);
+
+        return modeCode switch
+        {
+            LottoD3AdjustModes.DirectCtrl => (chain[0], chain[2], chain[3], "ACD"),
+            LottoD3AdjustModes.ShengKe => PickShengKeTriple(core, influence, chain),
+            LottoD3AdjustModes.FullOut => (chain[0], chain[1], chain[2], "ABC"),
+            LottoD3AdjustModes.Balance => PickBalanceTriple(influence, chain),
+            _ => (chain[0], chain[2], chain[4], "ACE")
+        };
+    }
+
+    /// <summary>微调前公式位（固定 EAC/ECB，无生克木火金）。</summary>
+    public static (char WxH, char WxT, char WxU, string FormulaRef) PickFormulaTripleLegacy(
+        string modeCode, char[] chain)
+    {
         return modeCode switch
         {
             LottoD3AdjustModes.DirectCtrl => (chain[0], chain[2], chain[3], "ACD"),
@@ -69,6 +96,46 @@ public static class LottoD3WuxingMath
             LottoD3AdjustModes.Balance => (chain[4], chain[2], chain[1], "ECB"),
             _ => (chain[0], chain[2], chain[4], "ACE")
         };
+    }
+
+    /// <summary>PDF 组三/豹子五行态：在链式三位上叠架构（两位同 / 三位同）。</summary>
+    public static (char WxH, char WxT, char WxU) ApplyArchShape(string archCode, char wxH, char wxT, char wxU)
+    {
+        if (archCode == LottoD3ArchCodes.Pair)
+            return (wxH, wxT, wxT);
+        if (archCode == LottoD3ArchCodes.Triple)
+            return (wxH, wxH, wxH);
+        return (wxH, wxT, wxU);
+    }
+
+    private static (char, char, char, string) PickShengKeTriple(char core, char influence, char[] chain)
+    {
+        // PDF 木火金：母行生火克金 → 链上母位 + 核 + 影响元
+        if (KeVictim.GetValueOrDefault(core) == influence)
+        {
+            var parent = ShengParent(core);
+            var pi = Array.IndexOf(chain, parent);
+            var ii = Array.IndexOf(chain, influence);
+            if (pi >= 0 && ii >= 0)
+                return (chain[pi], chain[0], chain[ii], "MHF");
+        }
+
+        return (chain[4], chain[0], chain[2], "EAC");
+    }
+
+    private static (char, char, char, string) PickBalanceTriple(char influence, char[] chain)
+    {
+        // PDF 制衡：火土金（链首三段）或 金木木（影响为木时末段双同）
+        if (influence == 'M')
+            return ('G', 'M', 'M', "GMM");
+        return (chain[0], chain[1], chain[2], "FTG");
+    }
+
+    private static char ShengParent(char wx)
+    {
+        var idx = Array.IndexOf(ShengCycle, wx);
+        if (idx < 0) return wx;
+        return ShengCycle[(idx + ShengCycle.Length - 1) % ShengCycle.Length];
     }
 
     public static IEnumerable<int> DigitsForWuxing(char wx) =>
