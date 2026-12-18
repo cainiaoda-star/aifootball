@@ -27,7 +27,7 @@ $files = @(
 
 # 前端也一起同步：publish 出来的 wwwroot 是全新的，但目标目录的 uploads\ 是用户上传的截图，
 # 只能覆盖文件、不能删同目录的多余项，所以用逐文件复制而不是整目录镜像。
-$webFiles = @('index.html', 'summary.html')
+$webFiles = @('index.html', 'summary.html', 'lotto-d3.html')
 
 Write-Output '== 1/4 发布 =='
 # 新装的 SDK 不一定在当前进程的 PATH 里（winget 装完只刷新了系统变量），固定路径兜底。
