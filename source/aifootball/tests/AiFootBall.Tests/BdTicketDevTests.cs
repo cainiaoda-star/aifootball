@@ -184,8 +184,8 @@ public class BdTicketDevTests
         var r = BdTicketSettlement.Settle(draft, Enumerable.Range(0, 15).Select(_ => Hit(2.0m)).ToArray());
         Assert.Equal(BdTicketSettlement.StatusWon, r.Status);
         Assert.True(r.PrizeAmount > 0);
-        // 15串1: 65536→52428.80；14串1×15: 26214.40；13串1×105: 13107.20 → 合计 1821900.80
-        Assert.Equal(1821900.80m, r.PrizeAmount);
+        // 北单 65%：原毛口径 1821900.80 × 0.65
+        Assert.Equal(1184235.52m, r.PrizeAmount);
     }
 
     [Fact]
@@ -200,8 +200,7 @@ public class BdTicketDevTests
         Assert.Equal(BdTicketSettlement.StatusWon, r.Status);
         Assert.True(r.PrizeAmount > 0);
         Assert.Equal(14, r.HitLegCount);
-        // 14串1×1 + 13串1×C(14,13)=14 → 26214.40 + 14×13107.20 = 209715.20
-        Assert.Equal(209715.20m, r.PrizeAmount);
+        Assert.Equal(136314.88m, r.PrizeAmount);
     }
 
     [Fact]
@@ -288,8 +287,7 @@ public class BdTicketDevTests
         var after = await store.GetAsync(id1);
         Assert.Equal(BdTicketSettlement.StatusWon, after!.Status);
         Assert.True(after.PrizeAmount > 0);
-        // 13串1 全中 Hit(2.0)：税前 16384 → 税后 13107.20
-        Assert.Equal(13107.20m, after.PrizeAmount);
+        Assert.Equal(8519.68m, after.PrizeAmount);
 
         draft.BetAmount = 99m;
         var id3 = await store.UpsertAsync(draft);
@@ -462,8 +460,7 @@ public class BdTicketDevTests
         var r = BdTicketSettlement.Settle(draft, Enumerable.Range(0, 14).Select(_ => Hit(2.0m)).ToArray());
         Assert.Equal(BdTicketSettlement.StatusWon, r.Status);
         Assert.True(r.PrizeAmount > 0);
-        // 税前 2*2^14=32768 → 税后 26214.40
-        Assert.Equal(26214.40m, r.PrizeAmount);
+        Assert.Equal(17039.36m, r.PrizeAmount);
     }
 
     [Fact]
@@ -479,20 +476,20 @@ public class BdTicketDevTests
     }
 
     [Theory]
-    [InlineData(1, 4.00)]
-    [InlineData(2, 8.00)]
-    [InlineData(3, 16.00)]
-    [InlineData(4, 32.00)]
-    [InlineData(5, 64.00)]
-    [InlineData(6, 128.00)]
-    [InlineData(7, 256.00)]
-    [InlineData(8, 512.00)]
-    [InlineData(9, 1024.00)]
-    [InlineData(10, 2048.00)]
-    [InlineData(11, 4096.00)]
-    [InlineData(12, 8192.00)]
-    [InlineData(13, 13107.20)]
-    [InlineData(14, 26214.40)]
+    [InlineData(1, 2.60)]
+    [InlineData(2, 5.20)]
+    [InlineData(3, 10.40)]
+    [InlineData(4, 20.80)]
+    [InlineData(5, 41.60)]
+    [InlineData(6, 83.20)]
+    [InlineData(7, 166.40)]
+    [InlineData(8, 332.80)]
+    [InlineData(9, 665.60)]
+    [InlineData(10, 1331.20)]
+    [InlineData(11, 2662.40)]
+    [InlineData(12, 5324.80)]
+    [InlineData(13, 8519.68)]
+    [InlineData(14, 17039.36)]
     public void Settle_NChuan1_All_Hit_Won_And_Miss_Lost(int n, decimal expectedPrize)
     {
         var draft = BdTicketBuilder.BuildFromSteady(SteadyLegs(n), DateTime.Today)!;
@@ -513,11 +510,11 @@ public class BdTicketDevTests
     public void Settle_1Chuan1_Tax_Boundary_Memory()
     {
         var draft = BdTicketBuilder.BuildFromSteady(SteadyLegs(1), DateTime.Today)!;
-        var eq = BdTicketSettlement.Settle(draft, new[] { Hit(5000.00m) });
-        Assert.Equal(10000.00m, eq.PrizeAmount);
-        var over = BdTicketSettlement.Settle(draft, new[] { Hit(5000.01m) });
-        Assert.Equal(8000.02m, over.PrizeAmount);
-        Assert.Equal(MemAfterTax(10000.02m), over.PrizeAmount);
+        const decimal atBoundarySp = 7692.30m;
+        var eq = BdTicketSettlement.Settle(draft, new[] { Hit(atBoundarySp) });
+        Assert.Equal(BdPayout.PrizePerBet(atBoundarySp, 1), eq.PrizeAmount);
+        var over = BdTicketSettlement.Settle(draft, new[] { Hit(7692.31m) });
+        Assert.Equal(8000.00m, over.PrizeAmount);
     }
 
     [Fact]

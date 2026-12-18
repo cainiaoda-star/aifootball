@@ -62,6 +62,10 @@ public static class FinalPriceMath
     public static decimal Roi(int settled, decimal finalHitOddsSum)
         => settled <= 0 ? 0m : Math.Round(finalHitOddsSum / settled, 3);
 
+    /// <summary>北单单关净回报（毛 SP 回报 × 65% 返奖率）。</summary>
+    public static decimal NetRoi(int settled, decimal finalHitOddsSum)
+        => settled <= 0 ? 0m : Math.Round(Roi(settled, finalHitOddsSum) * BdPayout.ReturnRate, 3);
+
     /// <summary>这个回报能不能当账本引用（覆盖率够 + 有命中注）。</summary>
     public static bool Trustworthy(int hits, int finalHits)
         => hits > 0 && HitCoverage(hits, finalHits) >= MinHitCoverage;

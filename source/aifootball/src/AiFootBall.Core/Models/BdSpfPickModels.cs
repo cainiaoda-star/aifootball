@@ -60,6 +60,10 @@ public sealed class BdSpfPick
     /// <summary>把握度分（0~100，串关排序用，越高越稳）。</summary>
     public int Confidence { get; set; }
     public string Reason { get; set; } = "";
+
+    /// <summary>让球方向概率是否达到精选线（55%），仅标注，不改选腿。</summary>
+    public bool IsStrong =>
+        HandicapProbability is decimal p && p >= RecommendationScoring.MinFeaturedHitProbability;
 }
 
 /// <summary>
@@ -72,6 +76,32 @@ public sealed class BdSpfPickDay
     public DateTime Day { get; set; }
     public List<BdSpfPick> Steady { get; set; } = new();
     public List<BdSpfPick> Reverse { get; set; } = new();
+    /// <summary>深盘无大小球规则拦下的场次数（不进串关）。</summary>
+    public int FilteredDeepNoTotal { get; set; }
+    /// <summary>必发极端大热（≥75%）拦下的场次数。</summary>
+    public int FilteredExtremeHot { get; set; }
+}
+
+/// <summary>bd-spf-pick 构建结果（P1-4），供作业结束语区分跳过/失败原因。</summary>
+public enum BdSpfPickBuildReason
+{
+    Ok = 0,
+    NoCards,
+    NoLiveMatches,
+    SpFetchFailed,
+    AllDroppedNoPrice,
+    AllFilteredByRules
+}
+
+public sealed class BdSpfPickBuildResult
+{
+    public BdSpfPickDay? Day { get; init; }
+    public BdSpfPickBuildReason Reason { get; init; } = BdSpfPickBuildReason.Ok;
+    public int CandidateMatches { get; init; }
+    public int AfterLiveFilter { get; init; }
+    public int SteadyBeforePrice { get; init; }
+    public int FilteredDeepNoTotal { get; init; }
+    public int FilteredExtremeHot { get; init; }
 }
 
 /// <summary>北单战绩分组（2026-11-09 加，配套 bd-spf-settle）。</summary>
@@ -94,6 +124,12 @@ public sealed class BdSpfRecordGroup
     /// **这是真实赔付**：北单按 SP 派奖，中多少付多少，不是「假设按推荐价买到」。
     /// </summary>
     public decimal RoiFinal { get; set; }
+
+    /// <summary>北单净回报（Roi × 65% 返奖率，单关口径）。</summary>
+    public decimal NetRoi { get; set; }
+
+    /// <summary>开奖 SP 净回报（RoiFinal × 65%）。</summary>
+    public decimal NetRoiFinal { get; set; }
 
     /// <summary>命中注里拿得到开奖 SP 的注数。</summary>
     public int FinalHits { get; set; }
@@ -119,7 +155,8 @@ public sealed class BdSpfRecord
     public List<BdSpfPickRecordItem> Rows { get; set; } = new();
     public string Note { get; set; } =
         "Roi = 推荐时点 SP 口径，RoiFinal = 开奖 SP 口径（真实赔付）。跟单看 RoiFinal；" +
-        "开奖 SP 只有命中的注才有（未开出的选项没有 SP），所以覆盖率按命中注算。";
+        "开奖 SP 只有命中的注才有（未开出的选项没有 SP），所以覆盖率按命中注算。" +
+        " NetRoi/NetRoiFinal = 毛口径 ×65% 北单返奖率（展示用）。";
 }
 
 /// <summary>北单战绩逐注行（前端表格用）。</summary>

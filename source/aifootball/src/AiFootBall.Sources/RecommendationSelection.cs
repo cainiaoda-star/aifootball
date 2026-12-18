@@ -471,6 +471,9 @@ public static class RecommendationSelection
     public static bool DeepHandicapWithoutTotal(MatchRecommendation x)
         => x.Handicap is decimal h && Math.Abs(h) >= 1.5m && x.TotalLine is not > 0.5m;
 
+    /// <summary>北单串关正路硬拦：深盘且无大小球（勿用宽泛 NotFeatured）。</summary>
+    public static bool IsBdDeepWithoutTotal(MatchRecommendation x) => DeepHandicapWithoutTotal(x);
+
     /// <summary>录入方案时用的过关字符串（如 2串1#3串1）。</summary>
     public static string? PassTypeValue(string board, int featuredCount)
     {

@@ -47,8 +47,9 @@ public class JingcaiOfficialPathTests
             Quote("JQ", "5", 3.20m, 0.40),
             Quote("JQ", "7", 15m, 0.20)
         });
-        Assert.Equal("5", One(goals, "JQ").Option);
-        Assert.Equal(3.20m, One(goals, "JQ").Odds);
+        // 正期望里取概率最高项（非 EV 最高）
+        Assert.Equal("2", One(goals, "JQ").Option);
+        Assert.Equal(8m, One(goals, "JQ").Odds);
         Assert.Equal(-1m, One(tie, "NSPF").Handicap);
         var none = JingcaiOfficialSave.Select(new[]
         {

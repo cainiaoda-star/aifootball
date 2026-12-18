@@ -220,6 +220,7 @@ public class MilkPublishPropagationTests
     {
         var hooks = new RecommendSaveHooks
         {
+            SuppressLegacyDatabaseWrites = true,
             EvaluateGate = _ => Task.FromResult(MilkGateResult.Allow("fresh", DateTime.Now, DateTime.Now)),
             AfterGateSaveMilk = _ =>
             {
@@ -247,7 +248,10 @@ public class MilkPublishPropagationTests
             new BettingCardSource(http),
             new BettingRepository(factory),
             new JcOddsRepository(factory),
-            hooks: hooks);
+            hooks: hooks)
+        {
+            JcBoardSource = _ => Task.FromResult(new List<MatchRecommendation>())
+        };
 
         var save = await svc.RecommendAllAndSaveAsync();
         Assert.False(save.Published);
@@ -260,6 +264,7 @@ public class MilkPublishPropagationTests
     {
         var hooks = new RecommendSaveHooks
         {
+            SuppressLegacyDatabaseWrites = true,
             EvaluateGate = _ => Task.FromResult(MilkGateResult.Reject(
                 "manual-only", null, DateTime.Today.AddHours(16.5), "manual-only:…:degrade=off")),
             RecordRejection = (_, _) => Task.CompletedTask,
@@ -272,7 +277,10 @@ public class MilkPublishPropagationTests
             new BettingCardSource(http),
             new BettingRepository(factory),
             new JcOddsRepository(factory),
-            hooks: hooks);
+            hooks: hooks)
+        {
+            JcBoardSource = _ => Task.FromResult(new List<MatchRecommendation>())
+        };
 
         var save = await svc.RecommendAllAndSaveAsync();
         Assert.False(save.Published);

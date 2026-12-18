@@ -105,7 +105,7 @@ public sealed class BdSpfPickRepository
         await using var tx = await conn.BeginTransactionAsync(ct);
 
         await conn.ExecuteAsync(new CommandDefinition(
-            "DELETE FROM dbo.FbBdSpfPick WHERE PickDate=@d AND Hit IS NULL AND SettledAt IS NULL",
+            BdSpfPickPersistenceSql.DeleteUnsettledByPickDate,
             new { d }, tx, cancellationToken: ct));
 
         var rows = 0;
@@ -114,17 +114,7 @@ public sealed class BdSpfPickRepository
         {
             if (p.MatchId <= 0) continue;
             rows += await conn.ExecuteAsync(new CommandDefinition(
-                @"INSERT INTO dbo.FbBdSpfPick
-                    (PickDate, Kind, MatchId, MatchNo, LeagueName, HomeTeam, AwayTeam, MatchTime,
-                     Side, SideName, Odds, Handicap, HandicapSide, HandicapSideName,
-                     HandicapProbability, HandicapOdds, HandicapModelProb, HandicapMarketProb,
-                     FinalOdds, FinalAt, FinalSource, HitProbability, MarketProb,
-                     RatioHome, RatioAway, PnlIdxHome, PnlIdxAway, Reason, Confidence)
-                  VALUES (@d, @kind, @mid, @no, @lg, @home, @away, @time,
-                          @side, @sideName, @odds, @hcp, @hside, @hsideName,
-                          @hprob, @hodds, @hmodel, @hmarket,
-                          @fo, @fa, @fs, @hit, @market,
-                          @rh, @ra, @ph, @pa, @reason, @conf)",
+                BdSpfPickPersistenceSql.InsertPickIfNotExists,
                 new
                 {
                     d, kind, mid = p.MatchId, no = p.MatchNo, lg = p.LeagueName,
@@ -277,6 +267,8 @@ public sealed class BdSpfPickRepository
                 HitPct = r.Settled > 0 ? Math.Round(r.Hits * 100m / r.Settled, 1) : 0m,
                 Roi = FinalPriceMath.Roi(r.Settled, r.HitOddsSum),
                 RoiFinal = FinalPriceMath.Roi(r.Settled, r.FinalOddsSum),
+                NetRoi = FinalPriceMath.NetRoi(r.Settled, r.HitOddsSum),
+                NetRoiFinal = FinalPriceMath.NetRoi(r.Settled, r.FinalOddsSum),
                 FinalHits = r.FinalHits,
                 FinalCoverage = FinalPriceMath.HitCoverage(r.Hits, r.FinalHits)
             };
@@ -300,6 +292,8 @@ public sealed class BdSpfPickRepository
         sum.HitPct = sum.Settled > 0 ? Math.Round(sum.Hits * 100m / sum.Settled, 1) : 0m;
         sum.Roi = FinalPriceMath.Roi(sum.Settled, oddsSum);
         sum.RoiFinal = FinalPriceMath.Roi(sum.Settled, finalOddsSum);
+        sum.NetRoi = FinalPriceMath.NetRoi(sum.Settled, oddsSum);
+        sum.NetRoiFinal = FinalPriceMath.NetRoi(sum.Settled, finalOddsSum);
         sum.FinalCoverage = FinalPriceMath.HitCoverage(sum.Hits, sum.FinalHits);
         sum.AvgOdds = sum.Settled > 0
             ? Math.Round(rows.Where(r => r.AvgOdds is not null)

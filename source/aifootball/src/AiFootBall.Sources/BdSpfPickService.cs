@@ -1,5 +1,6 @@
 using AiFootBall.Core.Models;
 using AiFootBall.Data;
+using Microsoft.Extensions.Logging;
 
 namespace AiFootBall.Sources;
 
@@ -66,19 +67,26 @@ public sealed class BdSpfPickService
 
     private readonly RecommendationService _svc;
     private readonly BettingRepository _cards;
+    private readonly ILogger<BdSpfPickService>? _log;
 
-    public BdSpfPickService(RecommendationService svc, BettingRepository cards)
+    public BdSpfPickService(RecommendationService svc, BettingRepository cards, ILogger<BdSpfPickService>? log = null)
     {
         _svc = svc;
         _cards = cards;
+        _log = log;
     }
 
-    /// <summary>
-    /// 生成当天北单让球盘推荐（串关用途）。返回 null 表示北单今天没有可选的场次。
-    /// </summary>
     public async Task<BdSpfPickDay?> BuildAsync(CancellationToken ct = default)
+        => (await BuildDetailAsync(ct)).Day;
+
+    /// <summary>
+    /// 生成当天北单让球盘推荐（串关用途）。Day 为 null 时看 <see cref="BdSpfPickBuildResult.Reason"/>。
+    /// </summary>
+    public async Task<BdSpfPickBuildResult> BuildDetailAsync(CancellationToken ct = default)
     {
         var recs = await _svc.RecommendAsync(Boards.Bd, null, ct);
+        if (recs.Count == 0)
+            return new BdSpfPickBuildResult { Reason = BdSpfPickBuildReason.NoCards };
 
         // 北单一期（scheduleDate=今天）的场次会跨到次日凌晨开赛（最晚约 08:50）。
         // BettingCard 没存 scheduleDate/期号，只能用开赛时间界定「今晚这一期」：
@@ -91,7 +99,12 @@ public sealed class BdSpfPickService
                         && r.MatchTime > DateTime.Now)
             .ToList();
 
-        if (live.Count == 0) return null;
+        if (live.Count == 0)
+            return new BdSpfPickBuildResult
+            {
+                Reason = BdSpfPickBuildReason.NoLiveMatches,
+                CandidateMatches = recs.Count
+            };
 
         // 技能10（FbBdHistory 10.8万场回测）口径：竞彩低水大热（主胜≤1.5）+ 让-1 深盘 → 让平 26.4%、EV 0.92。
         // 11-06 版只看必发热度（RatioHome≥70），没有必发数据的小联赛（如捷克甲 1.52 让-1）会漏掉。
@@ -103,10 +116,16 @@ public sealed class BdSpfPickService
             foreach (var c in cards)
                 if (c.MatchId is long mid) spfHomeByMatch[mid] = c.SpfHome;
         }
-        catch { /* 卡片缺失不阻塞出注，退回只看必发热度 */ }
+        catch (Exception ex)
+        {
+            _log?.LogWarning(ex, "北单推荐读取竞彩卡片主胜水位失败");
+        }
 
         var steady = new List<BdSpfPick>();
+        var steadyBeforePrice = 0;
         var reverse = new List<BdSpfPick>();
+        var filteredDeepNoTotal = 0;
+        var filteredExtremeHot = 0;
 
         foreach (var r in live)
         {
@@ -116,6 +135,19 @@ public sealed class BdSpfPickService
 
             // 没有让球盘方向（引擎没算出让球结果）的场次跳过。
             if (r.RecHandicap is not char hside) continue;
+
+            if (RecommendationSelection.IsBdDeepWithoutTotal(r))
+            {
+                filteredDeepNoTotal++;
+                continue;
+            }
+
+            var hotRatio = hside == '3' ? r.RatioHome : hside == '0' ? r.RatioAway : null;
+            if (hotRatio is decimal hr && hr >= RecommendationScoring.ExtremeHotRatio)
+            {
+                filteredExtremeHot++;
+                continue;
+            }
 
             // 教训 1e/1l（11-07 赛果验证 2/2：町田2:1申花、场40克拉科夫2:1、场49阿根廷独立2:1）：
             // 主胜大热 + 深盘让-1 + 引擎还推「让胜」（追大热）→ 「赢球不赢盘」让平才是高概率落点，
@@ -152,6 +184,8 @@ public sealed class BdSpfPickService
             steady.Add(BuildPick(r, hside, reversed: false));
         }
 
+        steadyBeforePrice = steady.Count + reverse.Count;
+
         // 无价注一律丢弃（2026-11-09 实测事故）：北单是实购串关，回报必须靠赔率算，
         // 没有 SP 的注等于「发了一张买不到价、也算不出回报的票」。
         // 当日实例：克里斯蒂安松 vs 瓦勒伦加（平手盘）让负 41.3% 上榜，Odds=NULL——
@@ -178,13 +212,42 @@ public sealed class BdSpfPickService
             .OrderBy(p => p.PnlIdxAway ?? 999)
             .ToList();
 
-        if (steady.Count == 0 && reverse.Count == 0) return null;
-
-        return new BdSpfPickDay
+        if (steady.Count == 0 && reverse.Count == 0)
         {
-            Day = DateTime.Today,
-            Steady = steady,
-            Reverse = reverse
+            var reason = RecommendationService.LastBdSpFetchFailed && steadyBeforePrice == 0
+                ? BdSpfPickBuildReason.SpFetchFailed
+                : steadyBeforePrice > 0
+                    ? BdSpfPickBuildReason.AllDroppedNoPrice
+                    : filteredDeepNoTotal + filteredExtremeHot > 0
+                        ? BdSpfPickBuildReason.AllFilteredByRules
+                        : BdSpfPickBuildReason.AllDroppedNoPrice;
+            return new BdSpfPickBuildResult
+            {
+                Reason = reason,
+                CandidateMatches = recs.Count,
+                AfterLiveFilter = live.Count,
+                SteadyBeforePrice = steadyBeforePrice,
+                FilteredDeepNoTotal = filteredDeepNoTotal,
+                FilteredExtremeHot = filteredExtremeHot
+            };
+        }
+
+        return new BdSpfPickBuildResult
+        {
+            Reason = BdSpfPickBuildReason.Ok,
+            CandidateMatches = recs.Count,
+            AfterLiveFilter = live.Count,
+            SteadyBeforePrice = steadyBeforePrice,
+            FilteredDeepNoTotal = filteredDeepNoTotal,
+            FilteredExtremeHot = filteredExtremeHot,
+            Day = new BdSpfPickDay
+            {
+                Day = DateTime.Today,
+                Steady = steady,
+                Reverse = reverse,
+                FilteredDeepNoTotal = filteredDeepNoTotal,
+                FilteredExtremeHot = filteredExtremeHot
+            }
         };
     }
 

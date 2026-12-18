@@ -16,6 +16,8 @@ public static class BdTicketSettlement
         public int? AwayScore { get; init; }
         /// <summary>开奖 SP（FbBdHistory.ResultSp）。未开出的选项可为空。</summary>
         public decimal? ResultSp { get; init; }
+        /// <summary>延期/取消按规则第十三条视为命中、SP=1（须有可靠来源标记）。</summary>
+        public bool IsVoid { get; init; }
     }
 
     public sealed class Result
@@ -43,31 +45,64 @@ public static class BdTicketSettlement
         var scene = new List<(bool hit, decimal? odds)>();
         var hits = new List<bool?>();
         var hitCount = 0;
+        var singleParlay = ticket.PassType.EndsWith("串1", StringComparison.Ordinal)
+                           && BdTicketRules.BetCount(ticket.PassType, ticket.Legs.Count) == 1;
+
         for (var i = 0; i < ticket.Legs.Count; i++)
         {
             var leg = ticket.Legs[i];
             var o = outcomesBySeq[i];
-            if (o.HomeScore is null || o.AwayScore is null)
-                return new Result { Status = StatusPending, Reason = "missing-score", LineHits = hits };
             if (leg.Handicap is not decimal hcp || leg.PickSide is not char side)
                 return new Result { Status = StatusPending, Reason = "missing-handicap-or-side", LineHits = hits };
 
-            var hit = BdSpfSettlement.Judge(side, o.HomeScore.Value, o.AwayScore.Value, hcp);
+            bool hit;
+            decimal? sp;
+            if (o.IsVoid)
+            {
+                hit = true;
+                sp = 1m;
+            }
+            else
+            {
+                if (o.HomeScore is null || o.AwayScore is null)
+                {
+                    if (singleParlay)
+                    {
+                        var decidedMiss = false;
+                        for (var j = i; j < ticket.Legs.Count; j++)
+                        {
+                            var oj = outcomesBySeq[j];
+                            if (oj.IsVoid) continue;
+                            if (oj.HomeScore is null || oj.AwayScore is null) continue;
+                            var lj = ticket.Legs[j];
+                            if (lj.Handicap is not decimal hj || lj.PickSide is not char sj) continue;
+                            if (!BdSpfSettlement.Judge(sj, oj.HomeScore.Value, oj.AwayScore.Value, hj))
+                            {
+                                decidedMiss = true;
+                                break;
+                            }
+                        }
+                        if (decidedMiss)
+                            return new Result
+                            {
+                                Status = StatusLost,
+                                HitLegCount = hitCount,
+                                PrizeAmount = 0m,
+                                Reason = "miss",
+                                LineHits = hits
+                            };
+                    }
+                    return new Result { Status = StatusPending, Reason = "missing-score", LineHits = hits };
+                }
+
+                hit = BdSpfSettlement.Judge(side, o.HomeScore.Value, o.AwayScore.Value, hcp);
+                sp = hit ? o.ResultSp : null;
+            }
+
             hits.Add(hit);
             if (hit) hitCount++;
-            // 命中腿必须有开奖 SP 才能算奖金；缺 SP → 整票未结算
-            if (hit && o.ResultSp is not > 1m)
-                return new Result { Status = StatusPending, Reason = "missing-result-sp", LineHits = hits };
-            scene.Add((hit, hit ? o.ResultSp : null));
-        }
 
-        // 有未中 → 可结 LOST（无需 SP）
-        if (hitCount < ticket.Legs.Count &&
-            ticket.PassType.EndsWith("串1", StringComparison.Ordinal) &&
-            BdTicketRules.BetCount(ticket.PassType, ticket.Legs.Count) == 1)
-        {
-            // N串1：任一腿未中整票未中
-            if (scene.Any(s => !s.hit))
+            if (singleParlay && !hit)
                 return new Result
                 {
                     Status = StatusLost,
@@ -76,9 +111,13 @@ public static class BdTicketSettlement
                     Reason = "miss",
                     LineHits = hits
                 };
+
+            if (hit && sp is not > 0m)
+                return new Result { Status = StatusPending, Reason = "missing-result-sp", LineHits = hits };
+            scene.Add((hit, hit ? sp : null));
         }
 
-        var prize = PurchaseSettleMath.CalculatePrize(scene, ticket.PassType, ticket.Multiple);
+        var prize = BdPayout.CalculatePrize(scene, ticket.PassType, ticket.Multiple);
         var status = prize > 0 ? StatusWon : StatusLost;
         return new Result
         {

@@ -1267,13 +1267,24 @@ function refNoteHtml(it){
   return `<div class="ref-note">参考 ${esc(bits.join(' · '))} · 不购买</div>`;
 }
 
+function dataGapTags(it){
+  const tags = [];
+  if(it.hasEuDelta === false) tags.push('<span class="gap-tag">缺欧赔</span>');
+  if(it.hasTotalLine === false) tags.push('<span class="gap-tag">缺大小球</span>');
+  if(it.hasExchange === false) tags.push('<span class="gap-tag">缺必发</span>');
+  if(it.totalDefaulted) tags.push('<span class="gap-tag">大小球默认2.6</span>');
+  return tags.join('');
+}
+
 function featTagHtml(board, it){
-  const upset = it.upsetWatch ? '<span class="upset-tag">警惕爆冷</span>' : '';
-  if(!it.isFeatured) return upset;
+  const gap = dataGapTags(it);
+  const upset = it.upsetWatch ? '<span class="upset-tag">警惕爆冷</span>'
+    : (it.upsetNote && String(it.upsetNote).indexOf('无法判断') === 0 ? '<span class="upset-tag muted">无法判断</span>' : '');
+  if(!it.isFeatured) return gap + upset;
   const feat = board === 'bd'
     ? '<span class="feat-tag strong-tag">强推荐</span>'
     : '<span class="feat-tag">精选</span>';
-  return feat + upset;
+  return gap + feat + upset;
 }
 
 function pickKey(board, kind, matchNo){ return `${board}|${kind}|${matchNo}`; }

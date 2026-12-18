@@ -46,6 +46,7 @@ public static class BdTicketDraftEndpoints
                 draftStatus = switchStatus.Enabled ? "issued-blocked-while-dev-gate" : "draft-preview-only",
                 writesDatabase = false,
                 steadyCount,
+                strongRecommendCount = day?.Steady.Count(p => p.IsStrong) ?? 0,
                 usableLegCount,
                 maxSerialPicks = BdSpfPickService.MaxSerialPicks,
                 minTicketLegs = BdTicketRules.MinTicketLegs,
@@ -66,7 +67,8 @@ public static class BdTicketDraftEndpoints
                     {
                         l.Seq, l.MatchNo, l.HomeTeam, l.AwayTeam, l.Handicap,
                         side = l.PickSide, option = l.PickOption, l.Odds,
-                        model = l.ModelProbability, market = l.MarketProbability
+                        model = l.ModelProbability, market = l.MarketProbability,
+                        isStrong = day!.Steady.FirstOrDefault(p => p.MatchNo == l.MatchNo)?.IsStrong == true
                     })
                 },
                 reverseExcluded = day?.Reverse.Count ?? 0

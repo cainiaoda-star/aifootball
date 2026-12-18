@@ -22,4 +22,10 @@ public sealed class RecommendSaveHooks
     public Func<MilkGateResult, CancellationToken, Task>? RecordRejection { get; init; }
 
     public Func<DateTime, CancellationToken, Task<MilkBoardStatus?>>? GetBoardStatus { get; init; }
+
+    /// <summary>测试：跳过观察榜 DELETE/INSERT，仍计算 Legacy* 计数并触发 <see cref="OnLegacyPersistAttempted"/>。</summary>
+    public bool SuppressLegacyDatabaseWrites { get; init; }
+
+    /// <summary>测试：观察榜落库路径被调用时触发（含 Suppress 模式）。</summary>
+    public Action? OnLegacyPersistAttempted { get; init; }
 }

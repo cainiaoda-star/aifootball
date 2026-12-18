@@ -1031,7 +1031,12 @@ if (isolate)
     });
 }
 
-app.MapGet("/api/health", (JobScheduler scheduler) =>
+app.MapGet("/api/health", async (
+    JobScheduler scheduler,
+    JobsOptions jobs,
+    IWebHostEnvironment env,
+    SqlConnectionFactory db,
+    CancellationToken ct) =>
 {
     var tick = scheduler.LastTickAt;
     var seconds = tick == DateTime.MinValue
@@ -1039,23 +1044,36 @@ app.MapGet("/api/health", (JobScheduler scheduler) =>
         : Math.Round((DateTime.Now - tick).TotalSeconds, 1);
     // 启动初期还没跑完第一轮（seconds = null）不算故障
     var stalled = seconds is > 300;
+    var overrides = JobScheduleStore.Load(JobScheduleStore.FilePath(env.ContentRootPath))
+        .Select(e => (e.Name, e.Enabled));
+    var defaults = jobs.Jobs.Select(j => (j.Name, j.Enabled));
+    var criticalJobsDisabled = CriticalJobs.Evaluate(defaults, overrides).ToArray();
+    var freshness = await HealthFreshnessReader.ReadAsync(db, ct);
+    var now = DateTime.Now;
+    var euStale = HealthFreshnessReader.IsStale(freshness.FbOddsEuLastAt, now);
+    var ouStale = HealthFreshnessReader.IsStale(freshness.FbOddsOuLastAt, now);
+    var degraded = criticalJobsDisabled.Length > 0 || euStale || ouStale || freshness.Note is not null;
+    var status = stalled ? "stalled" : degraded ? "degraded" : "ok";
     var body = new
     {
-        status = stalled ? "stalled" : "ok",
-        time = DateTime.Now,
+        status,
+        time = now,
         schedulerTickSecondsAgo = seconds,
         stalled,
-        // 运行构建标识（2026-11-13 加）：值 = 版本戳里的第 5 段（`1.0.0.0+<MVID前8位>`）。
-        // 用途只有一个：回答「现在跑的进程是不是刚部署的那个 dll」。
-        // 比对文件哈希只能证明「文件拷过去了」，证明不了「进程加载的是它」——
-        // 11-12 那次重启靠的是进程启动时间反推，这次让接口自己报出来。
+        criticalJobsDisabled,
+        dataFreshness = new
+        {
+            fbOddsEuLastAt = freshness.FbOddsEuLastAt,
+            fbOddsOuLastAt = freshness.FbOddsOuLastAt,
+            recommendationLastRecDate = freshness.RecommendationLastRecDate,
+            note = freshness.Note
+        },
         build = BuildInfo.Version,
-        // 进程已运行秒数：重启后归零。看它就知道有没有真的重启过（而不是只换了文件）。
         uptimeSeconds = Math.Round((DateTime.Now - Process.GetCurrentProcess().StartTime).TotalSeconds, 0)
     };
-    return stalled
-        ? Results.Json(body, statusCode: 503)
-        : Results.Ok(body);
+    if (stalled)
+        return Results.Json(body, statusCode: 503);
+    return Results.Json(body, statusCode: 200);
 });
 
 // 数据源连通性自检（VPS 部署前测地区、部署后测是否被反爬拦截）。
@@ -1987,7 +2005,8 @@ static object ToItem(MatchRecommendation r)
     halfFullPick = r.HalfFullPick,
     r.IsFeatured, r.PublishMarkets,
     r.Board, r.UpsetWatch, r.UpsetNote,
-    r.TotalLine, r.OuSide, r.OuProbability, r.OuPush, r.OuNote
+    r.TotalLine, r.OuSide, r.OuProbability, r.OuPush, r.OuNote,
+    r.HasEuDelta, r.EuAgeMinutes, r.HasTotalLine, r.HasExchange, r.TotalDefaulted
 };
 }
 

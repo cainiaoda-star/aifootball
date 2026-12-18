@@ -600,7 +600,15 @@ public sealed class RecommendationService
 
             HotWatch.Mark(rec);
 
-            if (UpsetWatch.Matches(spfHome, delta, rh))
+            rec.HasEuDelta = delta is not null;
+            rec.HasTotalLine = line is not null;
+            rec.HasExchange = rh is not null || rd is not null || ra is not null;
+            if (string.Equals(board, Boards.Bd, StringComparison.OrdinalIgnoreCase) && !rec.HasTotalLine)
+                rec.TotalDefaulted = true;
+
+            if (!rec.HasEuDelta)
+                rec.UpsetNote = "无法判断（缺欧赔）";
+            else if (UpsetWatch.Matches(spfHome, delta, rh))
             {
                 rec.UpsetWatch = true;
                 rec.UpsetNote = UpsetWatch.Note(spfHome!.Value, delta!.Value, rh!.Value);
@@ -618,6 +626,9 @@ public sealed class RecommendationService
     private static Dictionary<long, BdMarketOdds> _bdSp = new();
     private static DateTime _bdSpAt = DateTime.MinValue;
 
+    /// <summary>最近一次北单 SP 抓取是否失败（供 bd-spf-pick 结束语）。</summary>
+    public static bool LastBdSpFetchFailed { get; private set; }
+
     private async Task<Dictionary<long, BdMarketOdds>> BdSpAsync(CancellationToken ct)
     {
         await BdSpGate.WaitAsync(ct);
@@ -625,16 +636,23 @@ public sealed class RecommendationService
         {
             // 夹具优先、且不写入静态缓存，避免污染同进程其它用例
             if (BdSpSource is not null)
+            {
+                LastBdSpFetchFailed = false;
                 return await BdSpSource(ct);
+            }
 
             if (DateTime.Now - _bdSpAt < TimeSpan.FromMinutes(3)) return _bdSp;
             try
             {
+                LastBdSpFetchFailed = false;
                 var map = await _cardSource.FetchBdSpfAsync(ct);
                 if (map.Count > 0) { _bdSp = map; _bdSpAt = DateTime.Now; }
             }
             catch (OperationCanceledException) { throw; }
-            catch { /* 拿不到 SP 时仍按概率推，只是不显示 SP */ }
+            catch
+            {
+                LastBdSpFetchFailed = true;
+            }
             return _bdSp;
         }
         finally { BdSpGate.Release(); }
@@ -903,7 +921,9 @@ public sealed class RecommendationService
             var retry = MilkSlotRetryStore.Decide(now);
             if (retry is MilkSlotRetry.Decision.Wait or MilkSlotRetry.Decision.StopUnrefreshed)
             {
-                var held = RecommendSaveResult.Unrefreshed(MilkSlotRetry.Message(retry));
+                var legacySlot = await BuildAndPersistLegacyBoardsAsync(ct);
+                var held = RecommendSaveResult.Unrefreshed(
+                    MilkSlotRetry.Message(retry), legacySlot.LegacySaved, legacySlot.LegacyDeleted, legacySlot.Boards);
                 await TryWriteOfficialSnapshot(held, salesDate);
                 return held;
             }
@@ -914,11 +934,15 @@ public sealed class RecommendationService
         var (boardStatus, boardStatusError) = await TryReadBoardStatusAsync(salesDate, ct);
         var priorPublishedAt = boardStatus?.PublishedAt;
 
+        // 观察榜与否决台账不受 MilkBatchGate 约束；闸只挡大奶发布。
+        var legacy = await BuildAndPersistLegacyBoardsAsync(ct);
+
         var gate = await EvaluateMilkBatchGateAsync(ct);
         if (gate.Band != MilkGateBand.Allow)
         {
             await RecordGateRejectionAsync(gate, ct);
-            var blocked = RecommendSaveResult.FromGate(gate, priorPublishedAt, boardStatusError);
+            var blocked = RecommendSaveResult.FromGate(
+                gate, priorPublishedAt, boardStatusError, legacy.Boards, legacy.LegacySaved, legacy.LegacyDeleted);
             await TryWriteOfficialSnapshot(blocked, salesDate);
             return blocked;
         }
@@ -927,7 +951,8 @@ public sealed class RecommendationService
         if (_hooks?.AfterGateSaveMilk is { } afterGate)
         {
             var (hookBoards, hookMilk) = await afterGate(ct);
-            return RecommendSaveResult.FromMilkOutcome(hookMilk, hookBoards, priorPublishedAt, boardStatusError);
+            return RecommendSaveResult.FromMilkOutcome(
+                hookMilk, hookBoards, priorPublishedAt, boardStatusError, legacy.LegacySaved, legacy.LegacyDeleted);
         }
 
         if (SaveMilkSubstitute is not null)
@@ -936,18 +961,36 @@ public sealed class RecommendationService
             if (lostLease is not null) return lostLease;
             var fixtureMilk = await SaveMilkAsync(null, ct);
             var savedFromFixture = RecommendSaveResult.FromMilkOutcome(
-                fixtureMilk, new Dictionary<string, List<MatchRecommendation>>(), priorPublishedAt, boardStatusError);
+                fixtureMilk, legacy.Boards, priorPublishedAt, boardStatusError, legacy.LegacySaved, legacy.LegacyDeleted);
             return await NoteMilkFailure(now, salesDate, savedFromFixture, ct);
         }
 
+        var lost = await EnsureRetryLeaseAsync(now, salesDate, ct);
+        if (lost is not null) return lost;
+
+        var milk = await SaveMilkAsync(legacy.Raw.GetValueOrDefault(Boards.Jc), ct);
+        LastJingcaiChainStatus = await JingcaiOfficialSave.RunPrepared(
+            PreparedJingcaiInputs, JingcaiClosedBoard.Instance, ct);
+        var saved = RecommendSaveResult.FromMilkOutcome(
+            milk, legacy.Boards, priorPublishedAt, boardStatusError, legacy.LegacySaved, legacy.LegacyDeleted);
+        return await NoteMilkFailure(now, salesDate, saved, ct);
+    }
+
+    private sealed record LegacyBoardPersist(
+        int LegacyDeleted,
+        int LegacySaved,
+        Dictionary<string, List<MatchRecommendation>> Boards,
+        Dictionary<string, List<MatchRecommendation>> Raw);
+
+    /// <summary>竞彩观察榜 + 否决台账；在闸判定之前执行。</summary>
+    private async Task<LegacyBoardPersist> BuildAndPersistLegacyBoardsAsync(CancellationToken ct)
+    {
         var all = new Dictionary<string, List<MatchRecommendation>>();
         var toSave = new List<RecommendationRecord>();
-        // ForDisplay 会把非北单的让球方向清掉（那是给页面展示用的），但落库和出票都要用它。
-        // 清空之后 Recommendation.HandicapHit 永远算不出来，票也就永远无法结算，
-        // 所以先在展示过滤之前留一份，落库前再回填回去。
         var hcpSnapshot = new Dictionary<string, (char? Pick, decimal? Line)>(StringComparer.Ordinal);
-        // 大奶推荐与出票用的未过滤名单（与 /api/recommend 的 hcpRows 同源）。
         var raw = new Dictionary<string, List<MatchRecommendation>>();
+        var legacyDeleted = 0;
+        var suppress = _hooks?.SuppressLegacyDatabaseWrites == true;
 
         foreach (var board in new[] { Boards.Jc })
         {
@@ -962,19 +1005,18 @@ public sealed class RecommendationService
             var strong = RecommendationSelection.ForDisplay(board, recs);
             all[board] = strong;
 
-            // 把让球方向补回来，落库和出票都要
             foreach (var r in strong)
                 if (r.MatchNo is not null && hcpSnapshot.TryGetValue($"{board}:{r.MatchNo}", out var h))
                     (r.RecHandicap, r.Handicap) = h;
 
-            // 先清当日该板块旧精选，再写入；否则被策略踢出的场次会一直留在复盘表里
-            await _repo.DeleteRecommendationsByBoardDateAsync(board, DateTime.Today, ct);
+            _hooks?.OnLegacyPersistAttempted?.Invoke();
 
-            // 被挡下的场次也留一份。以前只写「发出去的」，于是「75% 极端大热」
-            // 这条规则近 30 天在库里出现 0 次——挡掉了什么、挡得对不对，无从回溯。
-            // 台账独立一张表，不进命中率、不进校准，不影响任何发布决策。
-            await _repo.DeleteVetoesByBoardDateAsync(board, DateTime.Today, ct);
-            await _repo.SaveVetoesAsync(VetoLog.Build(board, recs, strong, DateTime.Today), ct);
+            if (!suppress)
+            {
+                legacyDeleted += await _repo.DeleteRecommendationsByBoardDateAsync(board, DateTime.Today, ct);
+                legacyDeleted += await _repo.DeleteVetoesByBoardDateAsync(board, DateTime.Today, ct);
+                await _repo.SaveVetoesAsync(VetoLog.Build(board, recs, strong, DateTime.Today), ct);
+            }
 
             foreach (var r in strong)
             {
@@ -1011,10 +1053,8 @@ public sealed class RecommendationService
             }
         }
 
-        // 盘口采集时间最后统一回填：校准报表要按「盘龄」分层看命中率，
-        // 否则无法区分「模型不准」和「喂进去的是三天前的盘」。
         var ids = toSave.Where(r => r.MatchId is not null).Select(r => r.MatchId!.Value).Distinct().ToList();
-        if (ids.Count > 0)
+        if (!suppress && ids.Count > 0)
         {
             var fresh = await _repo.GetMarketFreshnessAsync(ids, ct);
             foreach (var r in toSave)
@@ -1022,19 +1062,10 @@ public sealed class RecommendationService
                     r.DataAt = at;
         }
 
-        await _repo.SaveRecommendationsAsync(toSave, ct);
+        if (!suppress)
+            await _repo.SaveRecommendationsAsync(toSave, ct);
 
-        var lost = await EnsureRetryLeaseAsync(now, salesDate, ct);
-        if (lost is not null) return lost;
-
-        // 旧算法仍由上面的 ForDisplay 与 SaveRecommendationsAsync、以及 SaveMilkAsync 落库。
-        // 那是观察榜，本轮不删。新链只接收 SaveMilkAsync 备好的全档盘口，
-        // 交给同一个 Execute。候选关闭时 Execute 只给出选项，不提交，所以不会和旧算法双写。
-        var milk = await SaveMilkAsync(raw.GetValueOrDefault(Boards.Jc), ct);
-        LastJingcaiChainStatus = await JingcaiOfficialSave.RunPrepared(
-            PreparedJingcaiInputs, JingcaiClosedBoard.Instance, ct);
-        var saved = RecommendSaveResult.FromMilkOutcome(milk, all, priorPublishedAt, boardStatusError);
-        return await NoteMilkFailure(now, salesDate, saved, ct);
+        return new LegacyBoardPersist(legacyDeleted, toSave.Count, all, raw);
     }
 
     /// <summary>
@@ -1176,9 +1207,11 @@ public sealed class RecommendationService
         return saved;
     }
 
-    private async Task<RecommendSaveResult> Hold(DateTime salesDate, string message)
+    private async Task<RecommendSaveResult> Hold(
+        DateTime salesDate, string message, LegacyBoardPersist? legacy = null)
     {
-        var held = RecommendSaveResult.Unrefreshed(message);
+        var held = RecommendSaveResult.Unrefreshed(
+            message, legacy?.LegacySaved ?? 0, legacy?.LegacyDeleted ?? 0, legacy?.Boards);
         try { await TryWriteOfficialSnapshot(held, salesDate); }
         catch (OperationCanceledException) { throw; }
         catch { /* 快照失败不把库故障说成发布成功 */ }

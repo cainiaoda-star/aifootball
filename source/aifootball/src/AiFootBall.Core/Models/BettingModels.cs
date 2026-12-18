@@ -130,6 +130,17 @@ public sealed class MatchRecommendation
     /// <summary>大小球盘口线（用于进球数预测）</summary>
     public decimal? TotalLine { get; set; }
 
+    /// <summary>是否有欧赔主胜升降数据（初终盘 delta）。</summary>
+    public bool HasEuDelta { get; set; }
+    /// <summary>欧赔采样距今分钟数；无 delta 时为 null。</summary>
+    public int? EuAgeMinutes { get; set; }
+    /// <summary>是否有大小球盘口线。</summary>
+    public bool HasTotalLine { get; set; }
+    /// <summary>是否有必发占比数据。</summary>
+    public bool HasExchange { get; set; }
+    /// <summary>北单：大小球缺失、引擎使用默认 2.6 总进球。</summary>
+    public bool TotalDefaulted { get; set; }
+
     /// <summary>最可能比分（2 个，如 "3:2"）。精选发出去之前清空，不进投注。</summary>
     public List<string> ScoreCandidates { get; set; } = new();
     /// <summary>最可能进球数（2 个，如 4、5）。精选发出去之前清空，不进投注。</summary>

@@ -1,3 +1,4 @@
+using AiFootBall.Core.Models;
 using AiFootBall.Core.Options;
 using AiFootBall.Sources;
 
@@ -34,11 +35,17 @@ public sealed class SchedulerHostedService : BackgroundService
             // 主循环不会再进；没有这个起点，/api/health 会一直把「调度器已死」报成 ok。
             _scheduler.MarkStarting();
             await _scheduler.InitializeAsync(stoppingToken);
-            foreach (var saved in JobScheduleStore.Load(JobScheduleStore.FilePath(_env.ContentRootPath)))
+            var overlayPath = JobScheduleStore.FilePath(_env.ContentRootPath);
+            foreach (var saved in JobScheduleStore.Load(overlayPath))
             {
                 var (ok, message) = _scheduler.Update(saved.Name, saved.Cron, saved.Enabled, saved.Hours, saved.RecheckMinutes);
                 if (!ok) _logger.LogWarning("忽略已保存的采集时间 {Name}：{Message}", saved.Name, message);
             }
+            var disabledCritical = CriticalJobs.Evaluate(
+                _options.Jobs.Select(j => (j.Name, j.Enabled)),
+                JobScheduleStore.Load(overlayPath).Select(s => (s.Name, s.Enabled)));
+            foreach (var jobName in disabledCritical)
+                _logger.LogWarning("关键作业被覆盖层停用：{JobName}", jobName);
             await _scheduler.RunAsync(stoppingToken);
         }
         catch (OperationCanceledException)

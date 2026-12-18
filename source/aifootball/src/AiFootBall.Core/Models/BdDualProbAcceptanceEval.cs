@@ -114,7 +114,11 @@ public static class BdDualProbAcceptanceEval
         public int FinalOddsVsResultSpMismatch { get; init; }
         public decimal HitRatePct { get; init; }
         public decimal RoiFinal { get; init; }
+        /// <summary>毛 RoiFinal × 65%；判定仍用 RoiFinal，本字段仅展示（口径待用户确认）。</summary>
+        public decimal NetRoiFinal { get; init; }
         public decimal? AvgPxSp { get; init; }
+        /// <summary>avg(p×SP) × 65%；判定仍用 AvgPxSp。</summary>
+        public decimal? NetEv { get; init; }
         public int AvgPxSpN { get; init; }
         public decimal EdgeMean { get; init; }
         public bool SampleBelowFloor { get; init; }
@@ -263,8 +267,10 @@ public static class BdDualProbAcceptanceEval
         }
 
         var roi = FinalPriceMath.Roi(n, finalOddsSum);
+        var netRoiFinal = FinalPriceMath.NetRoi(n, finalOddsSum);
         var hitRate = n <= 0 ? 0m : Math.Round(hits * 100m / n, 2);
         var avgPx = pxN > 0 ? Math.Round(pxSum / pxN, 4) : (decimal?)null;
+        var netEv = avgPx is decimal ap ? Math.Round(ap * BdPayout.ReturnRate, 4) : (decimal?)null;
         var edgeMean = n > 0 ? Math.Round(edgeSum / n, 4) : 0m;
         // 展示用保留 1 位；判定用未四舍五入比值。命中 0 → 比值 0、不达标（勿当 100%）。
         var coverageRatio = hits <= 0 ? 0m : (decimal)hitsWithPay / hits;
@@ -315,7 +321,9 @@ public static class BdDualProbAcceptanceEval
             FinalOddsVsResultSpMismatch = spMismatch,
             HitRatePct = hitRate,
             RoiFinal = roi,
+            NetRoiFinal = netRoiFinal,
             AvgPxSp = avgPx,
+            NetEv = netEv,
             AvgPxSpN = pxN,
             EdgeMean = edgeMean,
             SampleBelowFloor = below,

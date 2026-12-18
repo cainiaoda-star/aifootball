@@ -1108,8 +1108,20 @@ public sealed class JobScheduler
                     break;
                 }
                 var cards = await _recommendation.CollectCardsAsync(ct);
+                var gap = "";
+                if (cards.SyncSuccess && _recommendation is not null)
+                {
+                    try
+                    {
+                        var scored = await _recommendation.RecommendAsync(Boards.Jc, null, ct);
+                        gap = RecommendDataCompleteness.FormatEndNote(scored);
+                        if (!string.IsNullOrEmpty(gap)) gap = "；" + gap;
+                    }
+                    catch (OperationCanceledException) { throw; }
+                    catch { /* 计数失败不掩盖采集结果 */ }
+                }
                 result = cards.SyncSuccess
-                    ? CollectionResult.Ok(cards.TotalRows, cards.SyncMessage)
+                    ? CollectionResult.Ok(cards.TotalRows, cards.SyncMessage + gap)
                     : CollectionResult.Fail(cards.TotalRows, cards.SyncMessage);
                 break;
             }
@@ -1292,16 +1304,37 @@ public sealed class JobScheduler
                     result = CollectionResult.Fail("北单推荐服务未注入");
                     break;
                 }
-                var day = await _bdSpfPick.BuildAsync(ct);
+                var built = await _bdSpfPick.BuildDetailAsync(ct);
+                var day = built.Day;
                 if (day is null)
                 {
-                    result = CollectionResult.Ok(0, "北单推荐：今天没有可选的场次或模型未就绪");
+                    var failMsg = built.Reason switch
+                    {
+                        BdSpfPickBuildReason.SpFetchFailed => "北单推荐失败：北单 SP 抓取异常",
+                        BdSpfPickBuildReason.NoCards => "北单推荐跳过：今日无北单卡片",
+                        BdSpfPickBuildReason.NoLiveMatches => "北单推荐跳过：无未开赛的当期场次",
+                        BdSpfPickBuildReason.AllFilteredByRules =>
+                            $"北单推荐：规则过滤后无注（深盘无大小球 {built.FilteredDeepNoTotal}、必发大热 {built.FilteredExtremeHot}）",
+                        BdSpfPickBuildReason.AllDroppedNoPrice => "北单推荐：候选均无可用 SP",
+                        _ => "北单推荐：今天没有可选的场次或模型未就绪"
+                    };
+                    if (built.Reason is BdSpfPickBuildReason.SpFetchFailed)
+                        result = CollectionResult.Fail(failMsg);
+                    else if (built.Reason is BdSpfPickBuildReason.NoCards or BdSpfPickBuildReason.NoLiveMatches)
+                        result = CollectionResult.Skipped(failMsg);
+                    else
+                        result = CollectionResult.Ok(0, failMsg);
                     break;
                 }
                 await _bdSpfRepo.EnsureTableAsync(ct);
                 var rows = await _bdSpfRepo.SaveDayAsync(DateTime.Today, day, ct);
+                var strong = day.Steady.Count(p => p.IsStrong);
+                var filterNote = day.FilteredDeepNoTotal + day.FilteredExtremeHot > 0
+                    ? $"；规则拦下 深盘无大小球 {day.FilteredDeepNoTotal}、必发大热 {day.FilteredExtremeHot}"
+                    : "";
                 result = CollectionResult.Ok(rows,
-                    $"北单推荐：确定性正路 {day.Steady.Count} 注 + 反向价值 {day.Reverse.Count} 注，已落库");
+                    $"北单推荐：确定性正路 {day.Steady.Count} 注 + 反向价值 {day.Reverse.Count} 注"
+                    + $"（强推荐 {strong}/{day.Steady.Count}）{filterNote}，已落库");
                 break;
             }
 
@@ -1320,7 +1353,8 @@ public sealed class JobScheduler
                 result = CollectionResult.Ok(settled, settled == 0
                     ? $"北单结算：没有新的可判注单（近 30 天已结算 {t.Settled} 注、待结算 {t.Pending} 注）"
                     : $"北单结算：补判 {settled} 注；近 30 天累计 {t.Settled} 注 {t.Hits} 中"
-                      + $"（{t.HitPct:0.0}%），回报 {t.Roi:0.000}（推荐时点 SP，非实购价）");
+                      + $"（{t.HitPct:0.0}%），回报 {t.Roi:0.000} / 净 {t.NetRoi:0.000}（推荐 SP）；"
+                      + $" 开奖 SP {t.RoiFinal:0.000} / 净 {t.NetRoiFinal:0.000}");
                 break;
             }
 
@@ -1477,9 +1511,14 @@ public sealed class JobScheduler
                 var funnel = all.Count == 0
                     ? "无盘口"
                     : string.Join("/", all.Select(kv => $"{kv.Key} {kv.Value.Count}"));
+                var legacyNote = save.LegacySaved > 0 || save.LegacyDeleted > 0
+                    ? $"；观察榜 写{save.LegacySaved} 删{save.LegacyDeleted}"
+                    : "";
+                var gapNote = RecommendDataCompleteness.FormatEndNote(save.Boards.Values.SelectMany(v => v));
+                var gapSuffix = string.IsNullOrEmpty(gapNote) ? "" : "；" + gapNote;
                 var note = MilkJobEndNote.Format(
                     save.Published, save.RunId, save.Written, save.Voided, save.Skipped, save.Unused,
-                    save.Published ? "无" : save.Message, funnel, sample) + boardNote;
+                    save.Published ? "无" : save.Message, funnel, sample) + boardNote + legacyNote + gapSuffix;
                 if (save.Outcome is "gate-skip" || save.Verdict == "cross-day-skip")
                 {
                     // 跨日跳过仍记跳过，但结束语必须是告警，不得写成无声成功。

@@ -147,6 +147,11 @@ public sealed class FitTraceDbProbe
 
 public sealed class FitTraceDbFactAttribute : FactAttribute
 {
+    public FitTraceDbFactAttribute()
+    {
+        if (!FitTraceDbProbe.Available)
+            Skip = FitTraceDbProbe.Reason;
+    }
 }
 
 public sealed class FitTraceDbFixture : IAsyncLifetime
@@ -156,8 +161,11 @@ public sealed class FitTraceDbFixture : IAsyncLifetime
     public async Task InitializeAsync()
     {
         if (!FitTraceDbProbe.Available)
-            throw new InvalidOperationException(FitTraceDbProbe.Reason
-                + " 阻塞：DDL、批量写入、回滚、并发、内容复用、内容变化、SaveMilkAsync 真入口、RefreshAsync 留痕失败、旧版兼容都没有在隔离库执行。未连接生产机默认实例。");
+        {
+            Factory = new SqlConnectionFactory(
+                "Server=.;Database=master;Trusted_Connection=True;Connect Timeout=1");
+            return;
+        }
 
         try
         {

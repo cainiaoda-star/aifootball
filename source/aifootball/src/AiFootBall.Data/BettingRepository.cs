@@ -1169,16 +1169,12 @@ public sealed class BettingRepository
 
     /* ---------------- 推荐记录 ---------------- */
 
-    /// <summary>删掉某日某板块全部推荐（重算精选前清场，避免旧「够格」残留）。</summary>
-    public async Task DeleteRecommendationsByBoardDateAsync(string board, DateTime recDate, CancellationToken ct = default)
+    /// <summary>删掉某日某板块未开赛且未结算的推荐（重算精选前清场，已开赛行保留）。</summary>
+    public async Task<int> DeleteRecommendationsByBoardDateAsync(string board, DateTime recDate, CancellationToken ct = default)
     {
         await using var conn = await _factory.OpenAsync(ct);
-        // 只清还没结算的。已回填赛果的行删了就永久丢失命中记录，
-        // 而重算本身会越来越频繁（T−60min 那一轮每 10 分钟一次），
-        // 一天里晚场重算会把早场的赛果反复抹掉。
-        await conn.ExecuteAsync(new CommandDefinition(
-            @"DELETE FROM dbo.Recommendation
-              WHERE Board = @b AND RecDate = @rd AND ActualResult IS NULL",
+        return await conn.ExecuteAsync(new CommandDefinition(
+            RecommendationPersistenceSql.DeleteRecommendationsByBoardDate,
             new { b = board, rd = recDate.Date }, cancellationToken: ct));
     }
 
@@ -1267,12 +1263,12 @@ public sealed class BettingRepository
         }
     }
 
-    /// <summary>删除某板块某天的否决记录（重跑当天作业时先清，避免残留旧场次）。</summary>
-    public async Task DeleteVetoesByBoardDateAsync(string board, DateTime recDate, CancellationToken ct = default)
+    /// <summary>删除某板块某天未开赛的否决记录（已开赛行保留供回溯）。</summary>
+    public async Task<int> DeleteVetoesByBoardDateAsync(string board, DateTime recDate, CancellationToken ct = default)
     {
         await using var conn = await _factory.OpenAsync(ct);
-        await conn.ExecuteAsync(new CommandDefinition(
-            @"DELETE FROM dbo.RecommendationVeto WHERE Board = @b AND RecDate = @rd",
+        return await conn.ExecuteAsync(new CommandDefinition(
+            RecommendationPersistenceSql.DeleteVetoesByBoardDate,
             new { b = board, rd = recDate.Date }, cancellationToken: ct));
     }
 

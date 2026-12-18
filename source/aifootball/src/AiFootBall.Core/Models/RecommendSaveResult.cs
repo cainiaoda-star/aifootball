@@ -17,6 +17,10 @@ public sealed class RecommendSaveResult
     public int Voided { get; init; }
     public int Skipped { get; init; }
     public int Unused { get; init; }
+    /// <summary>观察榜（Recommendation + 否决台账）写入行数；与闸/大奶无关。</summary>
+    public int LegacySaved { get; init; }
+    /// <summary>观察榜删除行数（仅未开赛且未结算）。</summary>
+    public int LegacyDeleted { get; init; }
     public Dictionary<string, List<MatchRecommendation>> Boards { get; init; } = new();
     /// <summary>当前页面对应受注日的成功发布时间；读失败时保持 null，不得伪造 Now。</summary>
     public DateTime? BoardPublishedAt { get; init; }
@@ -33,7 +37,9 @@ public sealed class RecommendSaveResult
         MilkSaveOutcome milk,
         Dictionary<string, List<MatchRecommendation>> boards,
         DateTime? priorBoardPublishedAt,
-        string? boardStatusError = null)
+        string? boardStatusError = null,
+        int legacySaved = 0,
+        int legacyDeleted = 0)
     {
         return milk.Kind switch
         {
@@ -48,6 +54,8 @@ public sealed class RecommendSaveResult
                 Voided = milk.Voided,
                 Skipped = milk.Skipped,
                 Unused = milk.Unused,
+                LegacySaved = legacySaved,
+                LegacyDeleted = legacyDeleted,
                 Boards = boards,
                 // 只用本轮 Publish 回传的时刻；没有则保留事先读到的旧榜时间，绝不 DateTime.Now
                 BoardPublishedAt = milk.PublishedAt ?? priorBoardPublishedAt,
@@ -64,6 +72,8 @@ public sealed class RecommendSaveResult
                 Voided = milk.Voided,
                 Skipped = milk.Skipped,
                 Unused = milk.Unused,
+                LegacySaved = legacySaved,
+                LegacyDeleted = legacyDeleted,
                 Boards = boards,
                 BoardPublishedAt = priorBoardPublishedAt,
                 BoardStatusError = boardStatusError
@@ -74,6 +84,8 @@ public sealed class RecommendSaveResult
                 Outcome = "not-configured",
                 Verdict = "not-configured",
                 Message = milk.Reason,
+                LegacySaved = legacySaved,
+                LegacyDeleted = legacyDeleted,
                 Boards = boards,
                 BoardPublishedAt = priorBoardPublishedAt,
                 BoardStatusError = boardStatusError
@@ -89,6 +101,8 @@ public sealed class RecommendSaveResult
                 Voided = milk.Voided,
                 Skipped = milk.Skipped,
                 Unused = milk.Unused,
+                LegacySaved = legacySaved,
+                LegacyDeleted = legacyDeleted,
                 Boards = boards,
                 BoardPublishedAt = priorBoardPublishedAt,
                 BoardStatusError = boardStatusError
@@ -96,17 +110,29 @@ public sealed class RecommendSaveResult
         };
     }
 
-    public static RecommendSaveResult Unrefreshed(string reason)
+    public static RecommendSaveResult Unrefreshed(
+        string reason,
+        int legacySaved = 0,
+        int legacyDeleted = 0,
+        Dictionary<string, List<MatchRecommendation>>? boards = null)
         => new()
         {
             Published = false,
             Outcome = "unrefreshed",
             Verdict = "unrefreshed",
-            Message = reason
+            Message = reason,
+            LegacySaved = legacySaved,
+            LegacyDeleted = legacyDeleted,
+            Boards = boards ?? new Dictionary<string, List<MatchRecommendation>>()
         };
 
     public static RecommendSaveResult FromGate(
-        MilkGateResult gate, DateTime? boardPublishedAt, string? boardStatusError = null)
+        MilkGateResult gate,
+        DateTime? boardPublishedAt,
+        string? boardStatusError = null,
+        Dictionary<string, List<MatchRecommendation>>? boards = null,
+        int legacySaved = 0,
+        int legacyDeleted = 0)
     {
         var skip = gate.Band == MilkGateBand.Skip;
         return new RecommendSaveResult
@@ -115,7 +141,9 @@ public sealed class RecommendSaveResult
             Outcome = skip ? "gate-skip" : "gate-reject",
             Verdict = gate.Verdict,
             Message = string.IsNullOrWhiteSpace(gate.FailReason) ? gate.Verdict : gate.FailReason,
-            Boards = new Dictionary<string, List<MatchRecommendation>>(),
+            LegacySaved = legacySaved,
+            LegacyDeleted = legacyDeleted,
+            Boards = boards ?? new Dictionary<string, List<MatchRecommendation>>(),
             BoardPublishedAt = boardPublishedAt,
             BoardStatusError = boardStatusError
         };

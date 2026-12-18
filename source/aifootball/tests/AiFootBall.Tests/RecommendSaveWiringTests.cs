@@ -15,11 +15,23 @@ public class RecommendSaveWiringTests
         var http = new HttpClient();
         var factory = new SqlConnectionFactory(
             "Server=(localdb)\\none;Database=AiFootBall_WiringProbe_DO_NOT_CONNECT;Trusted_Connection=True;TrustServerCertificate=True");
-        return new RecommendationService(
+        var wired = new RecommendSaveHooks
+        {
+            EvaluateGate = hooks.EvaluateGate,
+            AfterGateSaveMilk = hooks.AfterGateSaveMilk,
+            RecordRejection = hooks.RecordRejection,
+            GetBoardStatus = hooks.GetBoardStatus,
+            SuppressLegacyDatabaseWrites = true
+        };
+        var svc = new RecommendationService(
             new BettingCardSource(http),
             new BettingRepository(factory),
             new JcOddsRepository(factory),
-            hooks: hooks);
+            hooks: wired)
+        {
+            JcBoardSource = _ => Task.FromResult(new List<MatchRecommendation>())
+        };
+        return svc;
     }
 
     [Fact]

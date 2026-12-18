@@ -199,6 +199,9 @@ CREATE TABLE dbo.BdTicketDraftEvidence (
             ? Math.Round(preTax * 0.8m, 2, MidpointRounding.AwayFromZero)
             : Math.Round(preTax, 2, MidpointRounding.AwayFromZero);
 
+    /// <summary>竞彩毛税前 ×65% 后按北单扣税（与 BdPayout 一致）。</summary>
+    private static decimal BdFromJcPreTax(decimal jcPreTax) => AfterTax(jcPreTax * BdPayout.ReturnRate);
+
     [Fact]
     public void AfterTax_Locks_20480_To_16384()
     {
@@ -304,7 +307,7 @@ VALUES (209901,1,9101,N'H9101',N'A9101','2099-01-03',-1,3,0,'3',2.50);"
         // 13串1 全中：税前 2*2.5*2^12=20480 → 税后 16384（单注>10000 扣 20%）
         var expected = 2m * 2.50m;
         for (var i = 0; i < 12; i++) expected *= 2.00m;
-        Assert.Equal(AfterTax(expected), after.PrizeAmount);
+        Assert.Equal(BdFromJcPreTax(expected), after.PrizeAmount);
         Assert.All(after.Legs, l => Assert.True(l.LineHit));
 
         // 已结算重复 Upsert 不覆盖
@@ -440,7 +443,7 @@ VALUES (209912,3,NULL,N'独一主队',N'独一客队','2099-03-01',-1,1,0,'3',9.
         Assert.Equal("WON", after!.Status);
         var prize9501 = 2m * 2.40m;
         for (var i = 0; i < 12; i++) prize9501 *= 2.00m;
-        Assert.Equal(AfterTax(prize9501), after.PrizeAmount);
+        Assert.Equal(BdFromJcPreTax(prize9501), after.PrizeAmount);
     }
 
     [Fact]
@@ -514,7 +517,7 @@ VALUES (209916,6,9710005,N'H9710005',N'A9710005','2099-02-15',-1,3,0,'3',2.00);"
         // 税前 2*2.1*2^5 = 134.4 < 10000 → 不扣税
         var expected = 2m * 2.10m;
         for (var i = 0; i < 5; i++) expected *= 2.00m;
-        Assert.Equal(expected, after.PrizeAmount);
+        Assert.Equal(BdFromJcPreTax(expected), after.PrizeAmount);
     }
 
     [Fact]
@@ -584,7 +587,7 @@ VALUES (209923,1,9902,N'H9902',N'A9902','2099-03-02',-1,3,0,'3',2.30);"
         Assert.Equal("WON", after!.Status);
         var prize9902 = 2m * 2.30m;
         for (var i = 0; i < 12; i++) prize9902 *= 2.00m;
-        Assert.Equal(AfterTax(prize9902), after.PrizeAmount);
+        Assert.Equal(BdFromJcPreTax(prize9902), after.PrizeAmount);
     }
 
     [Fact]
@@ -670,7 +673,7 @@ VALUES (209930,1,NULL,N'次日主队',N'次日客队','2099-04-02',-1,3,0,'3',2.
         Assert.Equal("WON", after!.Status);
         var prize9810 = 2m * 2.60m;
         for (var i = 0; i < 12; i++) prize9810 *= 2.00m;
-        Assert.Equal(AfterTax(prize9810), after.PrizeAmount);
+        Assert.Equal(BdFromJcPreTax(prize9810), after.PrizeAmount);
     }
 
     /// <summary>无期号行为：当天与次日各一条同名完场 → PENDING。</summary>
@@ -750,7 +753,7 @@ VALUES (209941,3,NULL,N'期内主',N'期内客','2099-03-01',-1,1,0,'3',9.99);"
         Assert.Equal("WON", after!.Status);
         var prize9821 = 2m * 2.35m;
         for (var i = 0; i < 12; i++) prize9821 *= 2.00m;
-        Assert.Equal(AfterTax(prize9821), after.PrizeAmount);
+        Assert.Equal(BdFromJcPreTax(prize9821), after.PrizeAmount);
     }
 
     /// <summary>队名+期号：窗口内同名完场不是恰好 1 条 → PENDING。</summary>
@@ -880,7 +883,7 @@ VALUES ({expect},{i + 1},{mid},N'H{mid}',N'A{mid}','{day:yyyy-MM-dd}',-1,3,0,'3'
     {
         var pre = 2m;
         for (var i = 0; i < n; i++) pre *= eachSp;
-        return AfterTax(pre);
+        return BdFromJcPreTax(pre);
     }
 
     /// <summary>
@@ -987,10 +990,9 @@ VALUES ({expect},{i + 1},{mid},N'H{mid}',N'A{mid}','{day:yyyy-MM-dd}',-1,3,0,'3'
         var draft = BdTicketBuilder.BuildFromSteady(TicketLegs(9752, 1, '3', -1m, 2.05m), day)!;
         var id = await store.UpsertAsync(draft);
         await using (var conn = await _factory!.OpenAsync())
-            await Exec(conn, HitLegsSql(9752, day, 20998152, 1, 5000.00m));
+            await Exec(conn, HitLegsSql(9752, day, 20998152, 1, 7692.30m));
         Assert.Equal(1, await store.SettlePendingAsync(day));
-        // 税前 2*5000=10000，不扣税
-        Assert.Equal(10000.00m, (await store.GetAsync(id))!.PrizeAmount);
+        Assert.Equal(BdPayout.PrizePerBet(7692.30m, 1), (await store.GetAsync(id))!.PrizeAmount);
     }
 
     [Fact]
@@ -1002,10 +1004,9 @@ VALUES ({expect},{i + 1},{mid},N'H{mid}',N'A{mid}','{day:yyyy-MM-dd}',-1,3,0,'3'
         var draft = BdTicketBuilder.BuildFromSteady(TicketLegs(9753, 1, '3', -1m, 2.05m), day)!;
         var id = await store.UpsertAsync(draft);
         await using (var conn = await _factory!.OpenAsync())
-            await Exec(conn, HitLegsSql(9753, day, 20998153, 1, 5000.01m));
+            await Exec(conn, HitLegsSql(9753, day, 20998153, 1, 7692.31m));
         Assert.Equal(1, await store.SettlePendingAsync(day));
-        // 税前 10000.02 → 税后 8000.016 → AwayFromZero 2 位 = 8000.02
-        Assert.Equal(8000.02m, (await store.GetAsync(id))!.PrizeAmount);
+        Assert.Equal(8000.00m, (await store.GetAsync(id))!.PrizeAmount);
     }
 
     [Fact]
@@ -1021,13 +1022,13 @@ VALUES ({expect},{i + 1},{mid},N'H{mid}',N'A{mid}','{day:yyyy-MM-dd}',-1,3,0,'3'
         Assert.Equal(1, await store.SettlePendingAsync(day));
         var settled = await store.GetAsync(id);
         Assert.Equal("WON", settled!.Status);
-        Assert.Equal(4.00m, settled.PrizeAmount);
+        Assert.Equal(2.60m, settled.PrizeAmount);
 
         draft.BetAmount = 99m;
         Assert.Equal(id, await store.UpsertAsync(draft));
         var again = await store.GetAsync(id);
         Assert.Equal("WON", again!.Status);
-        Assert.Equal(4.00m, again.PrizeAmount);
+        Assert.Equal(2.60m, again.PrizeAmount);
         Assert.NotEqual(99m, again.BetAmount);
     }
 }

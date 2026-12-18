@@ -70,12 +70,15 @@ public class PublishChainFixtureTests
         var factory = new SqlConnectionFactory(
             "Server=(localdb)\\none;Database=AiFootBall_ChainProbe_DO_NOT_CONNECT;Trusted_Connection=True;TrustServerCertificate=True;Connect Timeout=1");
         MilkSlotRetryStore.Reset();
+        var hooks = new RecommendSaveHooks { SuppressLegacyDatabaseWrites = true };
         var svc = new RecommendationService(
             new BettingCardSource(http),
             new BettingRepository(factory),
-            new JcOddsRepository(factory))
+            new JcOddsRepository(factory),
+            hooks: hooks)
         {
-            HonorSlotRetry = true
+            HonorSlotRetry = true,
+            JcBoardSource = _ => Task.FromResult(new List<MatchRecommendation>())
         };
         return svc;
     }

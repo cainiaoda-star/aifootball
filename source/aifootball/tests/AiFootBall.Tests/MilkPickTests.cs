@@ -200,7 +200,8 @@ public class MilkPickTests
         var picks = MilkPickEngine.Build(new[] { rec }, odds, model);
 
         var codes = picks.Select(p => p.OptionCode).ToHashSet();
-        Assert.DoesNotContain("2", codes);   // 赔率 3.45 < 4.0
+        // 总进球走市场准入（隐含概率 ≥10%），不用 MinOptionOdds 4.0；3.45 隐含约 23% 可出
+        Assert.Contains("2", codes);
         Assert.DoesNotContain("7", codes);   // 概率 < MinGoalProbability
         Assert.Contains("3", codes);
         // 概率守恒：全部总进球选项概率合计不超过 1
