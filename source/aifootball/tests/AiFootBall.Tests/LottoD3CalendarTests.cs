@@ -67,9 +67,15 @@ public class LottoD3CalendarTests
         Assert.Equal('G', gengyin.CoreWuxing);
         Assert.Equal('M', gengyin.InfluenceWuxing);
 
-        // 戊辰：同属土 → 土核（优先生克，不走日尾金）
+        // 戊辰示范日 19 号：金/土/土 → 同属土，日尾金不走火土短路
         var wuchen = LottoD3CoreResolver.Resolve('G', 'T', 'T');
         Assert.Equal('T', wuchen.CoreWuxing);
+
+        // 7 号戊辰：火/土/土 → PDF 火土短路先于干支同属
+        var wuchenDay7 = LottoD3CoreResolver.Resolve('F', 'T', 'T');
+        Assert.Equal('F', wuchenDay7.CoreWuxing);
+        Assert.Equal('T', wuchenDay7.InfluenceWuxing);
+        Assert.Contains("火土同现", wuchenDay7.Reason);
 
         // 丁卯：卯木生丁火 → 火核
         var dingmao = LottoD3CoreResolver.Resolve('M', 'F', 'M');
@@ -94,6 +100,7 @@ public class LottoD3CalendarTests
 
     [Theory]
     [InlineData(2026, 12, 19, 'F', 'G')] // 丁卯
+    [InlineData(2023, 9, 7, 'F', 'T')] // 7 号戊辰：火/土/土
     public void Teaching_days_resolve_core_on_calendar(int y, int m, int d, char core, char influence)
     {
         var cal = LottoD3SolarCalendar.Compute(new DateOnly(y, m, d));

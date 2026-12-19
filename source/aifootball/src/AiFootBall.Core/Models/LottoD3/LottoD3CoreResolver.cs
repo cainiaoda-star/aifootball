@@ -36,22 +36,24 @@ public static class LottoD3CoreResolver
         if (KeVictim.TryGetValue(zhiWx, out var ganVictim) && ganVictim == ganWx)
             return Decision(zhiWx, ganWx, $"干支相克：{Wx(zhiWx)}克{Wx(ganWx)}，取{Wx(zhiWx)}为核");
 
-        // 3. 干支同五行
+        // 3. 火土短路（PDF）：火土同现且无水 → 日尾火核，优先于干支同属（例：7 号戊辰 火/土/土）
+        if (slots.Contains('F') && slots.Contains('T') && !slots.Contains('W'))
+            return new CoreDecision('F', 'T', "火土同现，火生土，取火为核");
+
+        // 4. 干支同五行
         if (ganWx == zhiWx)
         {
             var (core, influence) = PickInfluence(slots, ganWx);
             return Decision(core, influence, $"干支同属{Wx(ganWx)}，取{Wx(ganWx)}为核");
         }
 
-        // 4. 三五行日尾短路（PDF 摘要，仅在干支无明确生克后）
+        // 5. 三五行日尾短路（水火 / 金木，仅在上述规则之后）
         if (slots.Contains('W') && slots.Contains('F'))
             return new CoreDecision('W', 'F', "水火同现，水克火，取水为核");
-        if (slots.Contains('F') && slots.Contains('T') && !slots.Contains('W'))
-            return new CoreDecision('F', 'T', "火土同现，火生土，取火为核");
         if (slots.Contains('G') && slots.Contains('M'))
             return new CoreDecision('G', 'M', "金木同现，金克木，取金为核");
 
-        // 5. 默认：日尾为核心
+        // 6. 默认：日尾为核心
         var tailCore = day1;
         var tailInf = slots.FirstOrDefault(x => x != tailCore && KeVictim.GetValueOrDefault(tailCore) == x);
         if (tailInf == '\0')
