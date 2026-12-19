@@ -24,6 +24,27 @@ public class LottoD3WuxingMathTests
         Assert.Equal('F', chain[0]);
         Assert.Equal('T', chain[1]);
         Assert.Equal('G', chain[2]);
+        Assert.Equal('W', chain[3]);
+        Assert.Equal('M', chain[4]);
+    }
+
+    [Fact]
+    public void Rank_path_864_on_bingyin_fire_core_matches_skye()
+    {
+        var day = new DateOnly(2026, 12, 18);
+        var cal = LottoD3SolarCalendar.Compute(day);
+        Assert.Equal('丙', cal.Gan);
+        Assert.Equal('寅', cal.Zhi);
+        var core = LottoD3CoreResolver.Resolve(cal.DayWuxing1, cal.DayWuxing2, cal.DayWuxing3).CoreWuxing;
+        Assert.Equal('F', core);
+
+        var chainZh = string.Join("", Array.ConvertAll(
+            LottoD3WuxingMath.BuildShengChain('F'), LottoD3WuxingMath.WuxingLetterToZh));
+        Assert.Equal("火土金水木", chainZh);
+
+        Assert.Equal("543", LottoD3WuxingMath.FormatRankPath(8, 6, 4, 'F'));
+        var snap = LottoD3DrawMetrics.FromDigitsWithDayCore(8, 6, 4, day);
+        Assert.Equal("543", snap.RankPath);
     }
 
     [Fact]

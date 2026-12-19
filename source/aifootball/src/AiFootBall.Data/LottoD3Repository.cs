@@ -34,16 +34,16 @@ WHEN MATCHED THEN UPDATE SET
     OddCount = @OddCount, BigCount = @BigCount,
     Road0 = @Road0, Road1 = @Road1, Road2 = @Road2,
     DrawWuxingZh = @DrawWuxingZh, DrawForm = @DrawForm, DayCoreWuxing = @DayCoreWx, CoreRelPath = @CoreRelPath,
-    GanZhiRel = @GanZhiRel,
+    GanZhiRel = @GanZhiRel, RankPath = @RankPath,
     AdjustModeCode = @AdjustMode, MicroAdjCode = @MicroAdj
 WHEN NOT MATCHED THEN INSERT
     (LotteryId, Issue, FormCode, WuxingArchCode, WxH, WxT, WxU,
      SumValue, SumTail, Span, OddCount, BigCount, Road0, Road1, Road2,
-     DrawWuxingZh, DrawForm, DayCoreWuxing, CoreRelPath, GanZhiRel, AdjustModeCode, MicroAdjCode)
+     DrawWuxingZh, DrawForm, DayCoreWuxing, CoreRelPath, GanZhiRel, RankPath, AdjustModeCode, MicroAdjCode)
 VALUES
     (@LotteryId, @Issue, @FormCode, @WuxingArchCode, @WxH, @WxT, @WxU,
      @SumValue, @SumTail, @Span, @OddCount, @BigCount, @Road0, @Road1, @Road2,
-     @DrawWuxingZh, @DrawForm, @DayCoreWx, @CoreRelPath, @GanZhiRel, @AdjustMode, @MicroAdj);";
+     @DrawWuxingZh, @DrawForm, @DayCoreWx, @CoreRelPath, @GanZhiRel, @RankPath, @AdjustMode, @MicroAdj);";
 
         await using var conn = await _factory.OpenAsync(ct);
         await conn.ExecuteAsync(new CommandDefinition(sql, new
@@ -68,6 +68,7 @@ VALUES
             DayCoreWx = snap.DayCoreWuxing?.ToString(),
             snap.CoreRelPath,
             snap.GanZhiRel,
+            snap.RankPath,
             AdjustMode = adjustModeCode,
             MicroAdj = microAdjCode
         }, cancellationToken: ct));

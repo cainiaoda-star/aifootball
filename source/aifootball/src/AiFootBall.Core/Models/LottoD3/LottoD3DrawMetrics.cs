@@ -14,7 +14,8 @@ public static class LottoD3DrawMetrics
         string DrawForm,
         char? DayCoreWuxing = null,
         string? CoreRelPath = null,
-        string? GanZhiRel = null);
+        string? GanZhiRel = null,
+        string? RankPath = null);
 
     public static DrawExtSnapshot FromDigits(int h, int t, int u)
     {
@@ -47,7 +48,8 @@ public static class LottoD3DrawMetrics
         {
             DayCoreWuxing = dayCoreWuxing,
             CoreRelPath = LottoD3WuxingMath.FormatCoreRelationPath(snap.WxH, snap.WxT, snap.WxU, dayCoreWuxing),
-            GanZhiRel = ganZhiRel
+            GanZhiRel = ganZhiRel,
+            RankPath = LottoD3WuxingMath.FormatRankPath(snap.WxH, snap.WxT, snap.WxU, dayCoreWuxing)
         };
 
     public static DrawExtSnapshot FromDigitsWithDayCore(int h, int t, int u, DateOnly drawDate)

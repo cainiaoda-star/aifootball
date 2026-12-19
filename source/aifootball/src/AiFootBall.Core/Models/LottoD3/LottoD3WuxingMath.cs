@@ -103,6 +103,30 @@ public static class LottoD3WuxingMath
         return chain;
     }
 
+    /// <summary>当日核相生链上某五行的位次（1＝核本身，5＝链末）。</summary>
+    public static int WuxingRankInCoreChain(char digitWx, char coreWx)
+    {
+        var chain = BuildShengChain(coreWx);
+        var idx = Array.IndexOf(chain, digitWx);
+        return idx >= 0 ? idx + 1 : 0;
+    }
+
+    /// <summary>百十个红球五行在核链上的位次串，如 864 火核 →「543」。</summary>
+    public static string FormatRankPath(int h, int t, int u, char coreWx) =>
+        FormatRankPath(DigitWuxing(h), DigitWuxing(t), DigitWuxing(u), coreWx);
+
+    public static string FormatRankPath(char wxH, char wxT, char wxU, char coreWx)
+    {
+        var chain = BuildShengChain(coreWx);
+        return $"{RankAt(wxH)}{RankAt(wxT)}{RankAt(wxU)}";
+
+        int RankAt(char wx)
+        {
+            var i = Array.IndexOf(chain, wx);
+            return i >= 0 ? i + 1 : 0;
+        }
+    }
+
     /// <summary>从相生链按调节模式取三位配置（百十个顺序）。</summary>
     public static (char WxH, char WxT, char WxU, string FormulaRef) PickFormulaTriple(
         char core, char influence, string modeCode, char[] chain, bool pdfMicroTune = true)

@@ -49,7 +49,7 @@ public sealed class LottoD3DrawBackfillService
         if (!await _d3.SchemaReadyAsync(ct)) return 0;
         if (!await _d3.DrawExtReverseColumnsReadyAsync(ct))
             throw new InvalidOperationException(
-                "LottoD3DrawExt 反推列未就绪，请先执行 db/26_lotto_d3_draw_ext_reverse.sql 与 db/27_lotto_d3_draw_ext_form_ganzhi.sql");
+                "LottoD3DrawExt 反推列未就绪，请先执行 db/26_lotto_d3_draw_ext_reverse.sql、db/27_lotto_d3_draw_ext_form_ganzhi.sql（可选 db/28_lotto_d3_draw_ext_rank_path.sql）");
 
         var draws = await _lottery.GetDrawsAsync(code, take, ct: ct);
         var hist = await _d3.GetRecentDrawExtAsync(lt.LotteryId, Math.Min(draws.Count + 4, 500), ct);
