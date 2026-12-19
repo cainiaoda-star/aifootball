@@ -33,13 +33,16 @@ WHEN MATCHED THEN UPDATE SET
     SumValue = @SumValue, SumTail = @SumTail, Span = @Span,
     OddCount = @OddCount, BigCount = @BigCount,
     Road0 = @Road0, Road1 = @Road1, Road2 = @Road2,
+    DrawWuxingZh = @DrawWuxingZh, DayCoreWuxing = @DayCoreWx, CoreRelPath = @CoreRelPath,
     AdjustModeCode = @AdjustMode, MicroAdjCode = @MicroAdj
 WHEN NOT MATCHED THEN INSERT
     (LotteryId, Issue, FormCode, WuxingArchCode, WxH, WxT, WxU,
-     SumValue, SumTail, Span, OddCount, BigCount, Road0, Road1, Road2, AdjustModeCode, MicroAdjCode)
+     SumValue, SumTail, Span, OddCount, BigCount, Road0, Road1, Road2,
+     DrawWuxingZh, DayCoreWuxing, CoreRelPath, AdjustModeCode, MicroAdjCode)
 VALUES
     (@LotteryId, @Issue, @FormCode, @WuxingArchCode, @WxH, @WxT, @WxU,
-     @SumValue, @SumTail, @Span, @OddCount, @BigCount, @Road0, @Road1, @Road2, @AdjustMode, @MicroAdj);";
+     @SumValue, @SumTail, @Span, @OddCount, @BigCount, @Road0, @Road1, @Road2,
+     @DrawWuxingZh, @DayCoreWx, @CoreRelPath, @AdjustMode, @MicroAdj);";
 
         await using var conn = await _factory.OpenAsync(ct);
         await conn.ExecuteAsync(new CommandDefinition(sql, new
@@ -59,9 +62,21 @@ VALUES
             snap.Road0,
             snap.Road1,
             snap.Road2,
+            snap.DrawWuxingZh,
+            DayCoreWx = snap.DayCoreWuxing?.ToString(),
+            snap.CoreRelPath,
             AdjustMode = adjustModeCode,
             MicroAdj = microAdjCode
         }, cancellationToken: ct));
+    }
+
+    public async Task<bool> DrawExtReverseColumnsReadyAsync(CancellationToken ct = default)
+    {
+        await using var conn = await _factory.OpenAsync(ct);
+        var n = await conn.ExecuteScalarAsync<int>(new CommandDefinition(@"
+SELECT CASE WHEN COL_LENGTH('dbo.LottoD3DrawExt', 'DrawWuxingZh') IS NULL THEN 0 ELSE 1 END",
+            cancellationToken: ct));
+        return n == 1;
     }
 
     public async Task<long> InsertAnalysisRunAsync(LottoD3AnalysisRunRecord run, CancellationToken ct = default)

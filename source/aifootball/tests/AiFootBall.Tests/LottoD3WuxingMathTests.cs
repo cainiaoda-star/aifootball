@@ -39,4 +39,42 @@ public class LottoD3WuxingMathTests
         Assert.Equal(LottoD3FormCodes.Group3, snap.FormCode);
         Assert.Equal('M', snap.WxT);
     }
+
+    [Theory]
+    [InlineData(0, 'T')]
+    [InlineData(4, 'G')]
+    [InlineData(3, 'M')]
+    public void Draw_wuxing_zh_triple(int digit, char wx)
+    {
+        var zh = LottoD3WuxingMath.WuxingLetterToZh(wx);
+        Assert.Equal(LottoD3WuxingMath.DigitWuxing(digit), wx);
+        Assert.False(string.IsNullOrEmpty(zh));
+    }
+
+    [Fact]
+    public void Core_relation_definitions_cover_cycle()
+    {
+        foreach (var core in new[] { 'W', 'M', 'F', 'T', 'G' })
+        {
+            var digit = LottoD3WuxingMath.DigitWuxing(0);
+            _ = LottoD3WuxingMath.RelationToDayCore(digit, core);
+        }
+        Assert.Equal(LottoD3CoreRelation.Same, LottoD3WuxingMath.RelationToDayCore('G', 'G'));
+        Assert.Equal(LottoD3CoreRelation.CoreConquersDigit, LottoD3WuxingMath.RelationToDayCore('M', 'G'));
+        Assert.Equal(LottoD3CoreRelation.DigitGeneratesCore, LottoD3WuxingMath.RelationToDayCore('T', 'G'));
+        Assert.Equal(LottoD3CoreRelation.CoreGeneratesDigit, LottoD3WuxingMath.RelationToDayCore('W', 'G'));
+        Assert.Equal(LottoD3CoreRelation.DigitConquersCore, LottoD3WuxingMath.RelationToDayCore('F', 'G'));
+    }
+
+    /// <summary>Skye 样例：开奖 304、核金 → 木土金，主克/被生/相同（核心视角；百位木为核克木=主克，非口误「被克」）。</summary>
+    [Fact]
+    public void Sample_304_style_reverse_inference_with_core_gold()
+    {
+        var snap = LottoD3DrawMetrics.FromDigits(3, 0, 4);
+        snap = LottoD3DrawMetrics.WithDayCore(snap, 'G');
+
+        Assert.Equal("木土金", snap.DrawWuxingZh);
+        Assert.Equal('G', snap.DayCoreWuxing);
+        Assert.Equal("主克/被生/相同", snap.CoreRelPath);
+    }
 }

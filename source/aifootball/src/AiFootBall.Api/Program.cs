@@ -433,6 +433,18 @@ app.MapPost("/api/lotto/d3/backtest/{code}", async (string code, int? take, Lott
     catch (InvalidOperationException ex) { return Results.BadRequest(new { message = ex.Message }); }
 });
 
+app.MapPost("/api/lotto/d3/draw-ext/rebackfill/{code}", async (string code, int? take,
+    LottoD3DrawBackfillService svc, CancellationToken ct) =>
+{
+    code = LottoCodes.Normalize(code);
+    try
+    {
+        var n = await svc.RebackfillHistoricalAsync(code, take ?? 0, ct);
+        return Results.Ok(new { code, updated = n });
+    }
+    catch (InvalidOperationException ex) { return Results.BadRequest(new { message = ex.Message }); }
+});
+
 app.MapGet("/api/lotto/d3/backtest/{code}", async (string code, int? take, LotteryRepository lotto, LottoD3Repository d3,
     CancellationToken ct) =>
 {

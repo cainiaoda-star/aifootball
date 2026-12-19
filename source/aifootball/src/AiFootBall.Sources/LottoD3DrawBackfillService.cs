@@ -8,8 +8,13 @@ namespace AiFootBall.Sources;
 public sealed class LottoD3DrawBackfillService
 {
     private readonly LottoD3Repository _d3;
+    private readonly LotteryRepository _lottery;
 
-    public LottoD3DrawBackfillService(LottoD3Repository d3) => _d3 = d3;
+    public LottoD3DrawBackfillService(LottoD3Repository d3, LotteryRepository lottery)
+    {
+        _d3 = d3;
+        _lottery = lottery;
+    }
 
     public static bool Supports(string code) =>
         LottoCodes.IsDigitGame(code) && code is LottoCodes.Fc3d or LottoCodes.Pl3;
@@ -25,12 +30,49 @@ public sealed class LottoD3DrawBackfillService
         foreach (var d in draws)
         {
             if (d.Reds.Count != 3) continue;
-            var snap = LottoD3DrawMetrics.FromDigits(d.Reds[0], d.Reds[1], d.Reds[2]);
+            var snap = BuildSnapshot(d);
             var recentModes = hist.Where(h => h.Issue != d.Issue).Select(h => h.AdjustModeCode).ToList();
             var inferred = LottoD3ModeInference.Infer(d.DrawDate, snap.WxH, snap.WxT, snap.WxU, recentModes);
             await _d3.UpsertDrawExtAsync(lt.LotteryId, d.Issue, snap, inferred.ModeCode, inferred.MicroAdjCode, ct);
             n++;
         }
         return n;
+    }
+
+    /// <summary>历史开奖全量或限量重算 DrawExt（含五行反推字段，需已执行 db/26 迁移）。</summary>
+    public async Task<int> RebackfillHistoricalAsync(string code, int take = 0, CancellationToken ct = default)
+    {
+        code = LottoCodes.Normalize(code);
+        if (!Supports(code)) return 0;
+        var lt = await _lottery.GetLotteryTypeAsync(code, ct)
+                 ?? throw new InvalidOperationException("彩种不存在");
+        if (!await _d3.SchemaReadyAsync(ct)) return 0;
+        if (!await _d3.DrawExtReverseColumnsReadyAsync(ct))
+            throw new InvalidOperationException("LottoD3DrawExt 反推列未就绪，请先执行 db/26_lotto_d3_draw_ext_reverse.sql");
+
+        var draws = await _lottery.GetDrawsAsync(code, take, ct: ct);
+        var hist = await _d3.GetRecentDrawExtAsync(lt.LotteryId, Math.Min(draws.Count + 4, 500), ct);
+        var n = 0;
+        foreach (var d in draws.OrderBy(x => x.DrawDate).ThenBy(x => x.Issue))
+        {
+            if (d.Reds.Count != 3) continue;
+            var snap = BuildSnapshot(d);
+            var recentModes = hist.Where(h => string.CompareOrdinal(h.Issue, d.Issue) < 0)
+                .OrderByDescending(h => h.Issue)
+                .Take(12)
+                .Select(h => h.AdjustModeCode)
+                .ToList();
+            var inferred = LottoD3ModeInference.Infer(d.DrawDate, snap.WxH, snap.WxT, snap.WxU, recentModes);
+            await _d3.UpsertDrawExtAsync(lt.LotteryId, d.Issue, snap, inferred.ModeCode, inferred.MicroAdjCode, ct);
+            n++;
+        }
+        return n;
+    }
+
+    private static LottoD3DrawMetrics.DrawExtSnapshot BuildSnapshot(LotteryDrawRecord d)
+    {
+        var snap = LottoD3DrawMetrics.FromDigits(d.Reds[0], d.Reds[1], d.Reds[2]);
+        var core = LottoD3WuxingMath.ResolveDayCoreWuxing(d.DrawDate);
+        return LottoD3DrawMetrics.WithDayCore(snap, core);
     }
 }

@@ -44,6 +44,43 @@ public static class LottoD3WuxingMath
     public static char DigitWuxing(int digit) =>
         DigitToWx.GetValueOrDefault(digit, 'T');
 
+    public static string WuxingLetterToZh(char wx) => wx switch
+    {
+        'W' => "水",
+        'M' => "木",
+        'F' => "火",
+        'T' => "土",
+        'G' => "金",
+        _ => wx.ToString()
+    };
+
+    public static string FormatDrawWuxingZh(char wxH, char wxT, char wxU) =>
+        $"{WuxingLetterToZh(wxH)}{WuxingLetterToZh(wxT)}{WuxingLetterToZh(wxU)}";
+
+    /// <summary>开奖位五行相对当日核心五行的关系（见 <see cref="LottoD3CoreRelation"/>）。</summary>
+    public static string RelationToDayCore(char digitWx, char coreWx)
+    {
+        if (digitWx == coreWx) return LottoD3CoreRelation.Same;
+        if (ShengChild.TryGetValue(coreWx, out var sheng) && sheng == digitWx)
+            return LottoD3CoreRelation.CoreGeneratesDigit;
+        if (ShengChild.TryGetValue(digitWx, out var parent) && parent == coreWx)
+            return LottoD3CoreRelation.DigitGeneratesCore;
+        if (KeVictim.TryGetValue(coreWx, out var ke) && ke == digitWx)
+            return LottoD3CoreRelation.CoreConquersDigit;
+        if (KeVictim.TryGetValue(digitWx, out var conqueror) && conqueror == coreWx)
+            return LottoD3CoreRelation.DigitConquersCore;
+        return LottoD3CoreRelation.Same;
+    }
+
+    public static string FormatCoreRelationPath(char wxH, char wxT, char wxU, char coreWx) =>
+        $"{RelationToDayCore(wxH, coreWx)}/{RelationToDayCore(wxT, coreWx)}/{RelationToDayCore(wxU, coreWx)}";
+
+    public static char ResolveDayCoreWuxing(DateOnly drawDate)
+    {
+        var cal = LottoD3SolarCalendar.Compute(drawDate);
+        return LottoD3CoreResolver.Resolve(cal.DayWuxing1, cal.DayWuxing2, cal.DayWuxing3).CoreWuxing;
+    }
+
     public static string WuxingArch(IReadOnlyList<char> slotWx)
     {
         if (slotWx.Count != 3) throw new ArgumentException("需要三位五行槽位");
