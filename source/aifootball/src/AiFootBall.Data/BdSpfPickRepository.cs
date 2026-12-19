@@ -351,7 +351,8 @@ public sealed class BdSpfPickRepository
         var rows = (await conn.QueryAsync<BdSpfPickRow>(new CommandDefinition(
             @"SELECT Kind, MatchId, MatchNo, LeagueName, HomeTeam, AwayTeam, MatchTime,
                      Side, SideName, Odds, Handicap, HandicapSide, HandicapSideName,
-                     HandicapProbability, HandicapOdds, FinalOdds, FinalAt, FinalSource, HitProbability, MarketProb,
+                     HandicapProbability, HandicapOdds, HandicapModelProb, HandicapMarketProb,
+                     FinalOdds, FinalAt, FinalSource, HitProbability, MarketProb,
                      RatioHome, RatioAway, PnlIdxHome, PnlIdxAway, Reason, Confidence,
                      ActualScore, Hit, SettledAt
               FROM dbo.FbBdSpfPick WHERE PickDate=@d
@@ -373,7 +374,8 @@ public sealed class BdSpfPickRepository
                 rows = (await conn.QueryAsync<BdSpfPickRow>(new CommandDefinition(
                     @"SELECT Kind, MatchId, MatchNo, LeagueName, HomeTeam, AwayTeam, MatchTime,
                              Side, SideName, Odds, Handicap, HandicapSide, HandicapSideName,
-                             HandicapProbability, HandicapOdds, FinalOdds, FinalAt, FinalSource, HitProbability, MarketProb,
+                             HandicapProbability, HandicapOdds, HandicapModelProb, HandicapMarketProb,
+                     FinalOdds, FinalAt, FinalSource, HitProbability, MarketProb,
                              RatioHome, RatioAway, PnlIdxHome, PnlIdxAway, Reason, Confidence,
                              ActualScore, Hit, SettledAt
                       FROM dbo.FbBdSpfPick WHERE PickDate=@d
@@ -405,6 +407,8 @@ public sealed class BdSpfPickRepository
                 HandicapSideName = r.HandicapSideName,
                 HandicapProbability = r.HandicapProbability,
                 HandicapOdds = r.HandicapOdds,
+                HandicapModelProb = r.HandicapModelProb,
+                HandicapMarketProb = r.HandicapMarketProb,
                 FinalOdds = r.FinalOdds,
                 FinalAt = r.FinalAt,
                 FinalSource = r.FinalSource,
@@ -440,6 +444,8 @@ public sealed class BdSpfPickRepository
         public string? HandicapSideName { get; set; }
         public decimal? HandicapProbability { get; set; }
         public decimal? HandicapOdds { get; set; }
+        public decimal? HandicapModelProb { get; set; }
+        public decimal? HandicapMarketProb { get; set; }
         public decimal? FinalOdds { get; set; }
         public DateTime? FinalAt { get; set; }
         public string? FinalSource { get; set; }

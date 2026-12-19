@@ -195,6 +195,9 @@ public sealed class BdSpfPickService
         steady = steady.Where(HasUsablePrice).ToList();
         reverse = reverse.Where(HasUsablePrice).ToList();
 
+        // 精选层输入：Cap 之前的串关正路全集（双概率落库口径不变，精选另算）。
+        var serialSamplingPool = steady.ToList();
+
         // 串关正路：按让球盘概率降序取前 MaxSerialPicks（宁缺毋滥），同一联赛不超过 MaxPerLeague 注，
         // 再按场次号升序展示。
         //
@@ -232,6 +235,13 @@ public sealed class BdSpfPickService
             };
         }
 
+        var curated = BdSpfCuratedRules.Evaluate(serialSamplingPool);
+        foreach (var a in curated.Audit)
+        {
+            if (a.CuratedPick is { } cp)
+                cp.RejectReasons = a.RejectReasons.ToList();
+        }
+
         return new BdSpfPickBuildResult
         {
             Reason = BdSpfPickBuildReason.Ok,
@@ -246,9 +256,26 @@ public sealed class BdSpfPickService
                 Steady = steady,
                 Reverse = reverse,
                 FilteredDeepNoTotal = filteredDeepNoTotal,
-                FilteredExtremeHot = filteredExtremeHot
+                FilteredExtremeHot = filteredExtremeHot,
+                CuratedPicks = curated.CuratedPicks,
+                CuratedAudit = curated.Audit
             }
         };
+    }
+
+    /// <summary>对已有采样日补算稳当精选（读库/回放用，不改变 Steady 落库行数）。</summary>
+    public static void AttachCuratedLayer(BdSpfPickDay day)
+    {
+        if (day.CuratedPicks.Count > 0 && day.CuratedAudit.Count > 0) return;
+        var curated = BdSpfCuratedRules.Evaluate(day.Steady);
+        foreach (var a in curated.Audit)
+        {
+            if (a.CuratedPick is { } cp)
+                cp.RejectReasons = a.RejectReasons.ToList();
+        }
+
+        day.CuratedPicks = curated.CuratedPicks;
+        day.CuratedAudit = curated.Audit;
     }
 
     /// <summary>
@@ -355,7 +382,7 @@ public sealed class BdSpfPickService
     private static BdSpfPick BuildPick(MatchRecommendation r, char hside, bool reversed)
     {
         // 让球盘方向的中文名。
-        var hsideName = hside switch { '3' => "让胜", '1' => "让平", _ => "让负" };
+        var hsideName = BdSpfCuratedRules.HandicapOutcomeName(r.Handicap, hside);
 
         return new BdSpfPick
         {

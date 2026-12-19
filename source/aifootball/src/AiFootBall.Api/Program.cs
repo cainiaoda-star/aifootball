@@ -2330,6 +2330,7 @@ app.MapGet("/api/bd/spf-picks", async (BdSpfPickRepository repo, string? date, C
     var d = DateTime.TryParse(date, out var dv) ? dv.Date : DateTime.Today;
     // 兜底：无数据时也返回空结构而非 null（null 会被序列化成空响应体，前端 response.json() 会报错）。
     var day = await repo.GetDayAsync(d, ct) ?? new BdSpfPickDay { Day = d };
+    BdSpfPickService.AttachCuratedLayer(day);
     return Results.Ok(day);
 });
 app.MapPost("/api/bd/spf-picks", async (
