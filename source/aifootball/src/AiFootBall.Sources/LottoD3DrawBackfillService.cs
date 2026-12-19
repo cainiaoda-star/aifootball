@@ -29,8 +29,8 @@ public sealed class LottoD3DrawBackfillService
         var n = 0;
         foreach (var d in draws)
         {
-            if (d.Reds.Count != 3) continue;
-            var snap = BuildSnapshot(d);
+            if (!TryGetDirectTriple(d, out var h, out var t, out var u)) continue;
+            var snap = BuildSnapshot(d.DrawDate, h, t, u);
             var recentModes = hist.Where(h => h.Issue != d.Issue).Select(h => h.AdjustModeCode).ToList();
             var inferred = LottoD3ModeInference.Infer(d.DrawDate, snap.WxH, snap.WxT, snap.WxU, recentModes);
             await _d3.UpsertDrawExtAsync(lt.LotteryId, d.Issue, snap, inferred.ModeCode, inferred.MicroAdjCode, ct);
@@ -55,8 +55,8 @@ public sealed class LottoD3DrawBackfillService
         var n = 0;
         foreach (var d in draws.OrderBy(x => x.DrawDate).ThenBy(x => x.Issue))
         {
-            if (d.Reds.Count != 3) continue;
-            var snap = BuildSnapshot(d);
+            if (!TryGetDirectTriple(d, out var h, out var t, out var u)) continue;
+            var snap = BuildSnapshot(d.DrawDate, h, t, u);
             var recentModes = hist.Where(h => string.CompareOrdinal(h.Issue, d.Issue) < 0)
                 .OrderByDescending(h => h.Issue)
                 .Take(12)
@@ -69,10 +69,22 @@ public sealed class LottoD3DrawBackfillService
         return n;
     }
 
-    private static LottoD3DrawMetrics.DrawExtSnapshot BuildSnapshot(LotteryDrawRecord d)
+    private static LottoD3DrawMetrics.DrawExtSnapshot BuildSnapshot(DateOnly drawDate, int h, int t, int u) =>
+        LottoD3DrawMetrics.WithDayCore(
+            LottoD3DrawMetrics.FromDigits(h, t, u),
+            LottoD3WuxingMath.ResolveDayCoreWuxing(drawDate));
+
+    /// <summary>福彩3D/排三直选三位：取 Reds 或 LotteryDrawNumber 前 3 个红球序。</summary>
+    internal static bool TryGetDirectTriple(LotteryDrawRecord d, out int h, out int t, out int u)
     {
-        var snap = LottoD3DrawMetrics.FromDigits(d.Reds[0], d.Reds[1], d.Reds[2]);
-        var core = LottoD3WuxingMath.ResolveDayCoreWuxing(d.DrawDate);
-        return LottoD3DrawMetrics.WithDayCore(snap, core);
+        h = t = u = 0;
+        if (d.Reds.Count >= 3)
+        {
+            h = d.Reds[0];
+            t = d.Reds[1];
+            u = d.Reds[2];
+            return true;
+        }
+        return false;
     }
 }

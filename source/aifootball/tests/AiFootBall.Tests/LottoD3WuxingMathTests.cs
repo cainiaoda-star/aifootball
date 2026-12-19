@@ -1,4 +1,6 @@
+using AiFootBall.Core.Models;
 using AiFootBall.Core.Models.LottoD3;
+using AiFootBall.Sources;
 using Xunit;
 
 namespace AiFootBall.Tests;
@@ -76,5 +78,13 @@ public class LottoD3WuxingMathTests
         Assert.Equal("木土金", snap.DrawWuxingZh);
         Assert.Equal('G', snap.DayCoreWuxing);
         Assert.Equal("主克/被生/相同", snap.CoreRelPath);
+    }
+
+    [Fact]
+    public void Direct_triple_uses_first_three_reds_when_csv_has_six()
+    {
+        var d = new LotteryDrawRecord { Reds = [3, 0, 4, 1, 4, 5] };
+        Assert.True(LottoD3DrawBackfillService.TryGetDirectTriple(d, out var h, out var t, out var u));
+        Assert.Equal((3, 0, 4), (h, t, u));
     }
 }
