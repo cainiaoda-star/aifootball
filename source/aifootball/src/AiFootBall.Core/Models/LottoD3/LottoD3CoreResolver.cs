@@ -1,6 +1,6 @@
 namespace AiFootBall.Core.Models.LottoD3;
 
-/// <summary>由开奖日三五行推导核心五行与影响元（PDF 辈分/生克摘要）。</summary>
+/// <summary>由开奖日三五行推导核心五行与影响元（Skye 干支生克优先，日尾短路其后）。</summary>
 public static class LottoD3CoreResolver
 {
     private static readonly Dictionary<char, char> ShengChild = new()
@@ -15,24 +15,73 @@ public static class LottoD3CoreResolver
 
     public sealed record CoreDecision(char CoreWuxing, char InfluenceWuxing, string Reason);
 
+    /// <param name="day1">日尾五行</param>
+    /// <param name="day2">天干五行</param>
+    /// <param name="day3">地支五行</param>
     public static CoreDecision Resolve(char day1, char day2, char day3)
     {
         var slots = new[] { day1, day2, day3 };
-        // 水克火、火出现在三五行中且与水同列 → 水为核（PDF 摘要）
+        var ganWx = day2;
+        var zhiWx = day3;
+
+        // 1. 干支相生 → 核 = 被生方（生者牺牲）
+        if (ShengChild.TryGetValue(zhiWx, out var fromZhi) && fromZhi == ganWx)
+            return Decision(ganWx, zhiWx, $"干支相生：{Wx(zhiWx)}生{Wx(ganWx)}，取{Wx(ganWx)}为核");
+        if (ShengChild.TryGetValue(ganWx, out var fromGan) && fromGan == zhiWx)
+            return Decision(zhiWx, ganWx, $"干支相生：{Wx(ganWx)}生{Wx(zhiWx)}，取{Wx(zhiWx)}为核");
+
+        // 2. 干支相克 → 核 = 克者
+        if (KeVictim.TryGetValue(ganWx, out var zhiVictim) && zhiVictim == zhiWx)
+            return Decision(ganWx, zhiWx, $"干支相克：{Wx(ganWx)}克{Wx(zhiWx)}，取{Wx(ganWx)}为核");
+        if (KeVictim.TryGetValue(zhiWx, out var ganVictim) && ganVictim == ganWx)
+            return Decision(zhiWx, ganWx, $"干支相克：{Wx(zhiWx)}克{Wx(ganWx)}，取{Wx(zhiWx)}为核");
+
+        // 3. 干支同五行
+        if (ganWx == zhiWx)
+        {
+            var (core, influence) = PickInfluence(slots, ganWx);
+            return Decision(core, influence, $"干支同属{Wx(ganWx)}，取{Wx(ganWx)}为核");
+        }
+
+        // 4. 三五行日尾短路（PDF 摘要，仅在干支无明确生克后）
         if (slots.Contains('W') && slots.Contains('F'))
             return new CoreDecision('W', 'F', "水火同现，水克火，取水为核");
-        // 火生土且火土同现
         if (slots.Contains('F') && slots.Contains('T') && !slots.Contains('W'))
             return new CoreDecision('F', 'T', "火土同现，火生土，取火为核");
-        // 金克木
         if (slots.Contains('G') && slots.Contains('M'))
             return new CoreDecision('G', 'M', "金木同现，金克木，取金为核");
 
-        // 默认：日尾槽位 day1 + 相生下一位为影响
-        var core = day1;
+        // 5. 默认：日尾为核心
+        var tailCore = day1;
+        var tailInf = slots.FirstOrDefault(x => x != tailCore && KeVictim.GetValueOrDefault(tailCore) == x);
+        if (tailInf == '\0')
+            tailInf = ShengChild.GetValueOrDefault(tailCore, slots[1]);
+        return new CoreDecision(tailCore, tailInf, "三五行默认：日尾为核心，影响元取生克链");
+    }
+
+    private static CoreDecision Decision(char core, char influence, string reason) =>
+        new(core, influence, reason);
+
+    private static (char Core, char Influence) PickInfluence(char[] slots, char core)
+    {
         var influence = slots.FirstOrDefault(x => x != core && KeVictim.GetValueOrDefault(core) == x);
         if (influence == '\0')
-            influence = ShengChild.GetValueOrDefault(core, slots[1]);
-        return new CoreDecision(core, influence, "三五行默认：日尾为核心，影响元取生克链");
+        {
+            var other = slots.FirstOrDefault(x => x != core);
+            influence = other != '\0'
+                ? ShengChild.GetValueOrDefault(core, other)
+                : ShengChild.GetValueOrDefault(core, core);
+        }
+        return (core, influence);
     }
+
+    private static string Wx(char c) => c switch
+    {
+        'W' => "水",
+        'M' => "木",
+        'F' => "火",
+        'T' => "土",
+        'G' => "金",
+        _ => c.ToString()
+    };
 }

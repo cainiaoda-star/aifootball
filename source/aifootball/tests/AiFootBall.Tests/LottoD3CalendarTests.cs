@@ -37,11 +37,60 @@ public class LottoD3CalendarTests
     }
 
     [Fact]
-    public void Core_resolver_water_fire_case()
+    public void Core_resolver_gan_zhi_sheng_ke_same_priority()
     {
-        var d = LottoD3CoreResolver.Resolve('W', 'F', 'T');
-        Assert.Equal('W', d.CoreWuxing);
-        Assert.Equal('F', d.InfluenceWuxing);
+        // 甲子：子水生甲木 → 木核
+        var jiazi = LottoD3CoreResolver.Resolve('T', 'M', 'W');
+        Assert.Equal('M', jiazi.CoreWuxing);
+        Assert.Equal('W', jiazi.InfluenceWuxing);
+
+        // 庚寅：金克木 → 金核
+        var gengyin = LottoD3CoreResolver.Resolve('F', 'G', 'M');
+        Assert.Equal('G', gengyin.CoreWuxing);
+        Assert.Equal('M', gengyin.InfluenceWuxing);
+
+        // 戊辰：同属土 → 土核（优先生克，不走日尾金）
+        var wuchen = LottoD3CoreResolver.Resolve('G', 'T', 'T');
+        Assert.Equal('T', wuchen.CoreWuxing);
+
+        // 丁卯：卯木生丁火 → 火核
+        var dingmao = LottoD3CoreResolver.Resolve('M', 'F', 'M');
+        Assert.Equal('F', dingmao.CoreWuxing);
+        Assert.Equal('M', dingmao.InfluenceWuxing);
+
+        // 己巳：巳火生己土 → 土核
+        var jisi = LottoD3CoreResolver.Resolve('T', 'T', 'F');
+        Assert.Equal('T', jisi.CoreWuxing);
+        Assert.Equal('F', jisi.InfluenceWuxing);
+    }
+
+    [Fact]
+    public void Core_resolver_triple_same_earth_on_calendar()
+    {
+        // 己丑：干支同属土，日尾亦为土 → 土核，影响取相生链
+        var cal = LottoD3SolarCalendar.Compute(new DateOnly(2026, 1, 15));
+        var d = LottoD3CoreResolver.Resolve(cal.DayWuxing1, cal.DayWuxing2, cal.DayWuxing3);
+        Assert.Equal('T', d.CoreWuxing);
+        Assert.Equal('G', d.InfluenceWuxing);
+    }
+
+    [Theory]
+    [InlineData(2026, 12, 19, 'F', 'M')] // 丁卯
+    public void Teaching_days_resolve_core_on_calendar(int y, int m, int d, char core, char influence)
+    {
+        var cal = LottoD3SolarCalendar.Compute(new DateOnly(y, m, d));
+        var r = LottoD3CoreResolver.Resolve(cal.DayWuxing1, cal.DayWuxing2, cal.DayWuxing3);
+        Assert.Equal(core, r.CoreWuxing);
+        Assert.Equal(influence, r.InfluenceWuxing);
+    }
+
+    [Fact]
+    public void Jiazi_anchor_core_is_wood_from_water_generates_wood()
+    {
+        var cal = LottoD3SolarCalendar.Compute(LottoD3SolarCalendar.JiaZiAnchor);
+        var r = LottoD3CoreResolver.Resolve(cal.DayWuxing1, cal.DayWuxing2, cal.DayWuxing3);
+        Assert.Equal('M', r.CoreWuxing);
+        Assert.Equal('W', r.InfluenceWuxing);
     }
 
     [Fact]
