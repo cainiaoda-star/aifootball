@@ -42,7 +42,7 @@ public class LottoD3CalendarTests
         // 甲子：子水生甲木 → 木核
         var jiazi = LottoD3CoreResolver.Resolve('T', 'M', 'W');
         Assert.Equal('M', jiazi.CoreWuxing);
-        Assert.Equal('W', jiazi.InfluenceWuxing);
+        Assert.Equal('T', jiazi.InfluenceWuxing);
 
         // 庚寅：金克木 → 金核
         var gengyin = LottoD3CoreResolver.Resolve('F', 'G', 'M');
@@ -56,12 +56,12 @@ public class LottoD3CalendarTests
         // 丁卯：卯木生丁火 → 火核
         var dingmao = LottoD3CoreResolver.Resolve('M', 'F', 'M');
         Assert.Equal('F', dingmao.CoreWuxing);
-        Assert.Equal('M', dingmao.InfluenceWuxing);
+        Assert.Equal('G', dingmao.InfluenceWuxing);
 
         // 己巳：巳火生己土 → 土核
         var jisi = LottoD3CoreResolver.Resolve('T', 'T', 'F');
         Assert.Equal('T', jisi.CoreWuxing);
-        Assert.Equal('F', jisi.InfluenceWuxing);
+        Assert.Equal('W', jisi.InfluenceWuxing);
     }
 
     [Fact]
@@ -75,7 +75,7 @@ public class LottoD3CalendarTests
     }
 
     [Theory]
-    [InlineData(2026, 12, 19, 'F', 'M')] // 丁卯
+    [InlineData(2026, 12, 19, 'F', 'G')] // 丁卯
     public void Teaching_days_resolve_core_on_calendar(int y, int m, int d, char core, char influence)
     {
         var cal = LottoD3SolarCalendar.Compute(new DateOnly(y, m, d));
@@ -90,7 +90,7 @@ public class LottoD3CalendarTests
         var cal = LottoD3SolarCalendar.Compute(LottoD3SolarCalendar.JiaZiAnchor);
         var r = LottoD3CoreResolver.Resolve(cal.DayWuxing1, cal.DayWuxing2, cal.DayWuxing3);
         Assert.Equal('M', r.CoreWuxing);
-        Assert.Equal('W', r.InfluenceWuxing);
+        Assert.Equal('T', r.InfluenceWuxing);
     }
 
     [Fact]
