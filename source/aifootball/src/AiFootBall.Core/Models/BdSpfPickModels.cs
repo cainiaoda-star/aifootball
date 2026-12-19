@@ -1,7 +1,7 @@
 namespace AiFootBall.Core.Models;
 
 /// <summary>北单胜平负（不让球）推荐一注（只读展示 + 落库，2026-11-06 加）。</summary>
-public sealed class BdSpfPick
+public class BdSpfPick
 {
     public long MatchId { get; set; }
     public string MatchNo { get; set; } = "";
@@ -72,6 +72,12 @@ public sealed class BdSpfPickDay
     public DateTime Day { get; set; }
     public List<BdSpfPick> Steady { get; set; } = new();
     public List<BdSpfPick> Reverse { get; set; } = new();
+
+    /// <summary>稳当精选（最多 4 场，宁缺毋滥）。与 <see cref="Steady"/> 采样落库隔离。</summary>
+    public List<BdSpfCuratedPick> CuratedPicks { get; set; } = new();
+
+    /// <summary>串关正路候选的精选审计（含 rejectReasons，便于回溯全量采样）。</summary>
+    public List<BdSpfCuratedAudit> CuratedAudit { get; set; } = new();
 }
 
 /// <summary>北单战绩分组（2026-11-09 加，配套 bd-spf-settle）。</summary>

@@ -2078,20 +2078,44 @@ async function loadBdSpfPicks(){
     const data = await api('/api/bd/spf-picks');
     const steady = data.steady || [];
     const reverse = data.reverse || [];
-    if(!steady.length && !reverse.length){
+    const curated = data.curatedPicks || [];
+    if(!steady.length && !reverse.length && !curated.length){
       box.innerHTML = `<div class="board bd-spf-board"><div class="board-head">
         <span class="badge badge-bd">今日北单推荐</span>
         <span class="meta">北单不让球胜平负 · 暂无推荐</span></div>
         <div class="dim" style="padding:10px 14px">今天没有满足技能的北单场次，或模型未就绪。</div></div>`;
       return;
     }
-    box.innerHTML = renderBdSpfGroup('今日北单推荐 · 串关正路（10串1/9串1/8串1）', steady, 'steady')
+    box.innerHTML = renderBdSpfCurated(curated)
+      + renderBdSpfGroup('今日北单推荐 · 串关正路（10串1/9串1/8串1）', steady, 'steady')
       + renderBdSpfGroup('今日北单推荐 · 爆冷参考（不进串关）', reverse, 'reverse')
-      + `<div class="dim" style="margin:6px 2px 10px">北单主玩法是「让球胜平负」（让胜/让平/让负，按让球数结算）。串关正路只收「绝对把握」，宁缺毋滥取前 ${10} 场；爆冷参考（主队热门但钱跑客队）单独列，<b>不参与串关</b>。让球盘 SP 开奖前会变，以实盘为准。串关错一场整串归零，务必只从「串关正路」里挑。只作参考。</div>`;
+      + `<div class="dim" style="margin:6px 2px 10px">北单主玩法是「让球胜平负」（让胜/让平/让负，按让球数结算）。<b>稳当精选</b>按 65% 实得 NetEv + 风险门禁每天最多 ${4} 场，与下方串关采样池隔离。串关正路宁缺毋滥取前 ${10} 场；爆冷参考不进串关。让球 0 走盘称「平局」。只作参考。</div>`;
   }catch(err){
     if(err.message === 'unauthorized') return;
     box.innerHTML = `<div class="empty">今日北单推荐加载失败：${esc(err.message)}</div>`;
   }
+}
+
+function renderBdSpfCurated(list){
+  if(!list || !list.length) return '';
+  const rows = list.map(p => {
+    const hcp = p.handicap != null ? (Number(p.handicap) > 0 ? `+${Number(p.handicap)}` : `${Number(p.handicap)}`) : '';
+    const hside = p.handicapSideName || BD_SIDE_TEXT[p.handicapSide] || p.sideName || '';
+    const flags = (p.riskFlags || []).join(', ');
+    return `<tr>
+      <td class="match-no">${esc(p.matchNo || '')}</td>
+      <td><span class="strong-tag">让${hcp} ${esc(hside)}</span></td>
+      <td class="mono">${p.netEv != null ? Number(p.netEv).toFixed(3) : '—'}</td>
+      <td class="mono">${p.modelEdge != null ? Number(p.modelEdge).toFixed(1) : '—'}</td>
+      <td class="signal">${esc(p.curatedReason || '')}<br><span class="dim">${esc(flags)}${p.betfairPending ? ' · 必发待核对' : ''}</span></td>
+    </tr>`;
+  }).join('');
+  return `<div class="board bd-spf-board">
+    <div class="board-head"><span class="badge badge-bd">稳当精选</span>
+      <span class="meta">最多 4 场 · NetEv（×0.65）· <b>${list.length}</b> 场</span></div>
+    <div class="board-scroll"><table class="tbl"><thead><tr>
+      <th>场次</th><th>方向</th><th>NetEv</th><th>Edge</th><th>说明</th>
+    </tr></thead><tbody>${rows}</tbody></table></div></div>`;
 }
 
 function renderBdSpfGroup(title, list, kind){
