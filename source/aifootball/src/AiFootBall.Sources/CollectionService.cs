@@ -160,6 +160,7 @@ public sealed class CollectionService
 
         var pinble = new PinbleLotterySource(_http, _opt);
         var five = new FiveHundredLotterySource(_http);
+        var official = new OfficialDigitLotterySource(_http);
         var total = 0;
 
         foreach (var lt in types)
@@ -180,6 +181,22 @@ public sealed class CollectionService
                 log?.Report($"  [pinble] 失败：{ex.Message}");
             }
 
+            if (backfill && OfficialDigitLotterySource.Supports(lt.Code))
+            {
+                try
+                {
+                    var rows = await official.FetchAsync(lt, _opt.RequestDelayMs, ct);
+                    if (rows.Count > 0)
+                        log?.Report(
+                            $"  [official] {rows.Count} 期：{rows.MinBy(r => r.DrawDate)?.Issue} ~ {rows.MaxBy(r => r.DrawDate)?.Issue}");
+                    all.AddRange(rows);
+                }
+                catch (Exception ex) when (ex is not OperationCanceledException)
+                {
+                    log?.Report($"  [official] 失败：{ex.Message}");
+                }
+            }
+
             if (backfill && FiveHundredLotterySource.Supports(lt.Code))
             {
                 try
@@ -195,12 +212,12 @@ public sealed class CollectionService
                 }
             }
 
-            // 同期号合并：号码以 pinble 为准，销售额/奖池/奖级用 500 补齐
+            // 同期号合并：号码优先官方长历史，其次 pinble；销售额/奖池/奖级用 500 补齐
             var normalized = all
                 .GroupBy(r => r.Issue)
                 .Select(g =>
                 {
-                    var primary = g.OrderBy(r => r.Source == pinble.Name ? 0 : 1).First();
+                    var primary = g.OrderBy(r => r.Source == pinble.Name ? 2 : 0).First();
                     var richest = g.OrderByDescending(r =>
                         (r.SalesAmount.HasValue ? 1 : 0) + (r.PoolAmount.HasValue ? 1 : 0)).First();
                     return new LotteryDrawRecord

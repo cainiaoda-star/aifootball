@@ -24,8 +24,10 @@ internal static class Program
         var analysisRepo = new AnalysisRepository(factory);
 
         using var http = HttpClients.Create(collectorOptions);
+        var d3Repo = new LottoD3Repository(factory);
+        var d3Backfill = new LottoD3DrawBackfillService(d3Repo, lottoRepo);
         var service = new CollectionService(http, collectorOptions, lottoRepo, fbRepo, oddsRepo,
-            exchangeRepo, syncRepo);
+            exchangeRepo, syncRepo, d3Backfill);
         var cardSource = new BettingCardSource(http);
         var jcOddsRepo = new JcOddsRepository(factory);
         var milkScan = new MilkScanService(new MilkRepository(factory), bettingRepo);
