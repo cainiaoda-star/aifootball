@@ -4,8 +4,10 @@ public static class BdSpfCuratedRules
 {
     public const int MaxCuratedPicks = 4;
     public const decimal BdNetReturnRate = 0.65m;
-    public const decimal DefaultMinNetEv = 1.0m;
-    public const decimal DefaultMinModelProb = 55m;
+    /// <summary>65% 返奖率实得 EV 门槛。0.80 避免与 Overconfident(15pp) 数学死锁（1.0 会逼 Odds≥2.8 且 Edge≥19pp）。</summary>
+    public const decimal DefaultMinNetEv = 0.80m;
+    /// <summary>精选层模型概率下限（与竞彩 55% 精选技能隔离；这里只做稳当精选 NET+门禁）。</summary>
+    public const decimal DefaultMinModelProb = 50m;
     public const decimal DefaultOverconfidentEdgePts = 15m;
     public const decimal DefaultExtremeDivergenceEdgePts = 20m;
     public const decimal DefaultBetfairHotRatio = 75m;

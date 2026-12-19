@@ -45,11 +45,49 @@ public class BdSpfCuratedTests
     }
 
     [Fact]
-    public void LowConfidence_rejects()
+    public void LowConfidence_rejects_below_50pct()
     {
-        var r = BdSpfCuratedRules.Evaluate(new[] { Pick("1", 0m, '3', 52m, 50m, 2.5m) });
+        var r = BdSpfCuratedRules.Evaluate(new[] { Pick("1", 0m, '3', 49m, 48m, 2.5m) });
         Assert.Empty(r.CuratedPicks);
         Assert.Contains(r.Audit[0].RejectReasons, x => x.Contains("低置信", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void Real_scene_passes_without_min_net_ev_overconfident_deadlock()
+    {
+        const decimal model = 53.8m;
+        const decimal market = 41.0m;
+        const decimal odds = 2.44m;
+        var ev = BdSpfCuratedRules.ComputeNetEv(model, odds);
+        var edge = BdSpfCuratedRules.ComputeModelEdge(model, market);
+        Assert.Equal(0.8533m, ev);
+        Assert.Equal(12.8m, edge);
+
+        var r = BdSpfCuratedRules.Evaluate(new[] { Pick("1219", 0m, '3', model, market, odds) });
+        Assert.Single(r.CuratedPicks);
+        Assert.Empty(r.Audit[0].RejectReasons);
+    }
+
+    [Fact]
+    public void Low_odds_pit_rejected_by_min_net_ev_080()
+    {
+        const decimal model = 55.1m;
+        const decimal odds = 1.99m;
+        var ev = BdSpfCuratedRules.ComputeNetEv(model, odds);
+        Assert.Equal(0.7127m, ev);
+
+        var r = BdSpfCuratedRules.Evaluate(new[] { Pick("pit", 0m, '3', model, 50m, odds) });
+        Assert.Empty(r.CuratedPicks);
+        Assert.Contains(r.Audit[0].RejectReasons, x => x.Contains("NetEv", StringComparison.Ordinal));
+        Assert.DoesNotContain(r.Audit[0].RejectReasons, x => x.Contains("过信", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void Overconfident_still_rejects_at_15pp_edge()
+    {
+        var r = BdSpfCuratedRules.Evaluate(new[] { Pick("oc", 0m, '3', 56m, 40m, 2.44m) });
+        Assert.Empty(r.CuratedPicks);
+        Assert.Contains(r.Audit[0].RejectReasons, x => x.Contains("过信", StringComparison.Ordinal));
     }
 
     [Fact]
