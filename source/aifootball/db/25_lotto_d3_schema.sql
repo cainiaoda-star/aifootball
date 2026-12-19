@@ -73,8 +73,10 @@ BEGIN
         AdjustModeCode    VARCHAR(16)  NULL,
         MicroAdjCode      VARCHAR(16)  NOT NULL CONSTRAINT DF_LottoD3DrawExt_Micro DEFAULT ('NONE'),
         DrawWuxingZh      NVARCHAR(3)  NULL,
+        DrawForm          NVARCHAR(4)  NULL,
         DayCoreWuxing     CHAR(1)      NULL,
         CoreRelPath       NVARCHAR(32) NULL,
+        GanZhiRel         NVARCHAR(8)  NULL,
         CONSTRAINT PK_LottoD3DrawExt PRIMARY KEY (LotteryId, Issue),
         CONSTRAINT FK_LottoD3DrawExt_Draw FOREIGN KEY (LotteryId, Issue)
             REFERENCES dbo.LotteryDraw (LotteryId, Issue) ON DELETE CASCADE

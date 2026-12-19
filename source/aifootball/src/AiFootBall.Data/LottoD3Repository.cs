@@ -33,16 +33,17 @@ WHEN MATCHED THEN UPDATE SET
     SumValue = @SumValue, SumTail = @SumTail, Span = @Span,
     OddCount = @OddCount, BigCount = @BigCount,
     Road0 = @Road0, Road1 = @Road1, Road2 = @Road2,
-    DrawWuxingZh = @DrawWuxingZh, DayCoreWuxing = @DayCoreWx, CoreRelPath = @CoreRelPath,
+    DrawWuxingZh = @DrawWuxingZh, DrawForm = @DrawForm, DayCoreWuxing = @DayCoreWx, CoreRelPath = @CoreRelPath,
+    GanZhiRel = @GanZhiRel,
     AdjustModeCode = @AdjustMode, MicroAdjCode = @MicroAdj
 WHEN NOT MATCHED THEN INSERT
     (LotteryId, Issue, FormCode, WuxingArchCode, WxH, WxT, WxU,
      SumValue, SumTail, Span, OddCount, BigCount, Road0, Road1, Road2,
-     DrawWuxingZh, DayCoreWuxing, CoreRelPath, AdjustModeCode, MicroAdjCode)
+     DrawWuxingZh, DrawForm, DayCoreWuxing, CoreRelPath, GanZhiRel, AdjustModeCode, MicroAdjCode)
 VALUES
     (@LotteryId, @Issue, @FormCode, @WuxingArchCode, @WxH, @WxT, @WxU,
      @SumValue, @SumTail, @Span, @OddCount, @BigCount, @Road0, @Road1, @Road2,
-     @DrawWuxingZh, @DayCoreWx, @CoreRelPath, @AdjustMode, @MicroAdj);";
+     @DrawWuxingZh, @DrawForm, @DayCoreWx, @CoreRelPath, @GanZhiRel, @AdjustMode, @MicroAdj);";
 
         await using var conn = await _factory.OpenAsync(ct);
         await conn.ExecuteAsync(new CommandDefinition(sql, new
@@ -63,8 +64,10 @@ VALUES
             snap.Road1,
             snap.Road2,
             snap.DrawWuxingZh,
+            snap.DrawForm,
             DayCoreWx = snap.DayCoreWuxing?.ToString(),
             snap.CoreRelPath,
+            snap.GanZhiRel,
             AdjustMode = adjustModeCode,
             MicroAdj = microAdjCode
         }, cancellationToken: ct));
@@ -74,7 +77,11 @@ VALUES
     {
         await using var conn = await _factory.OpenAsync(ct);
         var n = await conn.ExecuteScalarAsync<int>(new CommandDefinition(@"
-SELECT CASE WHEN COL_LENGTH('dbo.LottoD3DrawExt', 'DrawWuxingZh') IS NULL THEN 0 ELSE 1 END",
+SELECT CASE
+    WHEN COL_LENGTH('dbo.LottoD3DrawExt', 'DrawWuxingZh') IS NULL THEN 0
+    WHEN COL_LENGTH('dbo.LottoD3DrawExt', 'DrawForm') IS NULL THEN 0
+    WHEN COL_LENGTH('dbo.LottoD3DrawExt', 'GanZhiRel') IS NULL THEN 0
+    ELSE 1 END",
             cancellationToken: ct));
         return n == 1;
     }

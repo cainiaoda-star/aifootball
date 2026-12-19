@@ -113,4 +113,21 @@ public static class LottoD3CoreResolver
         'G' => "金",
         _ => c.ToString()
     };
+
+    /// <param name="ganWx">天干五行（DayWuxing2）</param>
+    /// <param name="zhiWx">地支五行（DayWuxing3）</param>
+    public static string ResolveGanZhiRelation(char ganWx, char zhiWx)
+    {
+        if (ganWx == zhiWx)
+            return LottoD3GanZhiRelations.Same;
+        if (ShengChild.TryGetValue(ganWx, out var fromGan) && fromGan == zhiWx)
+            return LottoD3GanZhiRelations.HeavenGeneratesEarth;
+        if (ShengChild.TryGetValue(zhiWx, out var fromZhi) && fromZhi == ganWx)
+            return LottoD3GanZhiRelations.EarthGeneratesHeaven;
+        if (KeVictim.TryGetValue(ganWx, out var zhiVictim) && zhiVictim == zhiWx)
+            return LottoD3GanZhiRelations.HeavenConquersEarth;
+        if (KeVictim.TryGetValue(zhiWx, out var ganVictim) && ganVictim == ganWx)
+            return LottoD3GanZhiRelations.EarthConquersHeaven;
+        return LottoD3GanZhiRelations.Same;
+    }
 }

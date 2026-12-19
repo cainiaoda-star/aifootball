@@ -19,6 +19,16 @@ public static class LottoD3FormCodes
     public const string Group6 = "GROUP6";
 }
 
+/// <summary>开奖日天干五行 vs 地支五行（生克链与 <see cref="LottoD3CoreResolver"/> 一致）。</summary>
+public static class LottoD3GanZhiRelations
+{
+    public const string HeavenGeneratesEarth = "天生地";
+    public const string EarthGeneratesHeaven = "地生天";
+    public const string HeavenConquersEarth = "天克地";
+    public const string EarthConquersHeaven = "地克天";
+    public const string Same = "天地相同";
+}
+
 public static class LottoD3AdjustModes
 {
     public const string DirectCtrl = "DIRECT_CTRL";

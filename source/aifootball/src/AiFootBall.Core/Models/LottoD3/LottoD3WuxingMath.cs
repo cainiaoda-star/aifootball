@@ -212,4 +212,12 @@ public static class LottoD3WuxingMath
         if (h == t || h == u || t == u) return LottoD3FormCodes.Group3;
         return LottoD3FormCodes.Group6;
     }
+
+    public static string FormatDrawFormZh(int h, int t, int u) =>
+        FormCodeFromDigits(h, t, u) switch
+        {
+            LottoD3FormCodes.Leopard => "豹子",
+            LottoD3FormCodes.Group3 => "组三",
+            _ => "组六"
+        };
 }

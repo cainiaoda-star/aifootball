@@ -48,7 +48,8 @@ public sealed class LottoD3DrawBackfillService
                  ?? throw new InvalidOperationException("彩种不存在");
         if (!await _d3.SchemaReadyAsync(ct)) return 0;
         if (!await _d3.DrawExtReverseColumnsReadyAsync(ct))
-            throw new InvalidOperationException("LottoD3DrawExt 反推列未就绪，请先执行 db/26_lotto_d3_draw_ext_reverse.sql");
+            throw new InvalidOperationException(
+                "LottoD3DrawExt 反推列未就绪，请先执行 db/26_lotto_d3_draw_ext_reverse.sql 与 db/27_lotto_d3_draw_ext_form_ganzhi.sql");
 
         var draws = await _lottery.GetDrawsAsync(code, take, ct: ct);
         var hist = await _d3.GetRecentDrawExtAsync(lt.LotteryId, Math.Min(draws.Count + 4, 500), ct);
@@ -70,9 +71,7 @@ public sealed class LottoD3DrawBackfillService
     }
 
     private static LottoD3DrawMetrics.DrawExtSnapshot BuildSnapshot(DateOnly drawDate, int h, int t, int u) =>
-        LottoD3DrawMetrics.WithDayCore(
-            LottoD3DrawMetrics.FromDigits(h, t, u),
-            LottoD3WuxingMath.ResolveDayCoreWuxing(drawDate));
+        LottoD3DrawMetrics.FromDigitsWithDayCore(h, t, u, drawDate);
 
     /// <summary>福彩3D/排三直选三位：取 Reds 或 LotteryDrawNumber 前 3 个红球序。</summary>
     internal static bool TryGetDirectTriple(LotteryDrawRecord d, out int h, out int t, out int u)

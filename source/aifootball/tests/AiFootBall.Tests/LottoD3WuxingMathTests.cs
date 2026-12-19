@@ -39,7 +39,18 @@ public class LottoD3WuxingMathTests
     {
         var snap = LottoD3DrawMetrics.FromDigits(8, 8, 3);
         Assert.Equal(LottoD3FormCodes.Group3, snap.FormCode);
+        Assert.Equal("组三", snap.DrawForm);
         Assert.Equal('M', snap.WxT);
+    }
+
+    [Theory]
+    [InlineData(8, 8, 8, "豹子")]
+    [InlineData(1, 2, 3, "组六")]
+    [InlineData(5, 5, 1, "组三")]
+    public void Draw_form_zh_from_red_digits(int h, int t, int u, string expected)
+    {
+        Assert.Equal(expected, LottoD3WuxingMath.FormatDrawFormZh(h, t, u));
+        Assert.Equal(expected, LottoD3DrawMetrics.FromDigits(h, t, u).DrawForm);
     }
 
     [Theory]
@@ -78,6 +89,7 @@ public class LottoD3WuxingMathTests
         Assert.Equal("木土金", snap.DrawWuxingZh);
         Assert.Equal('G', snap.DayCoreWuxing);
         Assert.Equal("主克/被生/相同", snap.CoreRelPath);
+        Assert.Equal("组六", snap.DrawForm);
     }
 
     [Fact]

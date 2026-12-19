@@ -11,8 +11,10 @@ public static class LottoD3DrawMetrics
         byte OddCount, byte BigCount,
         byte Road0, byte Road1, byte Road2,
         string DrawWuxingZh,
+        string DrawForm,
         char? DayCoreWuxing = null,
-        string? CoreRelPath = null);
+        string? CoreRelPath = null,
+        string? GanZhiRel = null);
 
     public static DrawExtSnapshot FromDigits(int h, int t, int u)
     {
@@ -35,21 +37,25 @@ public static class LottoD3DrawMetrics
             wx[0], wx[1], wx[2],
             sum, (byte)(sum % 10), span,
             odd, big, r0, r1, r2,
-            LottoD3WuxingMath.FormatDrawWuxingZh(wx[0], wx[1], wx[2]));
+            LottoD3WuxingMath.FormatDrawWuxingZh(wx[0], wx[1], wx[2]),
+            LottoD3WuxingMath.FormatDrawFormZh(h, t, u));
     }
 
-    /// <summary>叠当日核心五行，写入三位相对核的关系路径。</summary>
-    public static DrawExtSnapshot WithDayCore(DrawExtSnapshot snap, char dayCoreWuxing) =>
+    /// <summary>叠当日核心五行与干支天地关系。</summary>
+    public static DrawExtSnapshot WithDayCore(DrawExtSnapshot snap, char dayCoreWuxing, string? ganZhiRel = null) =>
         snap with
         {
             DayCoreWuxing = dayCoreWuxing,
-            CoreRelPath = LottoD3WuxingMath.FormatCoreRelationPath(snap.WxH, snap.WxT, snap.WxU, dayCoreWuxing)
+            CoreRelPath = LottoD3WuxingMath.FormatCoreRelationPath(snap.WxH, snap.WxT, snap.WxU, dayCoreWuxing),
+            GanZhiRel = ganZhiRel
         };
 
     public static DrawExtSnapshot FromDigitsWithDayCore(int h, int t, int u, DateOnly drawDate)
     {
         var snap = FromDigits(h, t, u);
-        var core = LottoD3WuxingMath.ResolveDayCoreWuxing(drawDate);
-        return WithDayCore(snap, core);
+        var cal = LottoD3SolarCalendar.Compute(drawDate);
+        var core = LottoD3CoreResolver.Resolve(cal.DayWuxing1, cal.DayWuxing2, cal.DayWuxing3).CoreWuxing;
+        var ganZhiRel = LottoD3CoreResolver.ResolveGanZhiRelation(cal.DayWuxing2, cal.DayWuxing3);
+        return WithDayCore(snap, core, ganZhiRel);
     }
 }

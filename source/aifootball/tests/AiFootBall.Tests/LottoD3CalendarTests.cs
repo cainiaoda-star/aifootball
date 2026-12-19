@@ -36,6 +36,24 @@ public class LottoD3CalendarTests
         Assert.Equal(cal.ZhiWuxing, cal.DayWuxing3);
     }
 
+    [Theory]
+    [InlineData('M', 'W', LottoD3GanZhiRelations.EarthGeneratesHeaven)] // 甲子：子水生甲
+    [InlineData('G', 'M', LottoD3GanZhiRelations.HeavenConquersEarth)] // 庚寅：金克木
+    [InlineData('T', 'T', LottoD3GanZhiRelations.Same)]
+    [InlineData('F', 'M', LottoD3GanZhiRelations.EarthGeneratesHeaven)] // 丁卯：卯木生丁
+    [InlineData('T', 'F', LottoD3GanZhiRelations.EarthGeneratesHeaven)] // 己巳：巳火生己
+    public void Gan_zhi_relation_labels_match_sheng_ke(char ganWx, char zhiWx, string expected) =>
+        Assert.Equal(expected, LottoD3CoreResolver.ResolveGanZhiRelation(ganWx, zhiWx));
+
+    [Fact]
+    public void From_digits_with_day_core_sets_draw_form_and_gan_zhi_rel()
+    {
+        var snap = LottoD3DrawMetrics.FromDigitsWithDayCore(2, 9, 0, new DateOnly(2026, 12, 19));
+        Assert.Equal("组六", snap.DrawForm);
+        Assert.Equal(LottoD3GanZhiRelations.EarthGeneratesHeaven, snap.GanZhiRel);
+        Assert.Equal('F', snap.DayCoreWuxing);
+    }
+
     [Fact]
     public void Core_resolver_gan_zhi_sheng_ke_same_priority()
     {
