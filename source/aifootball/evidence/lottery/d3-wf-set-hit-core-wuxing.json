@@ -1,0 +1,208 @@
+﻿{
+  "generatedAt": "2026-12-19 18:18 \u002B08:00",
+  "method": "WUXING_PDF_V1",
+  "pdfMicroTune": true,
+  "planner": "LottoD3PipelinePlanner",
+  "fc3d": {
+    "drawCount": 224,
+    "samplePeriod": {
+      "from": "2026-04-07",
+      "to": "2026-11-20"
+    },
+    "setMetrics": {
+      "WalkForwardSamples": 223,
+      "FirstEvalIssue": "2026088",
+      "LastEvalIssue": "2026310",
+      "BaselinePrimary": {
+        "WalkForwardSamples": 223,
+        "FirstEvalIssue": "2026088",
+        "LastEvalIssue": "2026310",
+        "DirectHits": 1,
+        "WxHits": 10,
+        "ArchHits": 113,
+        "ModeHits": 20,
+        "GroupHits": 2,
+        "DirectHitRate": 0.45,
+        "WxConfigHitRate": 4.48,
+        "ArchHitRate": 50.67,
+        "ModeHitRate": 8.97,
+        "GroupHitRate": 0.9
+      },
+      "SixPoolHits": 26,
+      "SixPoolHitRatePct": 11.66,
+      "SixPoolRandomBaselinePct": 11.58,
+      "AvgSixPoolDigitCount": 4.68,
+      "WxExpandedHits": 2,
+      "WxExpandedHitRatePct": 0.9,
+      "WxExpandedRandomBaselinePct": 0.8,
+      "TopNDirect": [
+        {
+          "N": 1,
+          "Hits": 1,
+          "HitRatePct": 0.45,
+          "RandomBaselinePct": 0.1
+        },
+        {
+          "N": 5,
+          "Hits": 2,
+          "HitRatePct": 0.9,
+          "RandomBaselinePct": 0.5
+        },
+        {
+          "N": 10,
+          "Hits": 2,
+          "HitRatePct": 0.9,
+          "RandomBaselinePct": 1
+        },
+        {
+          "N": 20,
+          "Hits": 2,
+          "HitRatePct": 0.9,
+          "RandomBaselinePct": 2
+        },
+        {
+          "N": 50,
+          "Hits": 2,
+          "HitRatePct": 0.9,
+          "RandomBaselinePct": 5
+        }
+      ],
+      "TopNGroup": [
+        {
+          "N": 1,
+          "Hits": 2,
+          "HitRatePct": 0.9,
+          "RandomBaselinePct": 0.1
+        },
+        {
+          "N": 5,
+          "Hits": 7,
+          "HitRatePct": 3.14,
+          "RandomBaselinePct": 0.5
+        },
+        {
+          "N": 10,
+          "Hits": 9,
+          "HitRatePct": 4.04,
+          "RandomBaselinePct": 1
+        },
+        {
+          "N": 20,
+          "Hits": 9,
+          "HitRatePct": 4.04,
+          "RandomBaselinePct": 2
+        },
+        {
+          "N": 50,
+          "Hits": 9,
+          "HitRatePct": 4.04,
+          "RandomBaselinePct": 5
+        }
+      ],
+      "NaturalCandidateCount": 6,
+      "NaturalDirectHits": 2,
+      "NaturalDirectHitRatePct": 0.9
+    }
+  },
+  "pl3": {
+    "drawCount": 224,
+    "samplePeriod": {
+      "from": "2026-04-07",
+      "to": "2026-11-20"
+    },
+    "setMetrics": {
+      "WalkForwardSamples": 223,
+      "FirstEvalIssue": "2026088",
+      "LastEvalIssue": "2026310",
+      "BaselinePrimary": {
+        "WalkForwardSamples": 223,
+        "FirstEvalIssue": "2026088",
+        "LastEvalIssue": "2026310",
+        "DirectHits": 0,
+        "WxHits": 7,
+        "ArchHits": 117,
+        "ModeHits": 19,
+        "GroupHits": 0,
+        "DirectHitRate": 0,
+        "WxConfigHitRate": 3.14,
+        "ArchHitRate": 52.47,
+        "ModeHitRate": 8.52,
+        "GroupHitRate": 0
+      },
+      "SixPoolHits": 25,
+      "SixPoolHitRatePct": 11.21,
+      "SixPoolRandomBaselinePct": 12.53,
+      "AvgSixPoolDigitCount": 4.81,
+      "WxExpandedHits": 3,
+      "WxExpandedHitRatePct": 1.35,
+      "WxExpandedRandomBaselinePct": 0.8,
+      "TopNDirect": [
+        {
+          "N": 1,
+          "Hits": 0,
+          "HitRatePct": 0,
+          "RandomBaselinePct": 0.1
+        },
+        {
+          "N": 5,
+          "Hits": 0,
+          "HitRatePct": 0,
+          "RandomBaselinePct": 0.5
+        },
+        {
+          "N": 10,
+          "Hits": 1,
+          "HitRatePct": 0.45,
+          "RandomBaselinePct": 1
+        },
+        {
+          "N": 20,
+          "Hits": 1,
+          "HitRatePct": 0.45,
+          "RandomBaselinePct": 2
+        },
+        {
+          "N": 50,
+          "Hits": 1,
+          "HitRatePct": 0.45,
+          "RandomBaselinePct": 5
+        }
+      ],
+      "TopNGroup": [
+        {
+          "N": 1,
+          "Hits": 0,
+          "HitRatePct": 0,
+          "RandomBaselinePct": 0.1
+        },
+        {
+          "N": 5,
+          "Hits": 3,
+          "HitRatePct": 1.35,
+          "RandomBaselinePct": 0.5
+        },
+        {
+          "N": 10,
+          "Hits": 5,
+          "HitRatePct": 2.24,
+          "RandomBaselinePct": 1
+        },
+        {
+          "N": 20,
+          "Hits": 5,
+          "HitRatePct": 2.24,
+          "RandomBaselinePct": 2
+        },
+        {
+          "N": 50,
+          "Hits": 5,
+          "HitRatePct": 2.24,
+          "RandomBaselinePct": 5
+        }
+      ],
+      "NaturalCandidateCount": 6,
+      "NaturalDirectHits": 1,
+      "NaturalDirectHitRatePct": 0.45
+    }
+  }
+}
