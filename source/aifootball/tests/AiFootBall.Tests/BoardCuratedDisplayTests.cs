@@ -122,11 +122,28 @@ public sealed class BoardCuratedDisplayTests
     [Fact]
     public void FilterBd_SortPrefersModelWithin5ppOverHigherGap()
     {
-        var gap8 = BdPick(0, "\u82f1\u8d85", model: 43, market: 35, prob: 70);
-        var gap3 = BdPick(0, "\u6cd5\u7532", model: 41, market: 38, prob: 68);
+        var gap8 = BdPick(0, "\u82f1\u8d85", model: 43, market: 35, prob: 70, no: "8");
+        var gap3 = BdPick(0, "\u6cd5\u7532", model: 41, market: 38, prob: 68, no: "3");
         var result = BoardCuratedDisplay.FilterBdSteady(new[] { gap8, gap3 });
         Assert.Equal(2, result.Shown.Count);
         Assert.Equal(68m, result.Shown[0].HandicapProbability);
+        Assert.Equal(70m, result.Shown[1].HandicapProbability);
+    }
+
+    [Fact]
+    public void FilterBd_StrictTier_KeepsFourWithin5pp_WhenHighProbGap8ppWouldOutrank()
+    {
+        var gap8High = BdPick(0, "\u6cd5\u7532", model: 72, market: 64, prob: 64, no: "gap8");
+        var within1 = BdPick(-1, "\u82f1\u8d85", model: 60, market: 58, prob: 58, no: "w1");
+        var within2 = BdPick(1, "\u6cd5\u7532", model: 59, market: 55, prob: 55, no: "w2");
+        var within3 = BdPick(-1, "\u897f\u7532", model: 54, market: 52, prob: 52, no: "w3");
+        var within4 = BdPick(0, "\u610f\u7532", model: 50, market: 48, prob: 48, no: "w4");
+
+        var result = BoardCuratedDisplay.FilterBdSteady(new[] { gap8High, within1, within2, within3, within4 });
+        Assert.Equal(4, result.Shown.Count);
+        Assert.All(result.Shown, p => Assert.True(p.HandicapProbability is 58 or 55 or 52 or 48));
+        Assert.DoesNotContain(result.Shown, p => p.MatchNo == "gap8");
+        Assert.Contains(result.Excluded, e => e.Item.MatchNo == "gap8" && e.ReasonCode == "cap");
     }
 
     [Theory]
@@ -137,9 +154,9 @@ public sealed class BoardCuratedDisplayTests
         Assert.Equal(expected, BoardCuratedDisplay.BdHandicapSideLabel(hcp, side, null));
     }
 
-    private static BdSpfPick BdPick(decimal handicap, string league, decimal model, decimal market, decimal prob) => new()
+    private static BdSpfPick BdPick(decimal handicap, string league, decimal model, decimal market, decimal prob, string no = "1") => new()
     {
-        MatchNo = "1",
+        MatchNo = no,
         LeagueName = league,
         Handicap = handicap,
         HandicapModelProb = model,

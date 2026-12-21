@@ -144,14 +144,26 @@ public static class BoardCuratedDisplay
         return new CuratedFilterResult<MilkCuratedInput>(shown, excluded);
     }
 
+    /// <summary>
+    /// 北单精选模型−市场分层：0 = 双概率齐全且差值 ≤+5pp；1 = (+5pp, +15pp) 或缺双概率无法算差值。
+    /// 缺概率场次与 &gt;+5pp 同属第二档，排在全部 ≤+5pp 之后；同档内按让球概率降序，再按输入序稳定。
+    /// </summary>
+    public static int BdModelMarketPreferTier(decimal? modelMarketGapPp)
+    {
+        if (modelMarketGapPp is null) return 1;
+        if (modelMarketGapPp <= BdModelMarketPreferMaxPp) return 0;
+        return 1;
+    }
+
     public static CuratedFilterResult<BdSpfPick> FilterBdSteady(IReadOnlyList<BdSpfPick> steady)
     {
         var shown = new List<BdSpfPick>();
         var excluded = new List<CuratedExcluded<BdSpfPick>>();
-        var candidates = new List<(BdSpfPick Item, decimal SortKey)>();
+        var candidates = new List<(BdSpfPick Item, int Tier, decimal Prob, int InputIndex)>();
 
-        foreach (var pick in steady)
+        for (var i = 0; i < steady.Count; i++)
         {
+            var pick = steady[i];
             if (!IsBdHandicapAllowed(pick.Handicap))
             { excluded.Add(Exclude(pick, "handicap", "handicap")); continue; }
             if (IsCuratedLeagueBlocked(pick.LeagueName))
@@ -161,12 +173,12 @@ public static class BoardCuratedDisplay
             if (gap is >= BdModelMarketHardBlockPp)
             { excluded.Add(Exclude(pick, "model-market", "model-market")); continue; }
 
+            var tier = BdModelMarketPreferTier(gap);
             var prob = pick.HandicapProbability ?? 0m;
-            var penalty = gap is > BdModelMarketPreferMaxPp ? gap.Value - BdModelMarketPreferMaxPp : 0m;
-            candidates.Add((pick, prob - penalty));
+            candidates.Add((pick, tier, prob, i));
         }
 
-        foreach (var c in candidates.OrderByDescending(x => x.SortKey))
+        foreach (var c in candidates.OrderBy(x => x.Tier).ThenByDescending(x => x.Prob).ThenBy(x => x.InputIndex))
         {
             if (shown.Count >= MaxCuratedPicks) { excluded.Add(Exclude(c.Item, "cap", "cap")); continue; }
             shown.Add(c.Item);
