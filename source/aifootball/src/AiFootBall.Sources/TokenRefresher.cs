@@ -216,6 +216,10 @@ public static class TokenRefresher
         if (!await Gate.WaitAsync(0, ct))
             return (false, "已有一个续期任务在执行");
 
+        Process? proc = null;
+        int? chromePid = null;
+        var output = new StringBuilder();
+
         try
         {
             var now = DateTime.Now;
@@ -232,6 +236,9 @@ public static class TokenRefresher
             Volatile.Write(ref _runningReason, reason);
             Note($"开始续期（触发原因：{reason}）");
 
+            // 新一轮拉起前先清掉上轮残留的 aifb-chrome（孤儿窗口多由 node 已退出、Chrome detached 导致）
+            HarvestChromeCleanup.CleanupStaleHarvestChrome(allowWhileRefreshRunning: true, log);
+
             var psi = new ProcessStartInfo(_node)
             {
                 UseShellExecute = false,
@@ -241,6 +248,8 @@ public static class TokenRefresher
                 StandardOutputEncoding = Encoding.UTF8,
                 StandardErrorEncoding = Encoding.UTF8
             };
+            psi.Environment["AIFB_CDP_PORT"] = HarvestChromeCleanup.HarvestCdpPort.ToString();
+            psi.Environment["AIFB_CHROME_PROFILE"] = Path.Combine(Path.GetTempPath(), HarvestChromeCleanup.ProfileDirName);
             psi.ArgumentList.Add(_scriptPath!);
             psi.ArgumentList.Add(ProbeUrl);
             psi.ArgumentList.Add(_cookiePath!);
@@ -248,10 +257,18 @@ public static class TokenRefresher
 
             var before = File.Exists(_cookiePath) ? File.GetLastWriteTimeUtc(_cookiePath) : DateTime.MinValue;
 
-            using var proc = new Process { StartInfo = psi };
-            var output = new StringBuilder();
-            proc.OutputDataReceived += (_, e) => { if (e.Data is not null) lock (Sync) output.AppendLine(e.Data); };
-            proc.ErrorDataReceived += (_, e) => { if (e.Data is not null) lock (Sync) output.AppendLine("[err] " + e.Data); };
+            proc = new Process { StartInfo = psi };
+            proc.OutputDataReceived += (_, e) =>
+            {
+                if (e.Data is null) return;
+                lock (Sync) output.AppendLine(e.Data);
+                var parsed = HarvestChromeCleanup.TryParseChromePidFromOutput(e.Data);
+                if (parsed is not null) chromePid = parsed;
+            };
+            proc.ErrorDataReceived += (_, e) =>
+            {
+                if (e.Data is not null) lock (Sync) output.AppendLine("[err] " + e.Data);
+            };
 
             if (!proc.Start())
             {
@@ -272,10 +289,11 @@ public static class TokenRefresher
             }
             catch (OperationCanceledException)
             {
-                try { proc.Kill(entireProcessTree: true); } catch { /* 已退出 */ }
-                _lastError = $"续期超时（{RunTimeoutSeconds}s），已终止浏览器进程";
+                _lastError = $"续期超时（{RunTimeoutSeconds}s），已终止 node 与 harvest Chrome 进程树";
                 Note(_lastError);
                 log?.Invoke(_lastError);
+                HarvestChromeCleanup.ApplyHarvestFailurePolicy(
+                    HarvestChromeCleanup.HarvestFailureKind.EdgeOneInteractiveTimeout, log);
                 return (false, _lastError);
             }
 
@@ -285,10 +303,19 @@ public static class TokenRefresher
 
             if (after <= before)
             {
-                _lastError = $"脚本未产出新 token（exit={proc.ExitCode}）";
+                var kind = HarvestChromeCleanup.ClassifyHarvestFailure(proc.ExitCode, text);
+                _lastError = kind switch
+                {
+                    HarvestChromeCleanup.HarvestFailureKind.EdgeOneInteractiveTimeout =>
+                        $"EdgeOne 人机验证未在时限内完成（exit={proc.ExitCode}）",
+                    HarvestChromeCleanup.HarvestFailureKind.ScriptFatal =>
+                        $"续期脚本异常退出（exit={proc.ExitCode}）",
+                    _ => $"脚本未产出新 token（exit={proc.ExitCode}）"
+                };
                 Note(_lastError);
                 Note(Tail(text));
                 log?.Invoke(_lastError + " " + Tail(text));
+                HarvestChromeCleanup.ApplyHarvestFailurePolicy(kind, log);
                 return (false, _lastError);
             }
 
@@ -310,10 +337,20 @@ public static class TokenRefresher
         }
         finally
         {
+            lock (Sync)
+            {
+                chromePid ??= HarvestChromeCleanup.TryParseChromePidFromOutput(output.ToString());
+            }
+
+            HarvestChromeCleanup.CleanupAfterHarvestRun(proc, chromePid, log);
+            proc?.Dispose();
             Volatile.Write(ref _runningReason, null);
             Gate.Release();
         }
     }
+
+    /// <summary>供 HarvestChromeCleanup 写熔断/EdgeOne 诊断行到近期历史。</summary>
+    internal static void NoteForDiagnostics(string message) => Note(message);
 
     /// <summary>续期时打开的探针页。用固定的一场历史赛事即可——盘口页本身是长期有效的。</summary>
     public static string ProbeUrl { get; set; } = "https://odds.500.com/fenxi/ouzhi-1364148.shtml";

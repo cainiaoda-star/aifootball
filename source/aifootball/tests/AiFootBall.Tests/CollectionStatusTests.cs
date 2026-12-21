@@ -274,6 +274,10 @@ public class SyncLogClipTests
 ///
 /// 这批测试锁的是判据本身的边界：阈值、无基准、计数器回退、以及必须用增量而非绝对值。
 /// </summary>
+[CollectionDefinition("TokenRefresherStatics", DisableParallelization = true)]
+public class TokenRefresherStaticsCollection;
+
+[Collection("TokenRefresherStatics")]
 public class TokenRefreshVerdictTests
 {
     private static readonly DateTime SuccessAt = new(2026, 11, 9, 22, 8, 55);
@@ -383,5 +387,78 @@ public class TokenRefreshVerdictTests
         Assert.False(TokenRefresher.IsCircuitOpen);
         Assert.Equal(0, TokenRefresher.CircuitStreak);
         Assert.Null(TokenRefresher.CircuitUntil);
+    }
+}
+
+[Collection("TokenRefresherStatics")]
+public class TokenRefresherHarvestCleanupTests : IDisposable
+{
+    public TokenRefresherHarvestCleanupTests()
+    {
+        HarvestChromeCleanup.ProcessListerOverride = null;
+        TokenRefresher.ResetCircuit();
+    }
+
+    public void Dispose()
+    {
+        HarvestChromeCleanup.ProcessListerOverride = null;
+        TokenRefresher.ResetCircuit();
+    }
+
+    [Theory]
+    [InlineData(@"C:\chrome.exe --user-data-dir=C:\Temp\aifb-chrome", true)]
+    [InlineData(@"C:\chrome.exe --user-data-dir=C:\Temp\other", false)]
+    [InlineData(null, false)]
+    public void HarvestChrome_CommandLineFilter(string? cmd, bool expect)
+    {
+        Assert.Equal(expect, HarvestChromeCleanup.CommandLineLooksLikeHarvestChrome(cmd));
+    }
+
+    [Theory]
+    [InlineData("CHROME_PID 2516\n", 2516)]
+    [InlineData("noise\nCHROME_PID 42", 42)]
+    [InlineData("", null)]
+    public void HarvestChrome_ParsePidLine(string output, int? expect)
+    {
+        Assert.Equal(expect, HarvestChromeCleanup.TryParseChromePidFromOutput(output));
+    }
+
+    [Fact]
+    public void HarvestFailure_EdgeOneTimeout_FromTimeoutLine()
+    {
+        var kind = HarvestChromeCleanup.ClassifyHarvestFailure(2, "POLL captcha=true\nTIMEOUT: not in time");
+        Assert.Equal(HarvestChromeCleanup.HarvestFailureKind.EdgeOneInteractiveTimeout, kind);
+    }
+
+    [Fact]
+    public void HarvestFailure_EdgeOneTimeout_OpensCircuit()
+    {
+        TokenRefresher.ResetCircuit();
+        Assert.True(HarvestChromeCleanup.ApplyHarvestFailurePolicy(
+            HarvestChromeCleanup.HarvestFailureKind.EdgeOneInteractiveTimeout));
+        Assert.True(TokenRefresher.IsCircuitOpen);
+        TokenRefresher.ResetCircuit();
+    }
+
+    [Fact]
+    public void HarvestFailure_NoToken_DoesNotOpenCircuit()
+    {
+        TokenRefresher.ResetCircuit();
+        Assert.False(HarvestChromeCleanup.ApplyHarvestFailurePolicy(
+            HarvestChromeCleanup.HarvestFailureKind.NoNewToken));
+        Assert.False(TokenRefresher.IsCircuitOpen);
+    }
+
+    [Fact]
+    public void HarvestChrome_FindPids_UsesProfileMarker()
+    {
+        HarvestChromeCleanup.ProcessListerOverride = () => new (int, string)[]
+        {
+            (100, @"chrome.exe --user-data-dir=aifb-chrome"),
+            (101, @"chrome.exe --user-data-dir=other"),
+        };
+        var ids = HarvestChromeCleanup.FindHarvestChromeProcessIds().ToList();
+        Assert.Single(ids);
+        Assert.Equal(100, ids[0]);
     }
 }

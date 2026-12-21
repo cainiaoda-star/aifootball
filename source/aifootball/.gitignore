@@ -21,6 +21,9 @@ _probe/JcDiag/Program.cs
 # 2026-11-05：_probe 整个是诊断临时目录（json/html/sql/log 等 226 个临时产物），
 # 已从跟踪移除，整个目录一并忽略，不再进仓库。
 _probe/
+# token 续期脚本需进仓库（其余 _probe 仍忽略）
+!_probe/
+!_probe/harvest.mjs
 
 # 日志与临时输出
 *.log
