@@ -919,6 +919,7 @@
         <span class="date" id="dateLabel"></span>
         <button class="refresh" id="refreshBtn">刷新推荐</button>
         <label class="filter" title="猜胜平负/让球：只留预计命中率 ≥60% 的场；大奶榜：只留模型概率 ≥12% 的注。原来的文字写「EV≥1」，但代码一直是按概率筛的，而且 EV 在竞彩里永远到不了 1（天花板=返奖率），已改成与实际一致的说明。"><input id="strongOnly" type="checkbox" /> 只看高命中率（≥60% / 大奶 ≥12%）</label>
+        <label class="filter" title="默认展示精选：竞彩大奶仅 JQ 最多 4 注；北单串关正路浅盘最多 4 场。勾选后读 API 全量榜（库内数据不变）。"><input id="showAllPicks" type="checkbox" /> 查看全部（含已过滤项）</label>
         <span class="date" id="refreshStatus"></span>
       </div>
       <div id="boardStatusBanner" class="board-status-banner" style="display:none" aria-live="polite"></div>
@@ -1576,6 +1577,12 @@ let _boardItemMap = {};
 /** 串关勾选：board|kind → Set of '2串1'… */
 let _betPass = {};
 
+let _showAllDisplay = false;
+
+function displayModeQuery(){
+  return _showAllDisplay ? 'display=all' : 'display=curated';
+}
+
 async function loadRecommendations(){
   syncRecommendDate();
   const isToday = recommendDate === localYmd(new Date());
@@ -1587,7 +1594,7 @@ async function loadRecommendations(){
       $('#analysis').innerHTML = '';
       return;
     }
-    const data = await api('/api/recommend');
+    const data = await api('/api/recommend?' + displayModeQuery());
     _boards = data.boards || [];
     _upsetWatch = data.upsetWatch || [];
     _hotWatch = data.hotWatch || [];
@@ -2075,7 +2082,7 @@ async function loadBdSpfPicks(){
   const box = $('#bdSpfBoard');
   if(!box) return;
   try{
-    const data = await api('/api/bd/spf-picks');
+    const data = await api('/api/bd/spf-picks?' + displayModeQuery());
     const steady = data.steady || [];
     const reverse = data.reverse || [];
     if(!steady.length && !reverse.length){
@@ -2085,7 +2092,12 @@ async function loadBdSpfPicks(){
         <div class="dim" style="padding:10px 14px">今天没有满足技能的北单场次，或模型未就绪。</div></div>`;
       return;
     }
-    box.innerHTML = renderBdSpfGroup('今日北单推荐 · 串关正路（10串1/9串1/8串1）', steady, 'steady')
+    const meta = data.steadyMeta;
+    const curatedNote = (!_showAllDisplay && meta && meta.mode === 'curated')
+      ? `<div class="dim" style="margin:4px 2px 8px">展示精选：让球仅 0/±1、挡深盘与模型-市场差过大，最多 <b>${meta.maxPicks || 4}</b> 场（全库 ${meta.totalBefore}→${meta.shown}）。</div>`
+      : '';
+    box.innerHTML = curatedNote
+      + renderBdSpfGroup('今日北单推荐 · 串关正路（10串1/9串1/8串1）', steady, 'steady')
       + renderBdSpfGroup('今日北单推荐 · 爆冷参考（不进串关）', reverse, 'reverse')
       + `<div class="dim" style="margin:6px 2px 10px">北单主玩法是「让球胜平负」（让胜/让平/让负，按让球数结算）。串关正路只收「绝对把握」，宁缺毋滥取前 ${10} 场；爆冷参考（主队热门但钱跑客队）单独列，<b>不参与串关</b>。让球盘 SP 开奖前会变，以实盘为准。串关错一场整串归零，务必只从「串关正路」里挑。只作参考。</div>`;
   }catch(err){
@@ -2098,8 +2110,11 @@ function renderBdSpfGroup(title, list, kind){
   if(!list || !list.length) return '';
   const rows = list.map(p => {
     // 让球盘方向（北单真实玩法）：让X球 + 让胜/让平/让负
+    const hVal = p.handicap != null ? Number(p.handicap) : null;
+    const isLevel = hVal === 0;
     const hcp = p.handicap != null ? (Number(p.handicap) > 0 ? `+${Number(p.handicap)}` : `${Number(p.handicap)}`) : '';
-    const hside = p.handicapSideName || BD_SIDE_TEXT[p.handicapSide] || p.sideName || '';
+    let hside = p.handicapSideName || BD_SIDE_TEXT[p.handicapSide] || p.sideName || '';
+    if(isLevel && (p.handicapSide === '1' || p.handicapSide === 1)) hside = '平局';
     const hsideCls = BD_SIDE_CLS[p.handicapSide] || BD_SIDE_CLS[p.side] || 'dim';
     const hprob = p.handicapProbability != null ? `<b class="conf">${Number(p.handicapProbability).toFixed(0)}</b>` : '—';
     const odds = p.handicapOdds != null ? Number(p.handicapOdds).toFixed(2) : (p.odds != null ? Number(p.odds).toFixed(2) : '—');
@@ -2114,7 +2129,7 @@ function renderBdSpfGroup(title, list, kind){
       <td class="match-no">${esc(p.matchNo || '')}<br><span class="dim">${esc(p.leagueName || '')}</span></td>
       <td><div class="teams">${esc(p.homeTeam || '')}<span class="vs">VS</span>${esc(p.awayTeam || '')}</div>
         <div class="dim">${tm}</div></td>
-      <td><span class="${hsideCls}">让${hcp} ${esc(hside)}</span></td>
+      <td><span class="${hsideCls}">${isLevel ? esc(hside) : `让${hcp} ${esc(hside)}`}</span></td>
       <td class="mono">${odds}</td>
       <td class="predict">${hprob}</td>
       <td class="signal">${esc(p.reason || '')}${ex ? `（${esc(ex)}）` : ''}</td>
@@ -3356,6 +3371,11 @@ function renderMilkBoard(b, strongOnly){
       ? '<div class="fn-warn">本日含欧战（欧冠/欧罗巴/欧协联/亚冠）场次：这类赛事球队本赛事样本少（门槛已放宽到 3 场），模型给的概率仍以「联赛均值+主场优势」为主，命中率无保证，仅供参考、谨慎下单。</div>'
       : ''}`;
 
+  if(b.milkDisplay && b.milkDisplay.mode === 'curated' && !_showAllDisplay){
+    const md = b.milkDisplay;
+    html += `<div class="dim" style="margin:6px 14px 0">展示精选：仅总进球 JQ、挡 OC/赔率异动与日韩澳等联赛，最多 <b>${md.maxPicks || 4}</b> 注（引擎共 ${md.totalBefore} 注）。勾选上方「查看全部」可见完整榜；落库 FbMilkPick 不变。</div>`;
+  }
+
   html += `<div class="mk-bar" id="milkPickBar">
     <span class="mk-count"></span>
     <span class="mk-pass">
@@ -3671,6 +3691,13 @@ function milkTicketHtml(t){
 }
 
 $('#strongOnly').onchange = renderBoards;
+const _showAllEl = $('#showAllPicks');
+if(_showAllEl){
+  _showAllEl.onchange = () => {
+    _showAllDisplay = !!_showAllEl.checked;
+    loadRecommendations();
+  };
+}
 
 function bindPickCheckboxes(){
   document.querySelectorAll('input[data-pick]').forEach(inp => {

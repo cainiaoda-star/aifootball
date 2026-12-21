@@ -1864,7 +1864,7 @@ static object PurchaseView(PurchaseRecord p) => new
 };
 
 // 今日推荐（按板块）
-app.MapGet("/api/recommend/{board}", async (string board, RecommendationService svc, HttpRequest request, AuthService auth, CancellationToken ct) =>
+app.MapGet("/api/recommend/{board}", async (string board, RecommendationService svc, MilkPickRepository milkRepo, HttpRequest request, AuthService auth, CancellationToken ct) =>
 {
     var token = request.Headers.Authorization.ToString().Replace("Bearer ", "");
     if (!auth.TryGet(token, out _, out _)) return Results.Unauthorized();
@@ -1875,32 +1875,34 @@ app.MapGet("/api/recommend/{board}", async (string board, RecommendationService 
 
     var recs = await svc.RecommendAsync(board, null, ct);
     var build = await svc.RecommendMilkWithGateAsync(recs, ct);
-    var milkPicks = build.Picks;
-    var ticket = MilkPickEngine.BuildTicket(milkPicks, DateTime.Today);
+    var milkView = await ResolveMilkPicksForDisplayAsync(request, milkRepo, build, ct);
+    var ticket = MilkPickEngine.BuildTicket(build.Picks, DateTime.Today);
 
     return Results.Ok(new
     {
         board,
         total = recs.Count,
         saleNote = RecommendationSelection.JcSaleHours.Note(RecommendationSelection.JcSaleHours.Now()),
-        milkPicks = milkPicks.Select(ToMilkItem),
+        milkPicks = milkView.Picks.Select(ToMilkItem).ToList(),
         milkTicket = ticket is null ? null : ToMilkTicket(ticket),
         milkGate = ToMilkGate(build),
         showRows = build.ShowRows.Select(ToMilkShowRow),
+        milkDisplay = milkView.Display,
+        milkExcluded = milkView.Excluded,
         note = "每日只推荐竞彩大奶：比分、半全场（胜负/负胜/胜平/负平，赔率 ≥4.0）、总进球。EV=概率×赔率，列出只为排序，长期仍期望为负。"
     });
 });
 
 // 推荐概览（首页）。2026-11-04 改向：只出竞彩大奶。
-app.MapGet("/api/recommend", async (RecommendationService svc, HttpRequest request, AuthService auth, CancellationToken ct) =>
+app.MapGet("/api/recommend", async (RecommendationService svc, MilkPickRepository milkRepo, HttpRequest request, AuthService auth, CancellationToken ct) =>
 {
     var token = request.Headers.Authorization.ToString().Replace("Bearer ", "");
     if (!auth.TryGet(token, out _, out _)) return Results.Unauthorized();
 
     var recs = await svc.RecommendAsync(Boards.Jc, null, ct);
     var build = await svc.RecommendMilkWithGateAsync(recs, ct);
-    var milkPicks = build.Picks;
-    var ticket = MilkPickEngine.BuildTicket(milkPicks, DateTime.Today);
+    var milkView = await ResolveMilkPicksForDisplayAsync(request, milkRepo, build, ct);
+    var ticket = MilkPickEngine.BuildTicket(build.Picks, DateTime.Today);
 
     return Results.Ok(new
     {
@@ -1913,10 +1915,12 @@ app.MapGet("/api/recommend", async (RecommendationService svc, HttpRequest reque
                 name = "竞彩大奶",
                 total = recs.Count,
                 saleNote = RecommendationSelection.JcSaleHours.Note(RecommendationSelection.JcSaleHours.Now()),
-                milkPicks = milkPicks.Select(ToMilkItem).ToList(),
+                milkPicks = milkView.Picks.Select(ToMilkItem).ToList(),
                 milkTicket = ticket is null ? null : ToMilkTicket(ticket),
                 milkGate = ToMilkGate(build),
-                showRows = build.ShowRows.Select(ToMilkShowRow).ToList()
+                showRows = build.ShowRows.Select(ToMilkShowRow).ToList(),
+                milkDisplay = milkView.Display,
+                milkExcluded = milkView.Excluded
             }
         },
         // 2026-11-04 起胜平负/让球/大小球全部停止发布（用户拍板：「发出来还是错的，浪费」）。
@@ -1925,6 +1929,98 @@ app.MapGet("/api/recommend", async (RecommendationService svc, HttpRequest reque
         note = "只发竞彩大奶（比分 / 半全场 / 总进球）。胜平负、让球、大小球已停止发布，后台只留作校准。"
     });
 });
+
+static bool DisplayModeIsCurated(HttpRequest request, bool defaultCurated)
+{
+    var mode = request.Query["display"].FirstOrDefault();
+    if (string.IsNullOrWhiteSpace(mode)) return defaultCurated;
+    return !string.Equals(mode, "all", StringComparison.OrdinalIgnoreCase);
+}
+
+static bool DisplayIncludeFiltered(HttpRequest request)
+{
+    var v = request.Query["includeFiltered"].FirstOrDefault();
+    return string.Equals(v, "1", StringComparison.Ordinal)
+           || string.Equals(v, "true", StringComparison.OrdinalIgnoreCase);
+}
+
+static async Task<(List<MilkPick> Picks, object? Display, object? Excluded)> ResolveMilkPicksForDisplayAsync(
+    HttpRequest request,
+    MilkPickRepository repo,
+    MilkBuildResult build,
+    CancellationToken ct)
+{
+    if (!DisplayModeIsCurated(request, defaultCurated: true))
+        return (Picks: build.Picks.ToList(), Display: null, Excluded: (object?)null);
+
+    var status = await repo.GetBoardStatusAsync(DateTime.Today, ct);
+    var rows = await repo.GetDayAsync(DateTime.Today, ct);
+    rows = rows.Where(r => r.SettledAt is null || r.Voided).ToList();
+    if (!string.IsNullOrWhiteSpace(status.PublishedRunId)
+        && MilkPublishedBoardSelection.HasPerMatchStitch(rows.Select(r => r.RunId)))
+        rows = MilkPublishedBoardSelection.KeepOnlyRun(rows, status.PublishedRunId, r => r.RunId).ToList();
+
+    foreach (var r in rows) r.EvCap = MilkPickEngine.EvCapFor(r.PlayType);
+    foreach (var r in rows)
+    {
+        if (r.BaselineEv is not decimal be) continue;
+        r.ModelEv = r.Ev;
+        r.Ev = be;
+    }
+
+    var boardPicks = rows.Select(MilkPickRowDisplay.ToPick).ToList();
+    var inputs = rows.Select(MilkPickRowDisplay.ToCuratedInput).ToList();
+    var filtered = BoardCuratedDisplay.FilterMilkPicks(boardPicks, inputs);
+    var display = new
+    {
+        mode = "curated",
+        source = "published-run",
+        publishedRunId = status.PublishedRunId,
+        runSelection = "FbMilkRunDate.SalesDate + FbMilkRun.Status=success ORDER BY StartedAt DESC (same as GetDayAsync)",
+        maxPicks = BoardCuratedDisplay.MaxCuratedPicks,
+        totalBefore = boardPicks.Count,
+        shown = filtered.Shown.Count,
+        excluded = filtered.Excluded.Count,
+        oddsDriftBasis = "first FbJcOddsHistory snapshot vs latest (fallback board Odds if no first)",
+        note = "精选读整轮落库榜，不按单场拼凑。引擎全量仍在 build.Picks / milkTicket。"
+    };
+    object? excludedPayload = null;
+    if (DisplayIncludeFiltered(request))
+    {
+        excludedPayload = filtered.Excluded.Select(e => new
+        {
+            e.ReasonCode,
+            e.Reason,
+            matchNo = e.Item.MatchNo,
+            playType = e.Item.PlayType,
+            optionCode = e.Item.OptionCode
+        }).ToList();
+    }
+    return (Picks: filtered.Shown.ToList(), Display: display, Excluded: excludedPayload);
+}
+
+static List<MilkPickRow> MapMilkRowsByInput(
+    IReadOnlyList<MilkCuratedInput> keys,
+    IReadOnlyList<MilkCuratedInput> inputs,
+    IReadOnlyList<MilkPickRow> source)
+{
+    var shown = new List<MilkPickRow>(keys.Count);
+    foreach (var key in keys)
+    {
+        var idx = CuratedInputIndex(inputs, key);
+        if (idx >= 0) shown.Add(source[idx]);
+    }
+    return shown;
+}
+
+static int CuratedInputIndex(IReadOnlyList<MilkCuratedInput> inputs, MilkCuratedInput key)
+{
+    for (var j = 0; j < inputs.Count; j++)
+    {
+        if (inputs[j] == key) return j;
+    }
+    return -1;
+}
 
 static object ToHotItem(MatchRecommendation r)
 {
@@ -2174,7 +2270,7 @@ app.MapGet("/api/milk/today", async (MilkScanService milk, CancellationToken ct)
     Results.Ok(await milk.GetTodayAsync(ct)));
 
 // 大奶推荐台账：某天落库的大奶榜（含赛果与命中），复盘用
-app.MapGet("/api/milk/picks", async (MilkPickRepository repo, string? date, CancellationToken ct) =>
+app.MapGet("/api/milk/picks", async (MilkPickRepository repo, HttpRequest request, string? date, CancellationToken ct) =>
 {
     // 显式传 date = 复盘视图（2026-11-09 修）。
     // 此前不论带不带 date，下面都统一过滤掉已结算行；于是只要那天全部结算完，
@@ -2218,7 +2314,35 @@ app.MapGet("/api/milk/picks", async (MilkPickRepository repo, string? date, Canc
         r.ModelEv = r.Ev;
         r.Ev = be;
     }
-    return Results.Ok(list);
+
+    if (!DisplayModeIsCurated(request, defaultCurated: false))
+        return Results.Ok(list);
+
+    var inputs = list.Select(MilkPickRowDisplay.ToCuratedInput).ToList();
+    var filtered = BoardCuratedDisplay.FilterMilk(inputs);
+    var shown = MapMilkRowsByInput(filtered.Shown, inputs, list);
+    var includeFiltered = DisplayIncludeFiltered(request);
+    return Results.Ok(new
+    {
+        display = "curated",
+        picks = shown,
+        meta = new
+        {
+            mode = "curated",
+            maxPicks = BoardCuratedDisplay.MaxCuratedPicks,
+            totalBefore = list.Count,
+            shown = shown.Count,
+            excluded = filtered.Excluded.Count
+        },
+        excluded = includeFiltered
+            ? filtered.Excluded.Select(e =>
+            {
+                var idx = CuratedInputIndex(inputs, e.Item);
+                var row = idx >= 0 ? list[idx] : list[0];
+                return new { reasonCode = e.ReasonCode, reason = e.Reason, pick = row };
+            }).ToList()
+            : null
+    });
 });
 
 // 撤榜明细（2026-11-09）：推荐页下方「撤榜展示区」的唯一数据源。
@@ -2455,12 +2579,40 @@ app.MapGet("/api/milk/halfdraw", async (HalfDrawRepository repo, string? date, C
 
 // 北单胜平负（不让球）推荐：「今日北单推荐」板块（2026-11-06 加）。
 // GET 读当天已落库的推荐；POST 现场重算并落库（save=1 时写台账）。
-app.MapGet("/api/bd/spf-picks", async (BdSpfPickRepository repo, string? date, CancellationToken ct) =>
+app.MapGet("/api/bd/spf-picks", async (BdSpfPickRepository repo, HttpRequest request, string? date, CancellationToken ct) =>
 {
     var d = DateTime.TryParse(date, out var dv) ? dv.Date : DateTime.Today;
     // 兜底：无数据时也返回空结构而非 null（null 会被序列化成空响应体，前端 response.json() 会报错）。
     var day = await repo.GetDayAsync(d, ct) ?? new BdSpfPickDay { Day = d };
-    return Results.Ok(day);
+    if (!DisplayModeIsCurated(request, defaultCurated: true))
+        return Results.Ok(day);
+
+    var before = day.Steady.Count;
+    var filtered = BoardCuratedDisplay.FilterBdSteady(day.Steady);
+    var includeFiltered = DisplayIncludeFiltered(request);
+    return Results.Ok(new
+    {
+        day.Day,
+        steady = filtered.Shown,
+        reverse = day.Reverse,
+        display = "curated",
+        steadyMeta = new
+        {
+            mode = "curated",
+            maxPicks = BoardCuratedDisplay.MaxCuratedPicks,
+            totalBefore = before,
+            shown = filtered.Shown.Count,
+            excluded = filtered.Excluded.Count
+        },
+        steadyExcluded = includeFiltered
+            ? filtered.Excluded.Select(e => new
+            {
+                e.ReasonCode,
+                e.Reason,
+                pick = e.Item
+            }).ToList()
+            : null
+    });
 });
 app.MapPost("/api/bd/spf-picks", async (
     BdSpfPickService svc, BdSpfPickRepository repo, bool? save, CancellationToken ct) =>

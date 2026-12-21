@@ -1189,22 +1189,30 @@ public sealed class MilkPickRepository
                     ors.Add($"(h.MatchNo=@n{i} AND h.PlayType=@p{i} AND h.OptionCode=@c{i})");
                 }
 
-                var latest = (await conn.QueryAsync<OddsNowRow>(new CommandDefinition(
+                var snaps = (await conn.QueryAsync<OddsSnapRow>(new CommandDefinition(
                     $@"WITH src AS (
-                           SELECT h.MatchNo, h.PlayType, h.OptionCode, h.Odds,
+                           SELECT h.MatchNo, h.PlayType, h.OptionCode, h.Odds, h.CapturedAt,
                                   ROW_NUMBER() OVER (PARTITION BY h.MatchNo, h.PlayType, h.OptionCode
-                                                     ORDER BY h.CapturedAt DESC) AS rn
+                                                     ORDER BY h.CapturedAt ASC) AS rn_first,
+                                  ROW_NUMBER() OVER (PARTITION BY h.MatchNo, h.PlayType, h.OptionCode
+                                                     ORDER BY h.CapturedAt DESC) AS rn_last
                            FROM dbo.FbJcOddsHistory h
                            WHERE {string.Join(" OR ", ors)}
                        )
-                       SELECT MatchNo, PlayType, OptionCode, Odds FROM src WHERE rn = 1",
+                       SELECT MatchNo, PlayType, OptionCode, Odds, rn_first, rn_last FROM src
+                       WHERE rn_first = 1 OR rn_last = 1",
                     dp, cancellationToken: ct))).ToList();
 
-                var map = latest
-                    .GroupBy(x => (x.MatchNo, x.PlayType, x.OptionCode))
-                    .ToDictionary(g => g.Key, g => g.First().Odds);
+                var first = snaps.Where(x => x.rn_first == 1)
+                    .ToDictionary(x => (x.MatchNo, x.PlayType, x.OptionCode), x => x.Odds);
+                var last = snaps.Where(x => x.rn_last == 1)
+                    .ToDictionary(x => (x.MatchNo, x.PlayType, x.OptionCode), x => x.Odds);
                 foreach (var r in rows)
-                    if (map.TryGetValue((r.MatchNo, r.PlayType, r.OptionCode), out var now)) r.CurrentOdds = now;
+                {
+                    var key = (r.MatchNo, r.PlayType, r.OptionCode);
+                    if (first.TryGetValue(key, out var open)) r.OpeningOdds = open;
+                    if (last.TryGetValue(key, out var now)) r.CurrentOdds = now;
+                }
             }
         }
 
@@ -2128,6 +2136,16 @@ public sealed class TurnAlertSaveResult
 }
 
 /// <summary>某场某玩法某档当前最新快照价（2026-11-08，GetDayAsync 内部用）。</summary>
+public sealed class OddsSnapRow
+{
+    public string MatchNo { get; set; } = "";
+    public string PlayType { get; set; } = "";
+    public string OptionCode { get; set; } = "";
+    public decimal Odds { get; set; }
+    public int rn_first { get; set; }
+    public int rn_last { get; set; }
+}
+
 public sealed class OddsNowRow
 {
     public string MatchNo { get; set; } = "";
@@ -2254,6 +2272,11 @@ public sealed class MilkPickRow
     /// 页面据此显示「现价」并在滑出区间时打标，避免用户按一个已经不存在的赔率去下单。
     /// </summary>
     public decimal? CurrentOdds { get; set; }
+    /// <summary>
+    /// 受注日内该选项在 FbJcOddsHistory 的<strong>首轮</strong>采样价（CapturedAt 最早）。
+    /// 展示层赔率异动 = 首轮 vs 最新，不是出榜价 vs 最新。
+    /// </summary>
+    public decimal? OpeningOdds { get; set; }
     /// <summary>
     /// 临场告警严重度（2026-11-08 加）：high / mid / null（无告警）。
     /// 由 turn-guard 扫描后**回写到注单本身**——这才是闭环的关键一步：

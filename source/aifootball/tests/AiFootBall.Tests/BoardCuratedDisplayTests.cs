@@ -1,0 +1,150 @@
+using AiFootBall.Core.Models;
+using Xunit;
+
+namespace AiFootBall.Tests;
+
+public sealed class BoardCuratedDisplayTests
+{
+    private static MilkCuratedInput Jq(
+        string league = "\u82f1\u8d85",
+        bool oc = false,
+        decimal board = 4m,
+        decimal? first = null,
+        decimal? latest = null,
+        decimal prob = 10m,
+        bool voided = false,
+        string play = JcPlayTypes.Jq) =>
+        new(play, league, oc, board, first, latest, prob, voided);
+
+    [Fact]
+    public void FilterMilk_KeepsOnlyJq_RejectsBfAndBq()
+    {
+        var source = new[]
+        {
+            Jq(prob: 30),
+            Jq(prob: 20),
+            new MilkCuratedInput(JcPlayTypes.Bf, "\u82f1\u8d85", false, 10, null, null, 50, false),
+            new MilkCuratedInput(JcPlayTypes.Bq, "\u82f1\u8d85", false, 8, null, null, 40, false),
+        };
+        var result = BoardCuratedDisplay.FilterMilk(source);
+        Assert.Equal(2, result.Shown.Count);
+        Assert.All(result.Shown, x => Assert.Equal(JcPlayTypes.Jq, x.PlayType));
+        Assert.Equal(2, result.Excluded.Count(e => e.ReasonCode == "play-type"));
+    }
+
+    [Fact]
+    public void FilterMilk_CapsAtFour_ByModelProbability()
+    {
+        var source = Enumerable.Range(1, 7).Select(i => Jq(prob: i)).ToList();
+        var result = BoardCuratedDisplay.FilterMilk(source);
+        Assert.Equal(4, result.Shown.Count);
+        Assert.Equal(new[] { 7m, 6m, 5m, 4m }, result.Shown.Select(s => s.ModelProbability).ToArray());
+        Assert.Equal(3, result.Excluded.Count(e => e.ReasonCode == "cap"));
+    }
+
+    [Fact]
+    public void FilterMilk_BlocksOverconfident()
+    {
+        var result = BoardCuratedDisplay.FilterMilk(new[] { Jq(oc: true, prob: 99), Jq(prob: 10) });
+        Assert.Single(result.Shown);
+        Assert.Contains(result.Excluded, e => e.ReasonCode == "overconfident");
+    }
+
+    [Theory]
+    [InlineData("\u65e5\u804c\u8054")]
+    [InlineData("\u97e9K\u8054\u8d5b")]
+    [InlineData("\u6fb3\u8d85")]
+    [InlineData("\u8377\u4e59")]
+    public void FilterMilk_BlocksListedLeagues(string league)
+    {
+        var result = BoardCuratedDisplay.FilterMilk(new[] { Jq(league: league), Jq() });
+        Assert.Single(result.Shown);
+        Assert.Contains(result.Excluded, e => e.ReasonCode == "league" && e.Item.LeagueName == league);
+    }
+
+    [Fact]
+    public void OddsDrift_UsesFirstSnapshot_NotBoardWhenFirstPresent()
+    {
+        var item = Jq(board: 5m, first: 4m, latest: 4.5m);
+        Assert.True(BoardCuratedDisplay.IsOddsDriftFirstVsLatest(item));
+        Assert.Contains("basis=4", BoardCuratedDisplay.FormatOddsDriftReason(item));
+    }
+
+    [Fact]
+    public void OddsDrift_SkipsWhenNoLatestSnapshot()
+    {
+        Assert.False(BoardCuratedDisplay.IsOddsDriftFirstVsLatest(Jq(board: 4m, first: 4m, latest: null)));
+    }
+
+    [Fact]
+    public void FilterMilk_OddsDriftReasonCarriesFirstAndLatest()
+    {
+        var drift = Jq(board: 4m, first: 4m, latest: 4.5m, prob: 15);
+        var ok = Jq(prob: 20);
+        var result = BoardCuratedDisplay.FilterMilk(new[] { drift, ok });
+        Assert.Single(result.Shown);
+        var ex = result.Excluded.Single(e => e.ReasonCode == "odds-drift");
+        Assert.Contains("first=4", ex.Reason);
+        Assert.Contains("latest=4.5", ex.Reason);
+    }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(-1)]
+    [InlineData(1)]
+    public void FilterBd_AllowsShallowHandicaps(decimal hcp)
+    {
+        var pick = BdPick(hcp, "\u82f1\u8d85", 40, 36, 50);
+        Assert.Single(BoardCuratedDisplay.FilterBdSteady(new[] { pick }).Shown);
+    }
+
+    [Theory]
+    [InlineData(-2)]
+    [InlineData(2)]
+    public void FilterBd_BlocksDeepHandicap(decimal hcp)
+    {
+        var pick = BdPick(hcp, "\u82f1\u8d85", 40, 36, 50);
+        var result = BoardCuratedDisplay.FilterBdSteady(new[] { pick });
+        Assert.Empty(result.Shown);
+        Assert.Contains(result.Excluded, e => e.ReasonCode == "handicap");
+    }
+
+    [Fact]
+    public void FilterBd_BlocksModelMarketGap15pp()
+    {
+        var blocked = BdPick(-1, "\u82f1\u8d85", model: 50, market: 34, prob: 70);
+        var ok = BdPick(-1, "\u82f1\u8d85", model: 40, market: 36, prob: 50);
+        var result = BoardCuratedDisplay.FilterBdSteady(new[] { blocked, ok });
+        Assert.Single(result.Shown);
+        Assert.Contains(result.Excluded, e => e.ReasonCode == "model-market");
+    }
+
+    [Fact]
+    public void FilterBd_SortPrefersModelWithin5ppOverHigherGap()
+    {
+        var gap8 = BdPick(0, "\u82f1\u8d85", model: 43, market: 35, prob: 70);
+        var gap3 = BdPick(0, "\u6cd5\u7532", model: 41, market: 38, prob: 68);
+        var result = BoardCuratedDisplay.FilterBdSteady(new[] { gap8, gap3 });
+        Assert.Equal(2, result.Shown.Count);
+        Assert.Equal(68m, result.Shown[0].HandicapProbability);
+    }
+
+    [Theory]
+    [InlineData(0, '1', "\u5e73\u5c40")]
+    [InlineData(-1, '1', "\u8ba9\u5e73")]
+    public void BdHandicapSideLabel_LevelDraw(decimal hcp, char side, string expected)
+    {
+        Assert.Equal(expected, BoardCuratedDisplay.BdHandicapSideLabel(hcp, side, null));
+    }
+
+    private static BdSpfPick BdPick(decimal handicap, string league, decimal model, decimal market, decimal prob) => new()
+    {
+        MatchNo = "1",
+        LeagueName = league,
+        Handicap = handicap,
+        HandicapModelProb = model,
+        HandicapMarketProb = market,
+        HandicapProbability = prob,
+        HandicapOdds = 2.1m
+    };
+}
