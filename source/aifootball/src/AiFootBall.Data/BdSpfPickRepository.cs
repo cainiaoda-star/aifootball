@@ -316,22 +316,61 @@ public sealed class BdSpfPickRepository
         public DateTime? ToDate { get; set; }
     }
 
+    private const string GetDayOrderBy = @"
+              ORDER BY CASE Kind WHEN 'steady' THEN 0 ELSE 1 END,
+                       CASE WHEN Kind='steady' THEN TRY_CAST(MatchNo AS INT) END ASC,
+                       ISNULL(Confidence,0) DESC";
+
+    private static string GetDaySelectSql(bool includeHandicapModelMarketCols) =>
+        @"SELECT Kind, MatchId, MatchNo, LeagueName, HomeTeam, AwayTeam, MatchTime,
+                 Side, SideName, Odds, Handicap, HandicapSide, HandicapSideName,
+                 HandicapProbability, HandicapOdds, "
+        + (includeHandicapModelMarketCols
+            ? "HandicapModelProb, HandicapMarketProb, "
+            : "CAST(NULL AS DECIMAL(6,2)) AS HandicapModelProb, CAST(NULL AS DECIMAL(6,2)) AS HandicapMarketProb, ")
+        + @"FinalOdds, FinalAt, FinalSource, HitProbability, MarketProb,
+                 RatioHome, RatioAway, PnlIdxHome, PnlIdxAway, Reason, Confidence,
+                 ActualScore, Hit, SettledAt
+          FROM dbo.FbBdSpfPick WHERE PickDate=@d"
+        + GetDayOrderBy;
+
+    private static async Task<bool> HasHandicapModelMarketColumnsAsync(System.Data.Common.DbConnection conn, CancellationToken ct)
+    {
+        var flag = await conn.ExecuteScalarAsync<int?>(new CommandDefinition(
+            @"SELECT CASE
+                    WHEN OBJECT_ID('dbo.FbBdSpfPick') IS NULL THEN 0
+                    WHEN COL_LENGTH('dbo.FbBdSpfPick','HandicapModelProb') IS NULL THEN 0
+                    WHEN COL_LENGTH('dbo.FbBdSpfPick','HandicapMarketProb') IS NULL THEN 0
+                    ELSE 1 END",
+            cancellationToken: ct));
+        return flag == 1;
+    }
+
+    private static async Task<List<BdSpfPickRow>> QueryDayRowsAsync(
+        System.Data.Common.DbConnection conn, DateTime d, bool includeHandicapModelMarketCols, CancellationToken ct)
+    {
+        var sql = GetDaySelectSql(includeHandicapModelMarketCols);
+        return (await conn.QueryAsync<BdSpfPickRow>(new CommandDefinition(sql, new { d }, cancellationToken: ct))).ToList();
+    }
+
+    private static BdSpfPickDay MapRowsToDay(DateTime d, IReadOnlyList<BdSpfPickRow> rows)
+    {
+        var day = new BdSpfPickDay { Day = d };
+        foreach (var r in rows)
+        {
+            var pick = BdSpfPickRowDisplay.ToPick(r);
+            (r.Kind == "reverse" ? day.Reverse : day.Steady).Add(pick);
+        }
+        return day;
+    }
+
     /// <summary>读当天北单推荐（两组）。北单期次横跨午夜：指定日期无数据时回退到最近一个有数据的日期。</summary>
     public async Task<BdSpfPickDay?> GetDayAsync(DateTime pickDate, CancellationToken ct = default)
     {
         var d = pickDate.Date;
         await using var conn = await _factory.OpenAsync(ct);
-        var rows = (await conn.QueryAsync<BdSpfPickRow>(new CommandDefinition(
-            @"SELECT Kind, MatchId, MatchNo, LeagueName, HomeTeam, AwayTeam, MatchTime,
-                     Side, SideName, Odds, Handicap, HandicapSide, HandicapSideName,
-                     HandicapProbability, HandicapOdds, FinalOdds, FinalAt, FinalSource, HitProbability, MarketProb,
-                     RatioHome, RatioAway, PnlIdxHome, PnlIdxAway, Reason, Confidence,
-                     ActualScore, Hit, SettledAt
-              FROM dbo.FbBdSpfPick WHERE PickDate=@d
-              ORDER BY CASE Kind WHEN 'steady' THEN 0 ELSE 1 END,
-                       CASE WHEN Kind='steady' THEN TRY_CAST(MatchNo AS INT) END ASC,
-                       ISNULL(Confidence,0) DESC",
-            new { d }, cancellationToken: ct))).ToList();
+        var includeModelMarket = await HasHandicapModelMarketColumnsAsync(conn, ct);
+        var rows = await QueryDayRowsAsync(conn, d, includeModelMarket, ct);
 
         // 午夜回退：北单场次开到次日凌晨，过了 00:00 按"今天"查会落空，
         // 此时回退到最近一个有数据的 PickDate（昨晚落库的那批就是现在在踢的这期）。
@@ -343,89 +382,11 @@ public sealed class BdSpfPickRepository
             if (last is DateTime ld)
             {
                 d = ld.Date;
-                rows = (await conn.QueryAsync<BdSpfPickRow>(new CommandDefinition(
-                    @"SELECT Kind, MatchId, MatchNo, LeagueName, HomeTeam, AwayTeam, MatchTime,
-                             Side, SideName, Odds, Handicap, HandicapSide, HandicapSideName,
-                             HandicapProbability, HandicapOdds, FinalOdds, FinalAt, FinalSource, HitProbability, MarketProb,
-                             RatioHome, RatioAway, PnlIdxHome, PnlIdxAway, Reason, Confidence,
-                             ActualScore, Hit, SettledAt
-                      FROM dbo.FbBdSpfPick WHERE PickDate=@d
-                      ORDER BY CASE Kind WHEN 'steady' THEN 0 ELSE 1 END,
-                               CASE WHEN Kind='steady' THEN TRY_CAST(MatchNo AS INT) END ASC,
-                               ISNULL(Confidence,0) DESC",
-                    new { d }, cancellationToken: ct))).ToList();
+                rows = await QueryDayRowsAsync(conn, d, includeModelMarket, ct);
             }
         }
 
         if (rows.Count == 0) return null;
-
-        var day = new BdSpfPickDay { Day = d };
-        foreach (var r in rows)
-        {
-            var pick = new BdSpfPick
-            {
-                MatchId = r.MatchId,
-                MatchNo = r.MatchNo,
-                LeagueName = r.LeagueName,
-                HomeTeam = r.HomeTeam ?? "",
-                AwayTeam = r.AwayTeam ?? "",
-                MatchTime = r.MatchTime,
-                Side = r.Side.Length > 0 ? r.Side[0] : '3',
-                SideName = r.SideName ?? "",
-                Odds = r.Odds,
-                Handicap = r.Handicap,
-                HandicapSide = string.IsNullOrEmpty(r.HandicapSide) ? null : r.HandicapSide[0],
-                HandicapSideName = r.HandicapSideName,
-                HandicapProbability = r.HandicapProbability,
-                HandicapOdds = r.HandicapOdds,
-                FinalOdds = r.FinalOdds,
-                FinalAt = r.FinalAt,
-                FinalSource = r.FinalSource,
-                HitProbability = r.HitProbability,
-                MarketProb = r.MarketProb,
-                RatioHome = r.RatioHome,
-                RatioAway = r.RatioAway,
-                PnlIdxHome = r.PnlIdxHome,
-                PnlIdxAway = r.PnlIdxAway,
-                Kind = r.Kind == "reverse" ? "reverse" : "steady",
-                Confidence = r.Confidence ?? 0,
-                Reason = r.Reason ?? ""
-            };
-            (r.Kind == "reverse" ? day.Reverse : day.Steady).Add(pick);
-        }
-        return day;
-    }
-
-    private sealed class BdSpfPickRow
-    {
-        public string Kind { get; set; } = "steady";
-        public long MatchId { get; set; }
-        public string MatchNo { get; set; } = "";
-        public string? LeagueName { get; set; }
-        public string? HomeTeam { get; set; }
-        public string? AwayTeam { get; set; }
-        public DateTime? MatchTime { get; set; }
-        public string Side { get; set; } = "3";
-        public string? SideName { get; set; }
-        public decimal? Odds { get; set; }
-        public decimal? Handicap { get; set; }
-        public string? HandicapSide { get; set; }
-        public string? HandicapSideName { get; set; }
-        public decimal? HandicapProbability { get; set; }
-        public decimal? HandicapOdds { get; set; }
-        public decimal? FinalOdds { get; set; }
-        public DateTime? FinalAt { get; set; }
-        public string? FinalSource { get; set; }
-        public decimal? HitProbability { get; set; }
-        public decimal? MarketProb { get; set; }
-        public decimal? RatioHome { get; set; }
-        public decimal? RatioAway { get; set; }
-        public decimal? PnlIdxHome { get; set; }
-        public decimal? PnlIdxAway { get; set; }
-        public string? Reason { get; set; }
-        public int? Confidence { get; set; }
-        public string? ActualScore { get; set; }
-        public bool? Hit { get; set; }
-        public DateTime? SettledAt { get; set; }
+        return MapRowsToDay(d, rows);
     }
 }
