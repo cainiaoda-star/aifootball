@@ -462,3 +462,54 @@ public class TokenRefresherHarvestCleanupTests : IDisposable
         Assert.Equal(100, ids[0]);
     }
 }
+
+/// <summary>
+/// SQL2025Test 验包：_probe/harvest.mjs 必须是 UTF-8 文本且语法可被 node --check。
+/// </summary>
+public class HarvestMjsArtifactTests
+{
+    internal static string ResolveHarvestMjsPath()
+    {
+        var dir = new DirectoryInfo(AppContext.BaseDirectory);
+        while (dir is not null)
+        {
+            var fromSource = Path.Combine(dir.FullName, "source", "aifootball", "_probe", "harvest.mjs");
+            if (File.Exists(fromSource)) return fromSource;
+            var fromProbe = Path.Combine(dir.FullName, "_probe", "harvest.mjs");
+            if (File.Exists(fromProbe)) return fromProbe;
+            dir = dir.Parent;
+        }
+
+        throw new FileNotFoundException("未找到 _probe/harvest.mjs");
+    }
+
+    [Fact]
+    public void HarvestMjs_IsValidUtf8_NoNulBytes_NotDetachedSpawn()
+    {
+        var path = ResolveHarvestMjsPath();
+        var bytes = File.ReadAllBytes(path);
+        Assert.DoesNotContain((byte)0, bytes);
+        var text = System.Text.Encoding.UTF8.GetString(bytes);
+        Assert.DoesNotContain("detached: true", text, StringComparison.Ordinal);
+        Assert.Contains("import", text, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void HarvestMjs_NodeCheck_Succeeds()
+    {
+        var path = ResolveHarvestMjsPath();
+        var psi = new System.Diagnostics.ProcessStartInfo
+        {
+            FileName = "node",
+            ArgumentList = { "--check", path },
+            UseShellExecute = false,
+            CreateNoWindow = true,
+            RedirectStandardError = true
+        };
+        using var p = System.Diagnostics.Process.Start(psi)
+                     ?? throw new InvalidOperationException("无法启动 node");
+        var err = p.StandardError.ReadToEnd();
+        p.WaitForExit(60_000);
+        Assert.True(p.ExitCode == 0, "node --check 失败: " + err);
+    }
+}
