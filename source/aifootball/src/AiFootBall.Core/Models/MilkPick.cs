@@ -9,6 +9,13 @@ public sealed class MilkPick
     public string Board { get; set; } = Boards.Jc;
     public string MatchNo { get; set; } = "";
     public long? MatchId { get; set; }
+
+    /// <summary>
+    /// 本场竞彩是否开出齐全 SPF（2026-12-22 方案 A）。false = 整玩法未开或豁免停放；
+    /// 精选层据此打 <c>no-spf</c>，默认 true 兼容历史行。
+    /// </summary>
+    public bool JcSpfBooked { get; set; } = true;
+
     public string? LeagueName { get; set; }
     public string? HomeTeam { get; set; }
     public string? AwayTeam { get; set; }

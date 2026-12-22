@@ -142,6 +142,80 @@ public static class JcPlayDomain
     }
 
     /// <summary>
+    /// 源侧整玩法未开 SPF、其余四玩法齐全时的停放豁免证据（2026-12-22 方案 A）。
+    /// 写入 <c>FbMilkSourceMatch.Evidence</c>（Outcome=computed），与 <c>incomplete-odds</c> 拒绝区分。
+    /// </summary>
+    public const string SpfWaiverEvidence = "spf-waived=whole-play-missing;other-plays=complete";
+
+    /// <summary>SPF 三档是否齐全（竞彩价 Odds&gt;1 由上游保证；这里只看档位键）。</summary>
+    public static bool SpfPlayComplete(IEnumerable<string>? optionKeys)
+        => Gaps(optionKeys).All(g => !string.Equals(g.Play, JcPlayTypes.Spf, StringComparison.Ordinal));
+
+    /// <summary>NSPF/JQ/BF/BQ 四玩法是否域内齐全。</summary>
+    public static bool OtherFourPlaysComplete(IEnumerable<string>? optionKeys)
+    {
+        foreach (var play in Plays)
+        {
+            if (string.Equals(play, JcPlayTypes.Spf, StringComparison.Ordinal)) continue;
+            var domain = Of(play)!;
+            var have = KeysForPlay(optionKeys, play);
+            foreach (var code in domain)
+                if (!have.Contains(code)) return false;
+        }
+        return true;
+    }
+
+    /// <summary>
+    /// SPF 整玩法缺失：缺且仅缺 SPF 全部 3 档（部分缺档 1/3、2/3 不算）。
+    /// </summary>
+    public static bool IsWholeSpfPlayMissing(IEnumerable<string>? optionKeys)
+    {
+        foreach (var gap in Gaps(optionKeys))
+        {
+            if (!string.Equals(gap.Play, JcPlayTypes.Spf, StringComparison.Ordinal)) continue;
+            return gap.Missing == gap.DomainSize;
+        }
+        return false;
+    }
+
+    /// <summary>方案 A：仅 SPF 整玩法缺失且其余四玩法齐全时可豁免 <see cref="MilkSourceSlate.ParkIncompleteBooks"/>。</summary>
+    public static bool QualifiesForSpfWholePlayWaiver(IEnumerable<string>? optionKeys)
+        => IsWholeSpfPlayMissing(optionKeys) && OtherFourPlaysComplete(optionKeys);
+
+    /// <summary>是否应按不完整赔率簿停放整场（豁免时不停放）。</summary>
+    public static bool ShouldParkIncompleteBook(IEnumerable<string>? optionKeys)
+        => !QualifiesForSpfWholePlayWaiver(optionKeys) && Gaps(optionKeys).Count > 0;
+
+    private static HashSet<string> KeysForPlay(IEnumerable<string>? optionKeys, string play)
+    {
+        var have = new HashSet<string>(StringComparer.Ordinal);
+        if (optionKeys is null) return have;
+        foreach (var key in optionKeys)
+        {
+            if (string.IsNullOrEmpty(key)) continue;
+            var bar = key.IndexOf('|');
+            if (bar <= 0 || !string.Equals(key[..bar], play, StringComparison.Ordinal)) continue;
+            have.Add(Normalize(key[(bar + 1)..]));
+        }
+        return have;
+    }
+
+    /// <summary>本场竞彩快照是否含齐全 SPF（用于精选层 <c>no-spf</c> 过滤）。</summary>
+    public static bool HasSpfBookedFromPoints(IEnumerable<JcOddsHistoryPoint> points)
+    {
+        if (points is null) return false;
+        var have = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var p in points)
+        {
+            if (p.Odds <= 1m || !string.Equals(p.PlayType, JcPlayTypes.Spf, StringComparison.Ordinal)) continue;
+            if (Contains(JcPlayTypes.Spf, p.OptionCode)) have.Add(Normalize(p.OptionCode));
+        }
+        foreach (var code in Spf)
+            if (!have.Contains(code)) return false;
+        return true;
+    }
+
+    /// <summary>
     /// 缺档证据。第一段固定是 <c>sale-basis=unavailable</c>，后面按玩法顺序列出缺了什么。
     /// 核对器用整串相等来确认「拒绝的就是源侧这一份缺档」。
     /// </summary>

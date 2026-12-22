@@ -14,6 +14,7 @@ public static class MilkPickRowDisplay
             r.OpeningOdds,
             r.CurrentOdds,
             r.ModelProbability,
+            r.JcSpfBooked,
             r.Voided);
 
     public static MilkPick ToPick(MilkPickRow r) => new()
@@ -43,6 +44,7 @@ public static class MilkPickRowDisplay
         ModelVsMarketRatio = r.ModelVsMarketRatio,
         HomePriceRich = r.HomePriceRich,
         ModelPctPure = r.ModelPctPure ?? 0m,
-        ModelVersion = r.ModelVersion
+        ModelVersion = r.ModelVersion,
+        JcSpfBooked = r.JcSpfBooked
     };
 }

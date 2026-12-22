@@ -1687,7 +1687,8 @@ public sealed class RecommendationService
         // 写不进去就等于这一轮无法证明覆盖，必须单独判失败，不能混进存档那一步的原因里。
         try
         {
-            sourceRows = await _milkPicks.SaveSourceAsync(run.RunId, today, source, build.Rejections, ct);
+            sourceRows = await _milkPicks.SaveSourceAsync(
+                run.RunId, today, source, build.Rejections, build.Inputs, ct);
             steps.Ok("source");
             await _milkPicks.LogAsync("milk:source", "OK", sourceRows,
                 $"[{run.RunId}] 源侧 {source.Count} 场 / 账本 {sourceRows} 行"

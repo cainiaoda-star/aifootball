@@ -1964,7 +1964,12 @@ public static class MilkPickEngine
             }
 
             // 版本戳落到每注（审计 P0）：没有它，赛后无法回答「这条注是哪份模型 + 哪套 w 算的」。
-            foreach (var p in matchPicks) p.ModelVersion = versionTag;
+            var jcSpfBooked = JcPlayDomain.HasSpfBookedFromPoints(points);
+            foreach (var p in matchPicks)
+            {
+                p.ModelVersion = versionTag;
+                p.JcSpfBooked = jcSpfBooked;
+            }
 
             result.AddRange(matchPicks);
             gates.Add(diag);

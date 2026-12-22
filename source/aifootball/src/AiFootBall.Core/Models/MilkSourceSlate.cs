@@ -560,6 +560,12 @@ public static class MilkSourceSlate
                 }
                 if (missingTotal == 0) continue;
 
+                // 方案 A：已豁免 SPF 整玩法缺失且本场已计算的，不再用 SPF 缺档阻断整轮。
+                if (string.Equals(play, JcPlayTypes.Spf, StringComparison.Ordinal)
+                    && JcPlayDomain.QualifiesForSpfWholePlayWaiver(m.OptionKeys)
+                    && inIds.Contains(m.MatchId))
+                    continue;
+
                 issues.Add(new MilkLedgerIssue
                 {
                     Table = "source", Kind = "source-option-gap",
@@ -701,7 +707,13 @@ public static class MilkSourceSlate
         if (build is null || source is null) return;
         foreach (var match in source)
         {
-            if (match.MatchId <= 0 || JcPlayDomain.Gaps(match.OptionKeys).Count == 0) continue;
+            if (match.MatchId <= 0) continue;
+            if (JcPlayDomain.QualifiesForSpfWholePlayWaiver(match.OptionKeys))
+            {
+                ApplySpfWholePlayWaiver(build, match.MatchId);
+                continue;
+            }
+            if (JcPlayDomain.Gaps(match.OptionKeys).Count == 0) continue;
             var id = match.MatchId;
             build.Picks.RemoveAll(p => p.MatchId == id);
             build.Inputs.RemoveAll(p => p.MatchId == id);
@@ -727,6 +739,15 @@ public static class MilkSourceSlate
                     : JcPlayDomain.GapEvidence(match.OptionKeys)
             });
         }
+    }
+
+    /// <summary>方案 A：SPF 整玩法缺失但已算完 —— 标记凭证与注单，不落拒绝。</summary>
+    private static void ApplySpfWholePlayWaiver(MilkBuildResult build, long matchId)
+    {
+        foreach (var inp in build.Inputs.Where(i => i.MatchId == matchId))
+            inp.BookWaiverEvidence = JcPlayDomain.SpfWaiverEvidence;
+        foreach (var p in build.Picks.Where(p => p.MatchId == matchId))
+            p.JcSpfBooked = false;
     }
 
     /// <summary>

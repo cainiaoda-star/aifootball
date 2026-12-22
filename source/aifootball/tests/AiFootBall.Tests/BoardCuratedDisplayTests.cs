@@ -13,8 +13,9 @@ public sealed class BoardCuratedDisplayTests
         decimal? latest = null,
         decimal prob = 10m,
         bool voided = false,
+        bool jcSpfBooked = true,
         string play = JcPlayTypes.Jq) =>
-        new(play, league, oc, board, first, latest, prob, voided);
+        new(play, league, oc, board, first, latest, prob, jcSpfBooked, voided);
 
     [Fact]
     public void FilterMilk_KeepsOnlyJq_RejectsBfAndBq()
@@ -23,8 +24,8 @@ public sealed class BoardCuratedDisplayTests
         {
             Jq(prob: 30),
             Jq(prob: 20),
-            new MilkCuratedInput(JcPlayTypes.Bf, "\u82f1\u8d85", false, 10, null, null, 50, false),
-            new MilkCuratedInput(JcPlayTypes.Bq, "\u82f1\u8d85", false, 8, null, null, 40, false),
+            new MilkCuratedInput(JcPlayTypes.Bf, "\u82f1\u8d85", false, 10, null, null, 50, true, false),
+            new MilkCuratedInput(JcPlayTypes.Bq, "\u82f1\u8d85", false, 8, null, null, 40, true, false),
         };
         var result = BoardCuratedDisplay.FilterMilk(source);
         Assert.Equal(2, result.Shown.Count);
@@ -40,6 +41,20 @@ public sealed class BoardCuratedDisplayTests
         Assert.Equal(4, result.Shown.Count);
         Assert.Equal(new[] { 7m, 6m, 5m, 4m }, result.Shown.Select(s => s.ModelProbability).ToArray());
         Assert.Equal(3, result.Excluded.Count(e => e.ReasonCode == "cap"));
+    }
+
+    [Fact]
+    public void FilterMilk_BlocksNoSpf_FromCurated()
+    {
+        var result = BoardCuratedDisplay.FilterMilk(new[]
+        {
+            Jq(prob: 99, jcSpfBooked: false),
+            Jq(prob: 10, jcSpfBooked: true)
+        });
+        Assert.Single(result.Shown);
+        Assert.Equal(10m, Assert.Single(result.Shown).ModelProbability);
+        var ex = Assert.Single(result.Excluded, e => e.ReasonCode == "no-spf");
+        Assert.Equal("no-spf", ex.Reason);
     }
 
     [Fact]

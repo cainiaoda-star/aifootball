@@ -304,6 +304,12 @@ public sealed class MilkInputMatch
 
     /// <summary>同一次参数下 ExpectedGoals 的客队 λ（已按盘口缩放）。</summary>
     public double? LambdaAway { get; init; }
+
+    /// <summary>
+    /// 源侧停放豁免证据（2026-12-22 方案 A）。仅 SPF 整玩法缺失且四玩法齐全时写入，
+    /// 落库到 <c>FbMilkSourceMatch.Evidence</c>（Outcome=computed）。
+    /// </summary>
+    public string? BookWaiverEvidence { get; set; }
 }
 
 /// <summary>

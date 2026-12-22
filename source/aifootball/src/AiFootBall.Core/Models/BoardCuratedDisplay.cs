@@ -123,6 +123,8 @@ public static class BoardCuratedDisplay
         foreach (var item in source)
         {
             if (item.Voided) { excluded.Add(Exclude(item, "voided", "voided")); continue; }
+            if (!item.JcSpfBooked)
+            { excluded.Add(Exclude(item, "no-spf", "no-spf")); continue; }
             if (!string.Equals(item.PlayType, JcPlayTypes.Jq, StringComparison.OrdinalIgnoreCase))
             { excluded.Add(Exclude(item, "play-type", "jq-only")); continue; }
             if (item.ModelOverconfident)
@@ -195,6 +197,7 @@ public static class BoardCuratedDisplay
         openingOdds,
         latestOdds,
         p.ModelProbability,
+        p.JcSpfBooked,
         Voided: false);
 
     private static CuratedExcluded<T> Exclude<T>(T item, string code, string reason) => new(item, code, reason);
@@ -208,7 +211,8 @@ public readonly record struct MilkCuratedInput(
     decimal? FirstSnapshotOdds,
     decimal? LatestSnapshotOdds,
     decimal ModelProbability,
-    bool Voided);
+    bool JcSpfBooked = true,
+    bool Voided = false);
 
 public sealed class CuratedFilterResult<T>
 {

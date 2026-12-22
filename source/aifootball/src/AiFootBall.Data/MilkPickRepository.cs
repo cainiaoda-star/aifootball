@@ -86,6 +86,9 @@ public sealed class MilkPickRepository
               -- 没有它，一期一天重算三五次之后，「这几行是不是同一批算出来的」只能靠 CreatedAt 猜。
               IF COL_LENGTH('dbo.FbMilkPick','RunId') IS NULL
                   ALTER TABLE dbo.FbMilkPick ADD RunId nvarchar(40) NULL;
+              IF COL_LENGTH('dbo.FbMilkPick','JcSpfBooked') IS NULL
+                  ALTER TABLE dbo.FbMilkPick ADD JcSpfBooked bit NOT NULL
+                      CONSTRAINT DF_FbMilkPick_JcSpfBooked DEFAULT(1);
               -- ★ 唯一键必须扩到含 RunId（2026-11-13 第三轮）。
               -- 旧的 UX_FbMilkPick (PickDate, MatchId, PlayType, OptionCode) 只能存**一行**，
               -- 也就是「保留历史」根本插不进第二轮——这一条是自检在真库上打出来的：
@@ -217,12 +220,12 @@ public sealed class MilkPickRepository
                      PlayType, OptionCode, OptionName, Odds, ModelProbability, Ev, CounterHigh,
                      BaselineProbability, BaselineEv, ModelLowConfidence, ModelOverconfident,
                      DivergenceTag, DivergenceNote, HalfDrawRefined, FatigueTag, ModelVsMarketRatio,
-                     HomePriceRich, ModelPctPure, ModelVersion, RunId)
+                     HomePriceRich, ModelPctPure, ModelVersion, RunId, JcSpfBooked)
                   SELECT @d, @mid, @no, @lg, @home, @away, @time,
                           @play, @code, @name, @odds, @prob, @ev, @counterHigh,
                           @basePct, @baseEv, @lowConf, @overConf,
                           @divTag, @divNote, @halfDraw, @fatigue, @vsMarket, @priceRich,
-                          @purePct, @modelVer, @run
+                          @purePct, @modelVer, @run, @jcSpf
                   WHERE NOT EXISTS (
                       SELECT 1 FROM dbo.FbMilkPick x
                        WHERE x.PickDate=@d AND x.MatchId=@mid
@@ -278,7 +281,8 @@ public sealed class MilkPickRepository
                     modelVer = string.IsNullOrWhiteSpace(p.ModelVersion) ? null : p.ModelVersion,
                     // 轮次（2026-11-13 第二轮）：把这一行绑到产生它的那一轮计算上。
                     // 空串按 NULL——与 ModelVersion 同一口径，可区分「没传」和「传了空」。
-                    run = string.IsNullOrWhiteSpace(runId) ? null : runId
+                    run = string.IsNullOrWhiteSpace(runId) ? null : runId,
+                    jcSpf = p.JcSpfBooked
                 }, tx, cancellationToken: ct));
         }
 
@@ -895,10 +899,16 @@ public sealed class MilkPickRepository
         string runId, DateTime salesDate,
         IReadOnlyList<MilkSourceMatch> source,
         IReadOnlyList<MilkInputRejection> rejections,
+        IReadOnlyList<MilkInputMatch>? computedInputs = null,
         CancellationToken ct = default)
     {
         await using var conn = await _factory.OpenAsync(ct);
         await EnsureRunSchemaAsync(conn, ct);
+
+        var inputById = (computedInputs ?? Array.Empty<MilkInputMatch>())
+            .Where(m => m.MatchId > 0)
+            .GroupBy(m => m.MatchId)
+            .ToDictionary(g => g.Key, g => g.First());
 
         var rejById = (rejections ?? Array.Empty<MilkInputRejection>())
             .Where(r => r.MatchId > 0)
@@ -927,7 +937,12 @@ public sealed class MilkPickRepository
                     plays = Trim120(m.Plays),
                     outcome = has ? "rejected" : "computed",
                     reason = has ? r!.Reason : null,
-                    evidence = has ? Trim200(r!.Evidence) : null,
+                    evidence = has
+                        ? Trim200(r!.Evidence)
+                        : (inputById.TryGetValue(m.MatchId, out var inp)
+                           && !string.IsNullOrWhiteSpace(inp.BookWaiverEvidence)
+                            ? Trim200(inp.BookWaiverEvidence)
+                            : null),
                     accepted = has && r!.Accepted
                 };
             }).ToList();
@@ -1148,7 +1163,7 @@ public sealed class MilkPickRepository
                      BaselineProbability, BaselineEv, ModelLowConfidence, ModelOverconfident,
                      DivergenceTag, DivergenceNote, Handicap, RunId,
                      HalfDrawRefined, FatigueTag, ModelVsMarketRatio, HomePriceRich, ModelPctPure,
-                     ModelVersion,
+                     ModelVersion, ISNULL(JcSpfBooked, 1) AS JcSpfBooked,
                      AlertSeverity, AlertReason, Voided, VoidedAt,
                      ActualScore, ActualHalfScore, ActualGoals, Hit, SettledAt
               FROM dbo.FbMilkPick
@@ -2257,6 +2272,9 @@ public sealed class MilkPickRow
     public string? ModelVersion { get; set; }
     /// <summary>本轮标识。读榜要能对上保存时的 RunId。</summary>
     public string? RunId { get; set; }
+
+    /// <summary>本场是否开出齐全竞彩 SPF（方案 A）。缺列或历史行视为 true。</summary>
+    public bool JcSpfBooked { get; set; } = true;
     /// <summary>
     /// 正式让球数。只从 DivergenceNote 的 k= 读出。
     /// Handicap 列为空时这里仍是保存时写入备注的 k，不回填列，也不拿比赛当前盘口代替。
