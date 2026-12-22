@@ -1341,12 +1341,46 @@ public static class MilkPickEngine
         return true;
     }
 
+    private static List<string> OptionKeysFromPoints(IEnumerable<JcOddsHistoryPoint> points)
+    {
+        var keys = new List<string>();
+        if (points is null) return keys;
+        foreach (var p in points)
+        {
+            if (p.Odds <= 1m) continue;
+            keys.Add($"{p.PlayType}|{p.OptionCode}");
+        }
+        return keys;
+    }
+
     /// <summary>OldCoreProbe 混载夹具旧 Core 时 <see cref="MilkPick"/> 无 <c>JcSpfBooked</c>，反射写入以免 MissingMethodException。</summary>
     private static void TrySetJcSpfBooked(MilkPick pick, bool booked)
     {
         var prop = pick.GetType().GetProperty("JcSpfBooked");
         if (prop is not { CanWrite: true } || prop.PropertyType != typeof(bool)) return;
         prop.SetValue(pick, booked);
+    }
+
+    private static void TrySetSpfWaiverObservatory(MilkPick pick, bool observatory)
+    {
+        var prop = pick.GetType().GetProperty("SpfWaiverObservatory");
+        if (prop is not { CanWrite: true } || prop.PropertyType != typeof(bool)) return;
+        prop.SetValue(pick, observatory);
+    }
+
+    /// <summary>OldCoreProbe 混载旧 Core 时可能没有 <see cref="JcPlayDomain.QualifiesForSpfWholePlayWaiver"/>。</summary>
+    private static bool SpfWaiverObservatoryFromPoints(IEnumerable<JcOddsHistoryPoint> points)
+    {
+        if (JcSpfBookedFromPoints(points)) return false;
+        var keys = OptionKeysFromPoints(points);
+        var method = typeof(JcPlayDomain).GetMethod(
+            nameof(JcPlayDomain.QualifiesForSpfWholePlayWaiver),
+            System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Static,
+            binder: null,
+            types: new[] { typeof(IEnumerable<string>) },
+            modifiers: null);
+        if (method is null) return false;
+        return (bool)method.Invoke(null, new object[] { keys })!;
     }
 
     /// <summary>
@@ -1990,10 +2024,12 @@ public static class MilkPickEngine
             // 勿改为 JcPlayDomain 上的新静态方法：AliasGate OldCoreProbe 会混载夹具旧 Core + 当前 Sources，
             // 对 Core 的新增方法会 MissingMethodException（见 AliasGateMemoryTests.BaselineCore_*）。
             var jcSpfBooked = JcSpfBookedFromPoints(points);
+            var spfWaiverObservatory = SpfWaiverObservatoryFromPoints(points);
             foreach (var p in matchPicks)
             {
                 p.ModelVersion = versionTag;
                 TrySetJcSpfBooked(p, jcSpfBooked);
+                TrySetSpfWaiverObservatory(p, spfWaiverObservatory);
             }
 
             result.AddRange(matchPicks);
@@ -2633,15 +2669,20 @@ public static class MilkPickEngine
     {
         var list = orderedJq.ToList();
         var jqCap = MaxPerPlay.TryGetValue(JcPlayTypes.Jq, out var configured) ? configured : 2;
-        var regular = list.Where(p => ReadsJcSpfBooked(p)).Take(jqCap);
-        var noSpfBest = list
-            .Where(p => !ReadsJcSpfBooked(p))
+        // 全局 2 注仍只作用在「非观察豁免」池；方案 A 观察场额外每场最佳 JQ，不占名额。
+        var capped = list
+            .Where(p => !ReadsSpfWaiverObservatory(p))
+            .OrderByDescending(x => x.ModelProbability)
+            .ThenByDescending(x => x.Ev)
+            .Take(jqCap);
+        var observatory = list
+            .Where(p => ReadsSpfWaiverObservatory(p))
             .GroupBy(p => p.MatchId)
             .Select(grp => grp
                 .OrderByDescending(x => x.ModelProbability)
                 .ThenByDescending(x => x.Ev)
                 .First());
-        return regular.Concat(noSpfBest);
+        return capped.Concat(observatory);
     }
 
     /// <summary>混载夹具旧 Core 的 <see cref="MilkPick"/> 无 <c>JcSpfBooked</c> 时视为有 SPF。</summary>
@@ -2651,6 +2692,14 @@ public static class MilkPickEngine
         if (prop is { PropertyType: var t } && t == typeof(bool))
             return (bool)(prop.GetValue(pick) ?? true);
         return true;
+    }
+
+    internal static bool ReadsSpfWaiverObservatory(MilkPick pick)
+    {
+        var prop = pick.GetType().GetProperty("SpfWaiverObservatory");
+        if (prop is { PropertyType: var t } && t == typeof(bool))
+            return (bool)(prop.GetValue(pick) ?? false);
+        return false;
     }
 
     private static readonly Dictionary<string, int> MaxPerPlay = new()

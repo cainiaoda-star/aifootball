@@ -6,7 +6,7 @@ namespace AiFootBall.Tests;
 
 public sealed class SpfJqCapDecoupleTests
 {
-    private static MilkPick JqPick(long id, decimal prob, bool jcSpfBooked, string code = "3") => new()
+    private static MilkPick JqPick(long id, decimal prob, bool jcSpfBooked, bool spfWaiverObservatory = false, string code = "3") => new()
     {
         MatchId = id,
         PlayType = JcPlayTypes.Jq,
@@ -15,7 +15,8 @@ public sealed class SpfJqCapDecoupleTests
         Odds = 4m,
         ModelProbability = prob,
         Ev = prob / 100m * 4m,
-        JcSpfBooked = jcSpfBooked
+        JcSpfBooked = jcSpfBooked,
+        SpfWaiverObservatory = spfWaiverObservatory
     };
 
     [Fact]
@@ -25,7 +26,7 @@ public sealed class SpfJqCapDecoupleTests
         {
             JqPick(1, 30m, true),
             JqPick(2, 25m, true),
-            JqPick(3, 21.75m, false),
+            JqPick(3, 21.75m, false, spfWaiverObservatory: true),
         };
         var kept = MilkPickEngine.RankJqGlobalCapDecoupled(ordered).ToList();
         Assert.Equal(3, kept.Count);
@@ -39,7 +40,7 @@ public sealed class SpfJqCapDecoupleTests
     {
         var ordered = new[]
         {
-            JqPick(3, 50m, false),
+            JqPick(3, 50m, false, spfWaiverObservatory: true),
             JqPick(1, 30m, true),
             JqPick(2, 25m, true),
         };
@@ -58,7 +59,7 @@ public sealed class SpfJqCapDecoupleTests
         {
             JqPick(1, 30m, true),
             JqPick(2, 25m, true),
-            JqPick(3, 50m, false),
+            JqPick(3, 50m, false, spfWaiverObservatory: true),
         };
         var curated = BoardCuratedDisplay.FilterMilkPicks(picks);
         Assert.Equal(2, curated.Shown.Count);

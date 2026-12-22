@@ -16,6 +16,11 @@ public sealed class MilkPick
     /// </summary>
     public bool JcSpfBooked { get; set; } = true;
 
+    /// <summary>
+    /// 方案 A 观察层：SPF 整玩法缺失且另四玩法齐全，JQ 可走全局 2 注之外的额外名额（不落库字段）。
+    /// </summary>
+    public bool SpfWaiverObservatory { get; set; }
+
     public string? LeagueName { get; set; }
     public string? HomeTeam { get; set; }
     public string? AwayTeam { get; set; }
