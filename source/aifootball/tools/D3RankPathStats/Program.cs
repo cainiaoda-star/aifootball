@@ -5,8 +5,8 @@ using AiFootBall.Core.Models.LottoD3;
 using AiFootBall.Data;
 using Dapper;
 
-const string cs =
-    "Server=localhost,1433;Database=AiFootBall;User Id=sa;Password=Lpw0145$$;TrustServerCertificate=True;Encrypt=False";
+string cs =
+    Environment.GetEnvironmentVariable("AIFOOTBALL_CONNECTION") ?? "Server=localhost,1433;Database=AiFootBall;User Id=sa;Password=;TrustServerCertificate=True;Encrypt=False";
 
 var outPath = args.Length > 0
     ? args[0]

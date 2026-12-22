@@ -77,3 +77,12 @@
 - 结果：成功提交并推送。5 文件改动（+114）：新增 .workbuddy/memory/2026-12-11.md、复盘/2026-12-10_竞彩复盘.md；改 3 个其他自动化 memory.md。
 - 提交：3f5f6ee "chore: 自动同步 2026-12-11 12:00"，推送 00abc3c..3f5f6ee main -> main。
 - 无敏感文件；仅推 origin（gitee），未触碰 github。
+
+## 2026-12-18 20:36
+- 结果：成功提交并推送（部分同步，3 文件）。新增 .workbuddy/memory/2026-12-18.md、复盘/2026-12-17_竞彩复盘.md；改 86818076 自动化 memory.md。
+- 提交：9d58a3c "chore: 自动同步 2026-12-18 20:36"，推送 280ba09..9d58a3c main -> main。
+- ★ 重要异常（首次出现，下次须注意）：
+  1. HEAD 当时不在 main，而在 cursor/hit-refresh-timeout-fix-c614 分支。首次 `git add -A`+commit 误落到该 cursor 分支（f6a4d87），已 `git reset --soft f962c71` 撤销，再切回 main 重做，cursor 分支未受影响、未推 origin/cursor。
+  2. 新增未跟踪文件 source/aifootball/tools/HitProbe/Program.cs 内硬编码了生产 SQL `sa` 密码（`Password=<REDACTED>`，与 tools/db-credential.ps1、appsettings.json 同一密码）。按"严禁推送敏感文件"已排除 HitProbe 两个文件（csproj+Program.cs），本次未提交。该密码其实早已存在于历史（206fb54/4d50e17/e2f3c2b 家机 setup 提交），但新文件不应再扩散。
+  3. 切回 main 后暴露一批未跟踪部署/测试产物目录（release-backups/、release-candidates/ 含 10MB zip、source/aifootball/TestResults/*.trx、_split_program_endpoints.mjs/.py 等），均未提交。这些类似 deploy-package/db-backup 应进 .gitignore。
+- 仅推 origin（gitee）；github/main 未触碰（仍 280ba09）。

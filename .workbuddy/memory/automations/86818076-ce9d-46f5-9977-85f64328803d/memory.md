@@ -2,7 +2,7 @@
 
 ## 执行口径
 - 昨日 = 运行日 - 1 天。三板块：Recommendation(Board='jc')、FbMilkPick(PickDate=昨日)、FbBdSpfPick(PickDate=昨日)。
-- sqlcmd：`sqlcmd -S localhost,1433 -U sa -P "Lpw0145$$" -C -d AiFootBall -W -s "|" -Q "..."`，python3 subprocess 以 gbk 解码中文（口令两个 $ 用 python 变量传）。
+- sqlcmd：`sqlcmd -S localhost,1433 -U sa -P "<REDACTED>" -C -d AiFootBall -W -s "|" -Q "..."`，python3 subprocess 以 gbk 解码中文（口令两个 $ 用 python 变量传）。
 - 北单让球盘判定：让球后主净胜 = HomeScore - AwayScore + Handicap（Handicap 挂主队：-1 主让1球，+1 主受让1球），>0 让胜/=0 让平走盘/<0 让负。FbBdSpfPick.Hit 结算 job 尚未跑（全 NULL），需手动按让球盘算。
 
 ## 关键表结构备忘
@@ -156,6 +156,14 @@
 - 信号：①欧战反向无样本（无主胜<1.35低水）；②中等资金 −31~−51 又是噪音；③欧协联深盘大热让-2/-3 被打穿（4:0/5:1/6:0）；④无半全场档。
 - 未落 FbDailySkill。Purchase 最新 11-04，无对账。
 - **备忘**：Purchase 日期列是 BuyDate（非 PurchaseDate）；链路恢复后明日起按受注日=昨日正常复盘。
+
+### 2026-12-19 10:31（每日竞彩复盘，昨日=12-18 周四）
+- 产出 复盘/2026-12-18_竞彩复盘.md。三板块：
+  - 竞彩主推 4 注 1中3失（25%）ROI −64.5%；唯一命中悉尼FC主胜1.42短水，3注「赔率主胜上升押客胜」弱信号全灭。
+  - 大奶榜台账 10注(9结算) 2中7失 ROI +23.9%（拜仁场 BF2:0@9.50+BQ胜胜@1.65 双中）。
+  - 北单 15注全 steady 7中8失(46.7%) ROI +2.9%；3走盘+5真输。
+- 信号：中等资金反向 −36~−56 继续噪音；让平规律拜仁88.9%让-2→2:0走盘兑现；半全场西布罗姆平负方向性错误。
+- 未落 FbDailySkill。链路已恢复（12-18 起正常出票）。
 
 ## 下次运行注意
 - 结算 job 若已修复，FbBdSpfPick.Hit 会有值，优先读 Hit 字段而非手动算；仍未修则继续手动按让球盘算。

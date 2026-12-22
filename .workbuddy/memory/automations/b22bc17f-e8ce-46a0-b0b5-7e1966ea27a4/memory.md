@@ -71,3 +71,13 @@
 ## 2026-12-10 18:00 — 成功
 - 1 文件改动（+5）：仅 `.workbuddy/memory/automations/dd78cf0b.../memory.md` 执行日志，纯文本无敏感信息。
 - 提交 a7c1fc1 并成功推送 origin main（ecc4e1c..a7c1fc1）。未触碰 github 远端。无敏感文件。
+
+## 2026-12-18 20:40 — 阻断（SQL 密码 + 认证会话 token，未提交未推送）
+- 待提交改动：约 430+ 文件，新增 `release-backups/`（deploy-1dbbfdf / deploy-package-api-pre / predeploy-inspect）、`release-candidates/aifootball-candidate-20261217-1dbbfdf/`（发布候选 zip + 解包）、`source/aifootball/TestResults/*.trx`、`source/aifootball/tools/HitProbe/`、`evidence/milk-official` 等。
+- 敏感核查阻断，确认 3 个文件含敏感信息：
+  - `release-backups/deploy-1dbbfdf-20261217-151551/appsettings.json.pre` → SQL 连接串 `Password=<REDACTED>`
+  - `release-backups/deploy-package-api-pre-1dbbfdf-20261217-151709/appsettings.json.bak-223555` → 同 SQL 密码
+  - `release-backups/deploy-package-api-pre-1dbbfdf-20261217-151709/data/auth-sessions.json` → admin 认证会话 token（`3a0922a4...`）
+- 根因：`.gitignore` 的 `**/appsettings.json` 只精确匹配文件名，`.pre` / `.bak-223555` 后缀变体 + `data/auth-sessions.json` 均未被排除，被 `git add -A` 暂存。
+- 已 `git reset` 取消暂存、不提交不推送。待用户决定：加 .gitignore 排除 `release-backups/`、`release-candidates/`（整目录为本地部署/发布产物），或脱敏后重试。
+- 注：`appsettings.Development.json`（仅 Logging）、`appsettings.example.json`（YOUR_PASSWORD 占位）、jobs*.json 均无敏感信息，无需处理。
