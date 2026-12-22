@@ -213,6 +213,10 @@ public static class TokenRefresher
     {
         if (!Enabled) return (false, "未配置续期脚本（找不到 _probe/harvest.mjs）");
 
+        if (string.Equals(Environment.GetEnvironmentVariable("AIFOOTBALL_TOKEN_REFRESH"), "0",
+                StringComparison.OrdinalIgnoreCase))
+            return (false, "自动续期已暂停（AIFOOTBALL_TOKEN_REFRESH=0），请人工过验证后更新 secrets/500-cookie.txt");
+
         if (!await Gate.WaitAsync(0, ct))
             return (false, "已有一个续期任务在执行");
 

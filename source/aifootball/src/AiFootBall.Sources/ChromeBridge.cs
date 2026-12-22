@@ -70,7 +70,7 @@ public static class ChromeBridge
     private const int BlockedBeforeCooldown = 3;
 
     /// <summary>冷却时长（分钟）。</summary>
-    private const int CooldownMinutes = 5;
+    private const int CooldownMinutes = 15;
 
     /// <summary>
     /// 2026-11-10 23:20 实测：过一次人机验证后只抓了几页，Chrome 自己又被要求验证。
@@ -245,26 +245,16 @@ public static class ChromeBridge
         }
     }
 
-    /// <summary>在已有 target 里找一个 500.com 的 page；没有就返回 null（调用方新建）。</summary>
-    private static async Task<string?> FindPageTargetAsync(CdpSession chat, CancellationToken ct)
-    {
-        var res = await chat.SendAsync("Target.getTargets", null, null, ct);
-        if (!res.TryGetProperty("result", out var r) || !r.TryGetProperty("targetInfos", out var infos))
-            return null;
-
-        string? fallback = null;
-        foreach (var t in infos.EnumerateArray())
-        {
-            if (!t.TryGetProperty("type", out var type) || type.GetString() != "page") continue;
-            if (!t.TryGetProperty("targetId", out var idEl)) continue;
-            var id = idEl.GetString();
-            if (id is null) continue;
-            var u = t.TryGetProperty("url", out var ue) ? ue.GetString() ?? "" : "";
-            if (u.Contains("500.com", StringComparison.OrdinalIgnoreCase)) return id;
-            fallback ??= id;
-        }
-        return fallback;
-    }
+    /// <summary>
+    /// 不复用任何已有的 500.com 标签页。
+    ///
+    /// 2026-12-18 排障：用户在本机 Chrome（:9222 调试实例）里手过 EdgeOne 人机验证时，
+    /// 采集器若 <c>Page.navigate</c> 抢占同 tab，会把验证页 <c>location.reload()</c> 打成死循环，
+    /// 且 harvest.mjs 的自动点击会与人工勾选互相干扰。采集专用页由调用方
+    /// <see cref="Target.createTarget"/> 新建并在 finally 里关闭，与用户浏览隔离。
+    /// </summary>
+    private static Task<string?> FindPageTargetAsync(CdpSession chat, CancellationToken ct)
+        => Task.FromResult<string?>(null);
 
     /// <summary>极简 CDP 会话：按 id 匹配响应，忽略事件通知。支持 flatten 模式的 sessionId。</summary>
     private sealed class CdpSession
