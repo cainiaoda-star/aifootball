@@ -2177,20 +2177,7 @@ public static class MilkPickEngine
         //     而 Dixon-Coles 网格在强弱分明时峰值落在 2:0，模型概率与真实分布反向。
         //     同日 4 场落点（威尼斯2:1 / 柏太阳神2:1 / 珀斯2:1 / 鸟栖1:2）全部错过，
         //     根因就是「按模型概率取最高」把一个系统性低估的档位永远排在 2:0 后面。
-        var ranked = capped
-            .GroupBy(x => x.PlayType)
-            .OrderBy(g => Array.IndexOf(PlayOrder, g.Key))
-            .SelectMany(g =>
-            {
-                var ordered = g
-                    .OrderByDescending(x => x.PlayType == JcPlayTypes.Bf ? x.Ev : x.ModelProbability)
-                    .ThenByDescending(x => x.ModelProbability);
-                // 比分没有每日名额。其余玩法仍按 MaxPerPlay 截断。
-                if (g.Key == JcPlayTypes.Bf) return ordered;
-                var cap = MaxPerPlay.TryGetValue(g.Key, out var configured) ? configured : 4;
-                return ordered.Take(cap);
-            })
-            .ToList();
+        var ranked = RankGlobalByPlay(capped).ToList();
 
         // 「总进球 0 球」就是 0:0，和比分的 0:0 是同一注。同一场两个都列等于把同一注卖两次，
         // 留着比分那一条（更具体，赔率口径也更直白）。
@@ -2623,6 +2610,49 @@ public static class MilkPickEngine
     ///   要变正必须靠模型相对盘口的 alpha，而 Brier 实测模型 .5995 差于市场 .5812。
     ///   所以这是止损动作，不是盈利动作。真正有正向证据的只有稳胆（见 SteadyPickRules）。
     /// </summary>
+    /// <summary>玩法全局榜截断（2026-12-22：JQ 常规 2 注与无 SPF 观察行解耦）。</summary>
+    internal static IEnumerable<MilkPick> RankGlobalByPlay(IEnumerable<MilkPick> capped)
+        => capped
+            .GroupBy(x => x.PlayType)
+            .OrderBy(g => Array.IndexOf(PlayOrder, g.Key))
+            .SelectMany(g =>
+            {
+                var ordered = g
+                    .OrderByDescending(x => x.PlayType == JcPlayTypes.Bf ? x.Ev : x.ModelProbability)
+                    .ThenByDescending(x => x.ModelProbability);
+                if (g.Key == JcPlayTypes.Bf) return ordered;
+                if (g.Key == JcPlayTypes.Jq) return RankJqGlobalCapDecoupled(ordered);
+                var cap = MaxPerPlay.TryGetValue(g.Key, out var configured) ? configured : 4;
+                return ordered.Take(cap);
+            });
+
+    /// <summary>
+    /// 有 SPF 场占 JQ 全局 2 注；无 SPF 豁免场另出每场最佳 JQ，不占名额（方案 A + SQL2025Test 周二003）。
+    /// </summary>
+    internal static IEnumerable<MilkPick> RankJqGlobalCapDecoupled(IEnumerable<MilkPick> orderedJq)
+    {
+        var list = orderedJq.ToList();
+        var jqCap = MaxPerPlay.TryGetValue(JcPlayTypes.Jq, out var configured) ? configured : 2;
+        var regular = list.Where(p => ReadsJcSpfBooked(p)).Take(jqCap);
+        var noSpfBest = list
+            .Where(p => !ReadsJcSpfBooked(p))
+            .GroupBy(p => p.MatchId)
+            .Select(grp => grp
+                .OrderByDescending(x => x.ModelProbability)
+                .ThenByDescending(x => x.Ev)
+                .First());
+        return regular.Concat(noSpfBest);
+    }
+
+    /// <summary>混载夹具旧 Core 的 <see cref="MilkPick"/> 无 <c>JcSpfBooked</c> 时视为有 SPF。</summary>
+    internal static bool ReadsJcSpfBooked(MilkPick pick)
+    {
+        var prop = pick.GetType().GetProperty("JcSpfBooked");
+        if (prop is { PropertyType: var t } && t == typeof(bool))
+            return (bool)(prop.GetValue(pick) ?? true);
+        return true;
+    }
+
     private static readonly Dictionary<string, int> MaxPerPlay = new()
     {
         // 2026-11-11 双选：2 → 4。每场最多两注（<see cref="PerMatchMaxPicks"/>），
