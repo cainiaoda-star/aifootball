@@ -1326,6 +1326,29 @@ public static class MilkPickEngine
     /// </summary>
     public static readonly string[] HighOddsReverseCombos = { "3-1", "0-1", "0-3", "3-0" };
 
+    /// <summary>与 <see cref="JcPlayDomain.HasSpfBookedFromPoints"/> 同口径，放在 Sources 供 OldCoreProbe 混载旧 Core 时可用。</summary>
+    private static bool JcSpfBookedFromPoints(IEnumerable<JcOddsHistoryPoint> points)
+    {
+        if (points is null) return false;
+        var have = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var p in points)
+        {
+            if (p.Odds <= 1m || !string.Equals(p.PlayType, JcPlayTypes.Spf, StringComparison.Ordinal)) continue;
+            if (JcPlayDomain.Contains(JcPlayTypes.Spf, p.OptionCode)) have.Add(JcPlayDomain.Normalize(p.OptionCode));
+        }
+        foreach (var code in JcPlayDomain.Spf)
+            if (!have.Contains(code)) return false;
+        return true;
+    }
+
+    /// <summary>OldCoreProbe 混载夹具旧 Core 时 <see cref="MilkPick"/> 无 <c>JcSpfBooked</c>，反射写入以免 MissingMethodException。</summary>
+    private static void TrySetJcSpfBooked(MilkPick pick, bool booked)
+    {
+        var prop = pick.GetType().GetProperty("JcSpfBooked");
+        if (prop is not { CanWrite: true } || prop.PropertyType != typeof(bool)) return;
+        prop.SetValue(pick, booked);
+    }
+
     /// <summary>
     /// 生成当日大奶榜（只要榜，不要诊断）。保持旧签名，页面上那两条只读接口还在用。
     /// 需要「哪场被方向闸挡了、为什么」的调用方走 <see cref="BuildDetailed"/>。
@@ -1964,11 +1987,13 @@ public static class MilkPickEngine
             }
 
             // 版本戳落到每注（审计 P0）：没有它，赛后无法回答「这条注是哪份模型 + 哪套 w 算的」。
-            var jcSpfBooked = JcPlayDomain.HasSpfBookedFromPoints(points);
+            // 勿改为 JcPlayDomain 上的新静态方法：AliasGate OldCoreProbe 会混载夹具旧 Core + 当前 Sources，
+            // 对 Core 的新增方法会 MissingMethodException（见 AliasGateMemoryTests.BaselineCore_*）。
+            var jcSpfBooked = JcSpfBookedFromPoints(points);
             foreach (var p in matchPicks)
             {
                 p.ModelVersion = versionTag;
-                p.JcSpfBooked = jcSpfBooked;
+                TrySetJcSpfBooked(p, jcSpfBooked);
             }
 
             result.AddRange(matchPicks);
