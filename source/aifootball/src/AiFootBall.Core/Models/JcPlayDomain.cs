@@ -200,7 +200,7 @@ public static class JcPlayDomain
         return have;
     }
 
-    /// <summary>本场竞彩快照是否含齐全 SPF（用于精选层 <c>no-spf</c> 过滤）。</summary>
+    /// <summary>本场竞彩快照是否含齐全 SPF（落库 <c>JcSpfBooked</c> 标记）。</summary>
     public static bool HasSpfBookedFromPoints(IEnumerable<JcOddsHistoryPoint> points)
     {
         if (points is null) return false;

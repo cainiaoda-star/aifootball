@@ -53,7 +53,7 @@ public sealed class SpfJqCapDecoupleTests
     }
 
     [Fact]
-    public void CaseB_Curated_RegularShown_NoSpfExcludedOnly()
+    public void CaseB_Curated_NoSpfCanAppear_WithBookedJq()
     {
         var picks = new List<MilkPick>
         {
@@ -62,9 +62,9 @@ public sealed class SpfJqCapDecoupleTests
             JqPick(3, 50m, false, spfWaiverObservatory: true),
         };
         var curated = BoardCuratedDisplay.FilterMilkPicks(picks);
-        Assert.Equal(2, curated.Shown.Count);
-        Assert.All(curated.Shown, p => Assert.True(p.JcSpfBooked));
-        Assert.Equal("no-spf", Assert.Single(curated.Excluded, e => e.Item.MatchId == 3).ReasonCode);
+        Assert.Equal(3, curated.Shown.Count);
+        Assert.DoesNotContain(curated.Excluded, e => e.ReasonCode == "no-spf");
+        Assert.Contains(curated.Shown, p => p.MatchId == 3 && !p.JcSpfBooked);
     }
 
     [Fact]

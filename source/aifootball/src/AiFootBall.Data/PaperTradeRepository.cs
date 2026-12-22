@@ -138,8 +138,7 @@ END";
                              PARTITION BY p.MatchId, p.PlayType, p.OptionCode
                              ORDER BY p.PickId DESC) AS LastReason
                   FROM dbo.FbMilkPick p
-                  WHERE p.PickDate = @d
-                    AND ISNULL(p.JcSpfBooked, 1) = 1" + publishedGate + @"
+                  WHERE p.PickDate = @d" + publishedGate + @"
               ) x
               WHERE x.rn = 1",
             new { d }, cancellationToken: ct))).ToList();

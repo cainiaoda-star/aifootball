@@ -44,17 +44,16 @@ public sealed class BoardCuratedDisplayTests
     }
 
     [Fact]
-    public void FilterMilk_BlocksNoSpf_FromCurated()
+    public void FilterMilk_IncludesNoSpfJq_WhenOtherRulesPass()
     {
         var result = BoardCuratedDisplay.FilterMilk(new[]
         {
             Jq(prob: 99, jcSpfBooked: false),
             Jq(prob: 10, jcSpfBooked: true)
         });
-        Assert.Single(result.Shown);
-        Assert.Equal(10m, Assert.Single(result.Shown).ModelProbability);
-        var ex = Assert.Single(result.Excluded, e => e.ReasonCode == "no-spf");
-        Assert.Equal("no-spf", ex.Reason);
+        Assert.Equal(2, result.Shown.Count);
+        Assert.DoesNotContain(result.Excluded, e => e.ReasonCode == "no-spf");
+        Assert.Equal(new[] { 99m, 10m }, result.Shown.Select(s => s.ModelProbability).OrderByDescending(x => x).ToArray());
     }
 
     [Fact]

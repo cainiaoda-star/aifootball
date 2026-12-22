@@ -137,14 +137,13 @@ public sealed class SpfWaiverSchemeATests
     }
 
     [Fact]
-    public void Curated_ExcludesNoSpf_DoesNotConsumeCap()
+    public void Curated_IncludesNoSpfJq_CompetesOnSameRules()
     {
         var withSpf = new MilkCuratedInput(JcPlayTypes.Jq, "EPL", false, 4m, null, null, 50m, true, false);
         var noSpf = new MilkCuratedInput(JcPlayTypes.Jq, "EPL", false, 4m, null, null, 99m, false, false);
         var result = BoardCuratedDisplay.FilterMilk(new[] { noSpf, withSpf });
-        Assert.Single(result.Shown);
-        Assert.Equal(50m, Assert.Single(result.Shown).ModelProbability);
-        Assert.Equal("no-spf", Assert.Single(result.Excluded, e => e.ReasonCode == "no-spf").Reason);
+        Assert.Equal(2, result.Shown.Count);
+        Assert.DoesNotContain(result.Excluded, e => e.ReasonCode == "no-spf");
     }
 
     [Fact]
@@ -191,8 +190,9 @@ public sealed class SpfWaiverSchemeATests
         Assert.All(jqPicks, p => Assert.False(p.JcSpfBooked));
 
         var curated = BoardCuratedDisplay.FilterMilkPicks(jqPicks);
-        Assert.Empty(curated.Shown);
-        Assert.All(curated.Excluded, e => Assert.Equal("no-spf", e.ReasonCode));
+        Assert.NotEmpty(curated.Shown);
+        Assert.DoesNotContain(curated.Excluded, e => e.ReasonCode == "no-spf");
+        Assert.All(curated.Shown, p => Assert.False(p.JcSpfBooked));
     }
 
     private static List<string> KeysFromPoints(IEnumerable<JcOddsHistoryPoint> points)

@@ -123,8 +123,6 @@ public static class BoardCuratedDisplay
         foreach (var item in source)
         {
             if (item.Voided) { excluded.Add(Exclude(item, "voided", "voided")); continue; }
-            if (!item.JcSpfBooked)
-            { excluded.Add(Exclude(item, "no-spf", "no-spf")); continue; }
             if (!string.Equals(item.PlayType, JcPlayTypes.Jq, StringComparison.OrdinalIgnoreCase))
             { excluded.Add(Exclude(item, "play-type", "jq-only")); continue; }
             if (item.ModelOverconfident)

@@ -12,7 +12,7 @@ public sealed class MilkPick
 
     /// <summary>
     /// 本场竞彩是否开出齐全 SPF（2026-12-22 方案 A）。false = 整玩法未开或豁免停放；
-    /// 精选层据此打 <c>no-spf</c>，默认 true 兼容历史行。
+    /// 仅作识别标记，不再单独导致精选排除（2026-12-22 晚间改）。默认 true 兼容历史行。
     /// </summary>
     public bool JcSpfBooked { get; set; } = true;
 
