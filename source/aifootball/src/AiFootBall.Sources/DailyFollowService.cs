@@ -139,8 +139,10 @@ public sealed class DailyFollowService
                 continue;   // 还没完场，下一轮再判
 
             var (hit, altHit, actualScore, halfScore, goals) = Judge(r, score);
-            var review = ReviewOf(r, hit, score);
-            await _follow.SettleAsync(r.MatchId, actualScore, halfScore, goals, hit, altHit, review, ct);
+            if (hit is null)
+                continue; // 让球缺 k 等：与主榜一致，不记未中、不写 SettledAt
+            var review = ReviewOf(r, hit.Value, score);
+            await _follow.SettleAsync(r.MatchId, actualScore, halfScore, goals, hit.Value, altHit, review, ct);
             settled++;
         }
 
@@ -210,7 +212,7 @@ public sealed class DailyFollowService
     }
 
     /// <summary>判中：比分/半全场/总进球分别对照赛果。</summary>
-    static (bool Hit, bool? AltHit, string Score, string? Half, int? Goals) Judge(DailyFollowRow r, ReviewScore score)
+    static (bool? Hit, bool? AltHit, string Score, string? Half, int? Goals) Judge(DailyFollowRow r, ReviewScore score)
     {
         var h = score.HomeScore!.Value;
         var a = score.AwayScore!.Value;
@@ -228,12 +230,12 @@ public sealed class DailyFollowService
     }
 
     /// <summary>单注是否命中。主推与备选共用，与 MilkPickMath / OfficialTicketFace 口径一致。</summary>
-    private static bool HitOf(string playType, string optionCode, int h, int a, int? hh, int? ha, string? ticketNote)
+    private static bool? HitOf(string playType, string optionCode, int h, int a, int? hh, int? ha, string? ticketNote)
     {
         if (playType == JcPlayTypes.Nspf)
         {
             var d = OfficialTicketFace.Settle(playType, optionCode, ticketNote, h, a, hh, ha);
-            return d.Hit == true;
+            return d.Hit;
         }
         return MilkPickMath.IsHit(playType, optionCode, h, a, hh, ha);
     }

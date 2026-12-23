@@ -1971,7 +1971,8 @@ public static class MilkPickEngine
                 foreach (var p in matchPicks)
                 {
                     p.DivergenceTag = divergence.Tag;
-                    p.DivergenceNote = divergence.Note;
+                    p.DivergenceNote = MergeDivergenceNotePreservingNspfK(
+                        p.PlayType, p.DivergenceNote, divergence.Note);
                 }
             }
 
@@ -3086,6 +3087,15 @@ public static class MilkPickEngine
             }
         }
         return HalfDrawModel.Estimate(o3, o1, o0, jq, b31, b01);
+    }
+
+    /// <summary>定价背离打标不覆盖 NSPF 已写入的 k=（与 <see cref="OfficialTicketFace.MergePriceDivergenceNote"/> 同源）。</summary>
+    private static string MergeDivergenceNotePreservingNspfK(string playType, string? existingNote, string divergenceNote)
+    {
+        if (string.Equals(playType, JcPlayTypes.Nspf, StringComparison.OrdinalIgnoreCase)
+            && (existingNote ?? "").Contains("k=", StringComparison.Ordinal))
+            return existingNote!;
+        return divergenceNote;
     }
 
     private static void StampNspfHandicap(MilkPick pick, decimal? handicap)

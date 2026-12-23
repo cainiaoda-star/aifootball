@@ -28,6 +28,21 @@ public static class OfficialTicketFace
     }
 
     /// <summary>
+    /// 定价背离打标：NSPF 已写入 k= 时保留原备注，让球数仍只从该注读出；其余玩法沿用背离文案。
+    /// 背离标签由调用方写入 <c>DivergenceTag</c>，不挤占 k=。
+    /// </summary>
+    public static string MergePriceDivergenceNote(string playType, string? existingNote, string divergenceNote)
+    {
+        if (string.Equals(playType, JcPlayTypes.Nspf, StringComparison.OrdinalIgnoreCase)
+            && (existingNote ?? "").Contains("k=", StringComparison.Ordinal))
+            return existingNote!;
+        return divergenceNote;
+    }
+
+    /// <summary>paper-freeze：让球胜平负的冻结盘口只认出注备注里的 k=。</summary>
+    public static decimal? NspfHandicapFromNote(string? divergenceNote) => ParseNote(divergenceNote).Handicap;
+
+    /// <summary>
     /// 同一身份下，按库里实际保存的精度比较。概率列是百分数两位小数，期望三位，赔率两位。
     /// </summary>
     public static bool SameStored(JingcaiSavedRow left, JingcaiSavedRow right)

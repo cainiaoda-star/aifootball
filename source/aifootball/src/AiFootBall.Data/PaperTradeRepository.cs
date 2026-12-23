@@ -123,7 +123,8 @@ END";
                      x.PlayType, x.OptionCode, x.OptionName, x.Odds,
                      x.ModelProbability, x.BaselineProbability, x.BaselineEv,
                      x.Ev AS ModelEv, x.CounterHigh, x.ModelOverconfident, x.ModelLowConfidence,
-                     x.LastVoided AS Voided, x.LastSeverity AS AlertSeverity, x.LastReason AS AlertReason
+                     x.LastVoided AS Voided, x.LastSeverity AS AlertSeverity, x.LastReason AS AlertReason,
+                     x.DivergenceNote
               FROM (
                   SELECT p.*, ROW_NUMBER() OVER (
                              PARTITION BY p.MatchId, p.PlayType, p.OptionCode
@@ -176,18 +177,20 @@ END";
             synced += upd;
             if (upd > 0) continue;
 
+            var freezeHcp = OfficialTicketFace.NspfHandicapFromNote(r.DivergenceNote);
+
             var ins = await conn.ExecuteAsync(new CommandDefinition(
                 @"INSERT INTO dbo.FbPaperTrade
                     (TradeDate, MatchId, MatchNo, LeagueName, HomeTeam, AwayTeam, MatchTime,
                      PlayType, OptionCode, OptionName, Odds,
                      ModelProbability, BaselineProbability, BaselineEv, ModelEv,
                      CounterHigh, ModelOverconfident, ModelLowConfidence,
-                     Voided, AlertSeverity, AlertReason)
+                     Voided, AlertSeverity, AlertReason, Handicap)
                   SELECT @d, @mid, @no, @lg, @home, @away, @time,
                          @play, @code, @name, @odds,
                          @prob, @basePct, @baseEv, @modelEv,
                          @ch, @oc, @lc,
-                         @voided, @sev, @reason
+                         @voided, @sev, @reason, @hcp
                   WHERE NOT EXISTS (
                       SELECT 1 FROM dbo.FbPaperTrade
                       WHERE TradeDate = @d AND MatchId = @mid AND PlayType = @play AND OptionCode = @code)",
@@ -199,7 +202,8 @@ END";
                     prob = r.ModelProbability, basePct = r.BaselineProbability,
                     baseEv = r.BaselineEv, modelEv = r.ModelEv,
                     ch = r.CounterHigh, oc = r.ModelOverconfident, lc = r.ModelLowConfidence,
-                    voided = r.Voided, sev = r.AlertSeverity, reason = Trim(r.AlertReason, 512)
+                    voided = r.Voided, sev = r.AlertSeverity, reason = Trim(r.AlertReason, 512),
+                    hcp = freezeHcp
                 }, tx, cancellationToken: ct));
             inserted += ins;
         }
@@ -268,7 +272,7 @@ END";
 
         var pending = (await conn.QueryAsync<PaperPending>(new CommandDefinition(
             @"SELECT t.TradeId, t.PlayType, t.OptionCode, t.Voided, t.Odds,
-                     COALESCE(t.Handicap, m.Handicap) AS Handicap,
+                     t.Handicap AS Handicap,
                      m.HomeScore, m.AwayScore, m.HalfHomeScore, m.HalfAwayScore, m.Status, m.MatchTime
               FROM dbo.FbPaperTrade t
               JOIN dbo.FbMatch m ON m.MatchId = t.MatchId

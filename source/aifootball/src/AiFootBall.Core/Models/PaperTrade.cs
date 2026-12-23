@@ -55,6 +55,12 @@ public sealed class PaperTradeRow
     public string? AlertSeverity { get; set; }
     public string? AlertReason { get; set; }
 
+    /// <summary>冻结查询用：FbMilkPick.DivergenceNote，不落库到台账报表列。</summary>
+    public string? DivergenceNote { get; set; }
+
+    /// <summary>冻结写入 FbPaperTrade.Handicap（NSPF 只认 DivergenceNote 的 k=）。</summary>
+    public decimal? Handicap { get; set; }
+
     public DateTime FrozenAt { get; set; }
 
     public string? ActualScore { get; set; }
