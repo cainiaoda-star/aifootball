@@ -13,8 +13,10 @@ public sealed class MixedPlayCuratedTests
         bool marketPriced = true,
         bool jcSpfBooked = true,
         bool oc = false,
-        string league = "\u82f1\u8d85") =>
-        new(play, league, oc, odds, null, null, prob, jcSpfBooked, false, marketPriced, baselineEv, odds * prob / 100m);
+        string league = "\u82f1\u8d85",
+        long matchId = 0) =>
+        new(play, league, oc, odds, null, null, prob, jcSpfBooked, false, marketPriced, baselineEv,
+            odds * prob / 100m, matchId > 0 ? matchId : null);
 
     [Fact]
     public void CaseA_NonJqPlay_OnSale_AndConfident_EntersCurated()
@@ -87,6 +89,25 @@ public sealed class MixedPlayCuratedTests
         Assert.True(MilkPickMath.IsHit(JcPlayTypes.Jq, "3", 2, 1, null, null));
         var nspf = OfficialTicketFace.Settle(JcPlayTypes.Nspf, "0", "k=1;k-source=captured-at;evidence=t", 0, 2, null, null);
         Assert.True(nspf.Hit);
+    }
+
+    [Fact]
+    public void CaseG_OneCuratedSlotPerMatch_KeepsHigherRankedPlay()
+    {
+        var result = BoardCuratedDisplay.FilterMilk(new[]
+        {
+            In(JcPlayTypes.Bq, prob: 60m, baselineEv: 0.70m, matchId: 100),
+            In(JcPlayTypes.Jq, prob: 55m, baselineEv: 0.95m, matchId: 100),
+            In(JcPlayTypes.Jq, prob: 40m, baselineEv: 0.88m, matchId: 200),
+            In(JcPlayTypes.Bf, prob: 12m, baselineEv: 0.87m, matchId: 300),
+        });
+
+        Assert.Equal(3, result.Shown.Count);
+        Assert.Single(result.Shown.Where(x => x.MatchId == 100));
+        Assert.Equal(JcPlayTypes.Jq, result.Shown.Single(x => x.MatchId == 100).PlayType);
+        Assert.Contains(result.Excluded, e => e.ReasonCode == "same-match" && e.Item.MatchId == 100
+                                              && e.Item.PlayType == JcPlayTypes.Bq);
+        Assert.DoesNotContain(result.Shown, x => x.MatchId == 100 && x.PlayType == JcPlayTypes.Bq);
     }
 
     [Fact]

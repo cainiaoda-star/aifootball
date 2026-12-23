@@ -8,8 +8,7 @@ public static class BoardCuratedDisplay
     public const decimal BdModelMarketPreferMaxPp = 5m;
 
     /// <summary>
-    /// 竞彩胜平负 / 让球胜平负进入精选的模型概率下限（%）。
-    /// 待 Skye 确认：对齐技能页「校准 ≥55%」口径；未确认前仅用于精选，不改引擎出票闸。
+    /// 竞彩胜平负 / 让球胜平负进入精选的模型概率下限（%）。Skye 2026-12-23 已确认用于精选。
     /// </summary>
     public const decimal CuratedMinSpfNspfModelPct = 55m;
 
@@ -191,6 +190,7 @@ public static class BoardCuratedDisplay
             candidates.Add((item, CuratedRankScore(item), CuratedPlayTier(item.PlayType), item.ModelProbability, i));
         }
 
+        var curatedMatchIds = new HashSet<long>();
         foreach (var c in candidates
                      .OrderByDescending(x => x.Score)
                      .ThenBy(x => x.Tier)
@@ -198,6 +198,14 @@ public static class BoardCuratedDisplay
                      .ThenBy(x => x.InputIndex))
         {
             if (shown.Count >= MaxCuratedPicks) { excluded.Add(Exclude(c.Item, "cap", "cap")); continue; }
+            if (c.Item.MatchId is long mid && mid > 0)
+            {
+                if (!curatedMatchIds.Add(mid))
+                {
+                    excluded.Add(Exclude(c.Item, "same-match", "same-match-curated"));
+                    continue;
+                }
+            }
             shown.Add(c.Item);
         }
 
@@ -259,7 +267,8 @@ public static class BoardCuratedDisplay
         Voided: false,
         MarketPriced: p.MarketPriced,
         BaselineEv: p.BaselineEv,
-        ModelEv: p.Ev);
+        ModelEv: p.Ev,
+        MatchId: p.MatchId);
 
     private static CuratedExcluded<T> Exclude<T>(T item, string code, string reason) => new(item, code, reason);
 }
@@ -276,7 +285,8 @@ public readonly record struct MilkCuratedInput(
     bool Voided = false,
     bool MarketPriced = true,
     decimal? BaselineEv = null,
-    decimal ModelEv = 0m);
+    decimal ModelEv = 0m,
+    long? MatchId = null);
 
 public sealed class CuratedFilterResult<T>
 {

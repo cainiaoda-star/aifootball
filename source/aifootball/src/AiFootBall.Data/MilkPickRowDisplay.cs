@@ -18,7 +18,8 @@ public static class MilkPickRowDisplay
             r.Voided,
             r.Odds > 1m,
             r.BaselineEv,
-            r.Ev);
+            r.Ev,
+            r.MatchId);
 
     public static MilkPick ToPick(MilkPickRow r) => new()
     {
