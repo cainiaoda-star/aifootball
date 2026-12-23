@@ -140,16 +140,18 @@ public sealed class DailyFollowService
                 continue;   // 还没完场，下一轮再判
 
             var (hit, altHit, actualScore, halfScore, goals) = Judge(r, score);
-            if (hit is null)
-                continue; // 主推让球缺 k：与主榜一致，不记未中、不写 SettledAt
-            if (AltNspfUndecided(r, altHit))
+            var branch = DecideSettleBranch(r, hit, altHit, scoreFinished: true);
+            if (branch == DailyFollowSettleBranch.SkipPrimaryUndecided)
+                continue; // 主推让球缺 k：不记未中、不写 SettledAt
+            if (branch == DailyFollowSettleBranch.SettlePrimaryAltNspfUndecided)
             {
-                await _follow.SettlePrimaryPendingAltAsync(
-                    r.MatchId, actualScore, halfScore, goals, hit.Value, ct);
+                var reviewPrimary = ReviewOf(r, hit!.Value, score, altNspfUndecided: true);
+                await _follow.SettlePrimaryAltNspfUndecidedAsync(
+                    r.MatchId, actualScore, halfScore, goals, hit.Value, reviewPrimary, ct);
                 settled++;
                 continue;
             }
-            var review = ReviewOf(r, hit.Value, score);
+            var review = ReviewOf(r, hit!.Value, score);
             await _follow.SettleAsync(r.MatchId, actualScore, halfScore, goals, hit.Value, altHit, review, ct);
             settled++;
         }
@@ -246,6 +248,52 @@ public sealed class DailyFollowService
            && string.Equals(r.AltPlayType, JcPlayTypes.Nspf, StringComparison.OrdinalIgnoreCase)
            && altHit is null;
 
+    /// <summary>赛后单场结算分支（与 <see cref="SettleDailyAsync"/> 一致，供无库单测）。</summary>
+    internal enum DailyFollowSettleBranch
+    {
+        SkipPrimaryUndecided,
+        SettlePrimaryAltNspfUndecided,
+        SettleComplete
+    }
+
+    internal static DailyFollowSettleBranch DecideSettleBranch(
+        DailyFollowRow r, bool? hit, bool? altHit, bool scoreFinished)
+    {
+        if (!scoreFinished)
+            throw new ArgumentException("DecideSettleBranch requires a finished score.", nameof(scoreFinished));
+        if (hit is null)
+            return DailyFollowSettleBranch.SkipPrimaryUndecided;
+        if (AltNspfUndecided(r, altHit))
+            return DailyFollowSettleBranch.SettlePrimaryAltNspfUndecided;
+        return DailyFollowSettleBranch.SettleComplete;
+    }
+
+    /// <summary>与 /api/daily-follow、技能总结的「已结算」口径一致。</summary>
+    internal static bool CountsInSettledStats(DailyFollowRow r) => r.SettledAt is not null;
+
+    /// <summary>无库：按分支写入与仓储一致的 Hit / AltHit / SettledAt（不执行 SQL）。</summary>
+    internal static void ApplySettleBranchForTest(
+        DailyFollowRow row, DailyFollowSettleBranch branch, bool hit, bool? altHit, string reviewText)
+    {
+        switch (branch)
+        {
+            case DailyFollowSettleBranch.SettlePrimaryAltNspfUndecided:
+                row.Hit = hit;
+                row.AltHit = null;
+                row.SettledAt = DateTime.UtcNow;
+                row.ReviewText = reviewText;
+                break;
+            case DailyFollowSettleBranch.SettleComplete:
+                row.Hit = hit;
+                row.AltHit = altHit;
+                row.SettledAt = DateTime.UtcNow;
+                row.ReviewText = reviewText;
+                break;
+            default:
+                throw new InvalidOperationException($"Branch {branch} does not write settlement fields.");
+        }
+    }
+
     /// <summary>单注是否命中。主推与备选共用，与 MilkPickMath / OfficialTicketFace 口径一致。</summary>
     private static bool? HitOf(string playType, string optionCode, int h, int a, int? hh, int? ha, string? ticketNote)
     {
@@ -269,14 +317,19 @@ public sealed class DailyFollowService
     }
 
     /// <summary>赛后复盘文字：命中理由 / 错误原因。</summary>
-    static string ReviewOf(DailyFollowRow r, bool hit, ReviewScore score)
+    static string ReviewOf(DailyFollowRow r, bool hit, ReviewScore score, bool altNspfUndecided = false)
     {
         var res = $"{score.HomeScore}:{score.AwayScore}";
+        string body;
         if (hit)
-            return $"命中。当时下 {r.OptionName}（模型概率 {r.ModelProbability:0.0}%），" +
+            body = $"命中。当时下 {r.OptionName}（模型概率 {r.ModelProbability:0.0}%），" +
                    $"赛果 {res} 兑现了这个剧本。依据：{r.Reason}";
-        return $"未中。当时下 {r.OptionName}（模型概率 {r.ModelProbability:0.0}%），" +
-               $"实际 {res}。偏差点：{MissReasonOf(r, score)}";
+        else
+            body = $"未中。当时下 {r.OptionName}（模型概率 {r.ModelProbability:0.0}%），" +
+                   $"实际 {res}。偏差点：{MissReasonOf(r, score)}";
+        if (!altNspfUndecided)
+            return body;
+        return body + " 备选让球当时未保存 k=，本场主推已结算，备选 AltHit 保持未判定（不计未中）。";
     }
 
     static string MissReasonOf(DailyFollowRow r, ReviewScore score)

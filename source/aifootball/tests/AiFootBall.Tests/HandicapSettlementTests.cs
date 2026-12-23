@@ -155,52 +155,57 @@ public sealed class HandicapSettlementTests
     }
 
     [Fact]
-    public void DailyFollow_PartialSettle_AltNspfMissingK_LeavesAltHitAndSettledAtNull_ReEntersPending()
+    public void SettleBranch_PrimaryHit_AltNspfMissingK_CountsSettled_HitRate_AltHitNull()
     {
         var row = new DailyFollowRow
         {
             MatchId = 9001,
             PlayType = JcPlayTypes.Jq,
             OptionCode = "3",
+            OptionName = "3\u7403",
+            ModelProbability = 23m,
             Reason = "\u6a21\u578b \u603b\u8fdb\u7403 3\u7403 \u6982\u7387 23.0%\uff0c\u8d54\u7387 3.40",
             AltPlayType = JcPlayTypes.Nspf,
             AltOptionCode = "3",
             AltReason = "\u6a21\u578b \u8ba9\u80dc \u6982\u7387 55.0%\uff0c\u8d54\u7387 2.00"
         };
         var score = new ReviewScore { HomeScore = 2, AwayScore = 1 };
-        var (hit, altHit, actualScore, _, _) = DailyFollowService.Judge(row, score);
+        var (hit, altHit, _, _, _) = DailyFollowService.Judge(row, score);
         Assert.True(hit);
         Assert.Null(altHit);
-        Assert.True(DailyFollowService.AltNspfUndecided(row, altHit));
 
-        // SettlePrimaryPendingAltAsync / SettleDailyAsync：主推写入 Hit，AltHit 与 SettledAt 保持 null
-        var stored = new DailyFollowRow
+        var branch = DailyFollowService.DecideSettleBranch(row, hit, altHit, scoreFinished: true);
+        Assert.Equal(DailyFollowService.DailyFollowSettleBranch.SettlePrimaryAltNspfUndecided, branch);
+
+        DailyFollowService.ApplySettleBranchForTest(row, branch, hit!.Value, altHit, "primary-review");
+        Assert.True(DailyFollowService.CountsInSettledStats(row));
+        Assert.NotNull(row.SettledAt);
+        Assert.True(row.Hit);
+        Assert.Null(row.AltHit);
+
+        var settled = new List<DailyFollowRow> { row }.Where(DailyFollowService.CountsInSettledStats).ToList();
+        Assert.Single(settled);
+        var hitCount = settled.Count(r => r.Hit == true);
+        var hitRate = settled.Count > 0 ? Math.Round(100.0 * hitCount / settled.Count, 1) : 0d;
+        Assert.Equal(1, hitCount);
+        Assert.Equal(100.0, hitRate);
+        Assert.Equal(0, settled.Count(r => r.AltHit == true));
+    }
+
+    [Fact]
+    public void SettleBranch_PrimaryNspfMissingK_SkipsWithoutSettledAt()
+    {
+        var row = new DailyFollowRow
         {
-            MatchId = row.MatchId,
-            PlayType = row.PlayType,
-            OptionCode = row.OptionCode,
-            Reason = row.Reason,
-            AltPlayType = row.AltPlayType,
-            AltOptionCode = row.AltOptionCode,
-            AltReason = row.AltReason,
-            Hit = hit,
-            AltHit = null,
-            SettledAt = null,
-            ActualScore = actualScore
+            PlayType = JcPlayTypes.Nspf,
+            OptionCode = "3",
+            Reason = "\u6a21\u578b \u8ba9\u80dc \u6982\u7387 55.0%\uff0c\u8d54\u7387 2.00"
         };
-        Assert.Null(stored.AltHit);
-        Assert.Null(stored.SettledAt);
-
-        var dayRows = new List<DailyFollowRow> { stored };
-        var pending = dayRows.Where(r => r.SettledAt is null).ToList();
-        Assert.Single(pending);
-        Assert.NotNull(pending[0].Hit);
-        Assert.Null(pending[0].AltHit);
-
-        var repoPath = @"D:\Setup\AiFootball_迁移包_20261104\WB_AiFootball_代码迁移_261104\source\aifootball\src\AiFootBall.Data\DailyFollowRepository.cs";
-        var sql = File.ReadAllText(repoPath);
-        Assert.Contains("Hit=@hit, AltHit=NULL, SettledAt=NULL", sql, StringComparison.Ordinal);
-        Assert.Contains("WHERE MatchId=@matchId AND SettledAt IS NULL", sql, StringComparison.Ordinal);
+        var score = new ReviewScore { HomeScore = 2, AwayScore = 0 };
+        var (hit, altHit, _, _, _) = DailyFollowService.Judge(row, score);
+        var branch = DailyFollowService.DecideSettleBranch(row, hit, altHit, scoreFinished: true);
+        Assert.Equal(DailyFollowService.DailyFollowSettleBranch.SkipPrimaryUndecided, branch);
+        Assert.False(DailyFollowService.CountsInSettledStats(row));
     }
 
     [Fact]
@@ -225,7 +230,8 @@ public sealed class HandicapSettlementTests
     [Fact]
     public void PaperTradeRepository_FreezeAndSettle_ReadsHandicapFromNoteOnly()
     {
-        var repoPath = @"D:\Setup\AiFootball_迁移包_20261104\WB_AiFootball_代码迁移_261104\source\aifootball\src\AiFootBall.Data\PaperTradeRepository.cs";
+        var repoPath = Path.GetFullPath(Path.Combine(
+            FitTraceTests.SourceRoot(), "src", "AiFootBall.Data", "PaperTradeRepository.cs"));
         Assert.True(File.Exists(repoPath), repoPath);
         var sql = File.ReadAllText(repoPath);
         Assert.Contains("NspfHandicapFromNote(r.DivergenceNote)", sql, StringComparison.Ordinal);

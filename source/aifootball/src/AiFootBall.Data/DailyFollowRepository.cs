@@ -186,21 +186,22 @@ public sealed class DailyFollowRepository
     }
 
     /// <summary>
-    /// 主推已可判定、备选让球仍缺 k：写赛果与主推 Hit，备选 AltHit 保持 NULL，不写 SettledAt，
-    /// 以便后续补全 AltReason 后再次走 <see cref="SettleAsync"/>。
+    /// 主推已可判定、备选让球仍缺 k：写赛果与主推 Hit，备选 AltHit 保持 NULL，写入 SettledAt 与主推复盘，
+    /// 使主推进入 settled / hit / hitRate 统计。赛后 SaveDayDiff 不会改已结算行，无自动补 AltReason 路径。
     /// </summary>
-    public async Task<int> SettlePrimaryPendingAltAsync(
+    public async Task<int> SettlePrimaryAltNspfUndecidedAsync(
         long matchId, string? actualScore, string? actualHalfScore, int? actualGoals,
-        bool hit, CancellationToken ct = default)
+        bool hit, string reviewText, CancellationToken ct = default)
     {
         await using var conn = await _factory.OpenAsync(ct);
         return await conn.ExecuteAsync(new CommandDefinition(
             @"UPDATE dbo.FbDailyFollow
               SET ActualScore=@actualScore, ActualHalfScore=@actualHalfScore, ActualGoals=@actualGoals,
-                  Hit=@hit, AltHit=NULL, SettledAt=NULL,
+                  Hit=@hit, AltHit=NULL, SettledAt=SYSUTCDATETIME(),
+                  ReviewText=@reviewText, ReviewedAt=SYSUTCDATETIME(),
                   UpdatedAt=SYSUTCDATETIME()
               WHERE MatchId=@matchId AND SettledAt IS NULL",
-            new { matchId, actualScore, actualHalfScore, actualGoals, hit },
+            new { matchId, actualScore, actualHalfScore, actualGoals, hit, reviewText },
             cancellationToken: ct));
     }
 
