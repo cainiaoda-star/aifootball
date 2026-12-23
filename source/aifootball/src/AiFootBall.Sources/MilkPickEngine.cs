@@ -1287,7 +1287,8 @@ public static class MilkPickEngine
     /// 这是把「单场押一个剧本」换成「同一场押两个剧本」，降低单注波动、提高中签频次；
     /// 不是提高期望。跟单时本金要按两倍算，绝对亏损同比例放大。
     /// </remarks>
-    public const int PerMatchMaxPicks = 2;
+    /// <summary>同一场跨玩法非比分注上限。2026-12-23 混合玩法：允许例如半全场 + 让球 + 总进球各一注。</summary>
+    public const int PerMatchMaxPicks = 3;
 
     /// <summary>票腿概率下限。2026-11-04 晚从 4% 提到 8%：既然目标是中奖率，就别让 5% 的比分腿进票。</summary>
     public const decimal MinTicketLegProbability = 8m;
@@ -1885,6 +1886,23 @@ public static class MilkPickEngine
                             BlendNormalizer(points, JcPlayTypes.Nspf, nspfOver));
                         StampNspfHandicap(ndPick, r.Handicap);
                         matchPicks.Add(ndPick);
+                    }
+                }
+
+                // 让胜 / 让负：与胜平负同理走安全·价值·基线 EV 闸；概率来自上方 nsWin/nsLose 网格合计。
+                if (nspfOver > 0m && hcp is decimal)
+                {
+                    foreach (var (code, pModel) in new[] { ("3", (decimal)nsWin), ("0", (decimal)nsLose) })
+                    {
+                        var nspfSide = points.FirstOrDefault(p => p.PlayType == JcPlayTypes.Nspf && p.OptionCode == code);
+                        if (nspfSide is null || nspfSide.Odds < MinOptionOdds || pModel <= 0m) continue;
+                        var sidePick = Blended(Option(nspfSide, r), pModel, nspfSide.Odds, nspfOver,
+                            nspfSide.PlayType, BlendNormalizer(points, JcPlayTypes.Nspf, nspfOver));
+                        if (!PassesSafetyGate(sidePick) || !PassesValueGate(sidePick)
+                            || !PassesBaselineEv(sidePick, odds))
+                            continue;
+                        StampNspfHandicap(sidePick, r.Handicap);
+                        matchPicks.Add(sidePick);
                     }
                 }
 

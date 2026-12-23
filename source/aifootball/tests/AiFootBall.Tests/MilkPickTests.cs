@@ -101,7 +101,7 @@ public class MilkPickTests
         var picks = MilkPickEngine.Build(new[] { rec }, odds, model);
         var codes = picks.Select(p => p.OptionCode).ToHashSet();
 
-        Assert.Equal(MilkPickEngine.PerMatchMaxPicks, picks.Count);
+        Assert.InRange(picks.Count, 1, MilkPickEngine.PerMatchMaxPicks);
         Assert.Contains("3-3", codes);
         Assert.Contains("2:1", codes);
         Assert.DoesNotContain("1-1", codes);    // 平平与胜胜方向冲突
@@ -113,7 +113,7 @@ public class MilkPickTests
     public void SameMatch_AtMostTwoPicks_AcrossAllPlays_DistinctOptions()
     {
         // 2026-11-08 起：同一场（不分玩法）只出一注，防「三注互为子集、抽三遍水」。
-        // 2026-11-11 改双选（用户要求）：放宽到每场最多 2 注（MilkPickEngine.PerMatchMaxPicks），
+        // 2026-11-11 改双选；2026-12-23 混合玩法放宽到每场最多 PerMatchMaxPicks 注，
         // 但**必须是不同档**——不能把同一注按两个玩法各卖一次。这两条一起锁死。 
         // 改前只做了「同场同玩法最多 2 注」（MaxPerMatchPerPlay），跨玩法无约束，
         // 于是同一场可以同时挂比分 + 总进球 + 半全场，三注互为子集、抽三遍水。
