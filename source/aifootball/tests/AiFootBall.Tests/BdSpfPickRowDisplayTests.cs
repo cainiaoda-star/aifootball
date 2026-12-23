@@ -44,12 +44,53 @@ public sealed class BdSpfPickRowDisplayTests
         Assert.DoesNotContain(result.Excluded, e => e.ReasonCode == "model-market");
     }
 
-    [Fact]
-    public void RowToPick_LevelDraw_RenamesHandicapSideNameToPingJu()
+    [Theory]
+    [InlineData("3", "\u8ba9\u80dc", "\u80dc")]
+    [InlineData("1", "\u8ba9\u5e73", "\u5e73\u5c40")]
+    [InlineData("0", "\u8ba9\u8d1f", "\u8d1f")]
+    public void RowToPick_LevelHandicap_MapsSideAndHandicapNames(string hside, string stored, string expected)
     {
-        var row = SteadyRow("3", model: 40, market: 38, prob: 55, hcp: 0, hside: "1", hsideName: "\u8ba9\u5e73");
+        var row = SteadyRow("3", model: 40, market: 38, prob: 55, hcp: 0, hside: hside, hsideName: stored);
+        row.Side = hside;
+        row.SideName = stored;
         var pick = BdSpfPickRowDisplay.ToPick(row);
-        Assert.Equal("\u5e73\u5c40", pick.HandicapSideName);
+        Assert.Equal(expected, pick.HandicapSideName);
+        Assert.Equal(expected, pick.SideName);
+    }
+
+    [Fact]
+    public void ApplyDisplayToDay_PostPath_MapsLevelZeroWithoutMutatingStoredSemantics()
+    {
+        var day = new BdSpfPickDay
+        {
+            Day = DateTime.Today,
+            Steady =
+            {
+                new BdSpfPick
+                {
+                    MatchNo = "8",
+                    Side = '3',
+                    SideName = "\u8ba9\u80dc",
+                    Handicap = 0,
+                    HandicapSide = '3',
+                    HandicapSideName = "\u8ba9\u80dc",
+                    Reason = "\u8ba90\uff1b\u8ba9\u7403\u6982\u7387 45.4%"
+                }
+            }
+        };
+        BdSpfPickRowDisplay.ApplyDisplayToDay(day);
+        var p = day.Steady[0];
+        Assert.Equal("\u80dc", p.SideName);
+        Assert.Equal("\u80dc", p.HandicapSideName);
+        Assert.StartsWith("\u4e0d\u8ba9\u7403", p.Reason);
+        Assert.DoesNotContain("\u8ba90", p.Reason);
+    }
+
+    [Fact]
+    public void FormatReasonForDisplay_NonZeroHandicap_Unchanged()
+    {
+        var raw = "\u8ba9-1\uff1b\u8ba9\u7403\u6982\u7387 50%";
+        Assert.Equal(raw, BdSpfPickRowDisplay.FormatReasonForDisplay(raw, -1));
     }
 
     private static BdSpfPickRow SteadyRow(

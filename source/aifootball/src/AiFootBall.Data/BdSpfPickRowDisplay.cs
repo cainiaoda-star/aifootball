@@ -43,7 +43,8 @@ public static class BdSpfPickRowDisplay
     public static BdSpfPick ToPick(BdSpfPickRow r)
     {
         var handicapSide = string.IsNullOrEmpty(r.HandicapSide) ? (char?)null : r.HandicapSide[0];
-        return new BdSpfPick
+        var side = r.Side.Length > 0 ? r.Side[0] : '3';
+        var pick = new BdSpfPick
         {
             MatchId = r.MatchId,
             MatchNo = r.MatchNo,
@@ -51,12 +52,12 @@ public static class BdSpfPickRowDisplay
             HomeTeam = r.HomeTeam ?? "",
             AwayTeam = r.AwayTeam ?? "",
             MatchTime = r.MatchTime,
-            Side = r.Side.Length > 0 ? r.Side[0] : '3',
+            Side = side,
             SideName = r.SideName ?? "",
             Odds = r.Odds,
             Handicap = r.Handicap,
             HandicapSide = handicapSide,
-            HandicapSideName = BoardCuratedDisplay.BdHandicapSideLabel(r.Handicap, handicapSide, r.HandicapSideName),
+            HandicapSideName = r.HandicapSideName,
             HandicapProbability = r.HandicapProbability,
             HandicapOdds = r.HandicapOdds,
             HandicapModelProb = r.HandicapModelProb,
@@ -74,5 +75,37 @@ public static class BdSpfPickRowDisplay
             Confidence = r.Confidence ?? 0,
             Reason = r.Reason ?? ""
         };
+        ApplyDisplayLabels(pick);
+        return pick;
+    }
+
+    /// <summary>POST 预览/落库后响应：只改展示字段，不入库。</summary>
+    public static void ApplyDisplayToDay(BdSpfPickDay day)
+    {
+        foreach (var p in day.Steady) ApplyDisplayLabels(p);
+        foreach (var p in day.Reverse) ApplyDisplayLabels(p);
+    }
+
+    public static void ApplyDisplayLabels(BdSpfPick pick)
+    {
+        pick.SideName = BoardCuratedDisplay.BdHandicapSideLabel(pick.Handicap, pick.Side, pick.SideName);
+        pick.HandicapSideName = BoardCuratedDisplay.BdHandicapSideLabel(
+            pick.Handicap, pick.HandicapSide, pick.HandicapSideName);
+        pick.Reason = FormatReasonForDisplay(pick.Reason, pick.Handicap);
+    }
+
+    /// <summary>盘口 0 时把理由前缀「让0」改为「不让球」（仅展示，存库仍为「让0」）。</summary>
+    public static string FormatReasonForDisplay(string? reason, decimal? handicap)
+    {
+        if (string.IsNullOrEmpty(reason)) return reason ?? "";
+        if (handicap is not decimal h || Math.Round(h, 0, MidpointRounding.AwayFromZero) != 0m)
+            return reason;
+        if (reason.StartsWith("让0", StringComparison.Ordinal))
+            return "不让球" + reason[2..];
+        if (reason.StartsWith("让+0", StringComparison.Ordinal))
+            return "不让球" + reason[3..];
+        if (reason.StartsWith("让-0", StringComparison.Ordinal))
+            return "不让球" + reason[3..];
+        return reason;
     }
 }

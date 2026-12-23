@@ -74,8 +74,16 @@ public static class BoardCuratedDisplay
 
     public static string BdHandicapSideLabel(decimal? handicap, char? handicapSide, string? handicapSideName)
     {
-        if (handicap is decimal hh && Math.Round(hh, 0, MidpointRounding.AwayFromZero) == 0m && handicapSide == '1')
-            return "\u5e73\u5c40";
+        if (handicap is decimal hh && Math.Round(hh, 0, MidpointRounding.AwayFromZero) == 0m)
+        {
+            return handicapSide switch
+            {
+                '3' => "\u80dc",
+                '1' => "\u5e73\u5c40",
+                '0' => "\u8d1f",
+                _ => !string.IsNullOrWhiteSpace(handicapSideName) ? handicapSideName : ""
+            };
+        }
         if (!string.IsNullOrWhiteSpace(handicapSideName)) return handicapSideName;
         return handicapSide switch
         {

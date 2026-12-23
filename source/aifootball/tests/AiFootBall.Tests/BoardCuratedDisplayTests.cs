@@ -163,11 +163,22 @@ public sealed class BoardCuratedDisplayTests
     }
 
     [Theory]
-    [InlineData(0, '1', "\u5e73\u5c40")]
-    [InlineData(-1, '1', "\u8ba9\u5e73")]
-    public void BdHandicapSideLabel_LevelDraw(decimal hcp, char side, string expected)
+    [InlineData(0, '3', "\u80dc", "\u8ba9\u80dc")]
+    [InlineData(0, '1', "\u5e73\u5c40", "\u8ba9\u5e73")]
+    [InlineData(0, '0', "\u8d1f", "\u8ba9\u8d1f")]
+    [InlineData(-1, '3', "\u8ba9\u80dc", "\u8ba9\u80dc")]
+    [InlineData(-1, '1', "\u8ba9\u5e73", "\u8ba9\u5e73")]
+    [InlineData(1, '0', "\u8ba9\u8d1f", "\u8ba9\u8d1f")]
+    public void BdHandicapSideLabel_LevelAndHandicap(decimal hcp, char side, string expected, string storedName)
     {
         Assert.Equal(expected, BoardCuratedDisplay.BdHandicapSideLabel(hcp, side, null));
+        Assert.Equal(expected, BoardCuratedDisplay.BdHandicapSideLabel(hcp, side, storedName));
+    }
+
+    [Fact]
+    public void BdHandicapSideLabel_NullHandicap_KeepsStoredName()
+    {
+        Assert.Equal("\u8ba9\u80dc", BoardCuratedDisplay.BdHandicapSideLabel(null, '3', "\u8ba9\u80dc"));
     }
 
     private static BdSpfPick BdPick(decimal handicap, string league, decimal model, decimal market, decimal prob, string no = "1") => new()

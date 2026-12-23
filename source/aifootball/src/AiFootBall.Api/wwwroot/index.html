@@ -2114,7 +2114,13 @@ function renderBdSpfGroup(title, list, kind){
     const isLevel = hVal === 0;
     const hcp = p.handicap != null ? (Number(p.handicap) > 0 ? `+${Number(p.handicap)}` : `${Number(p.handicap)}`) : '';
     let hside = p.handicapSideName || BD_SIDE_TEXT[p.handicapSide] || p.sideName || '';
-    if(isLevel && (p.handicapSide === '1' || p.handicapSide === 1)) hside = '平局';
+    if(isLevel){
+      if(p.handicapSide === '3' || p.handicapSide === 3) hside = '胜';
+      else if(p.handicapSide === '1' || p.handicapSide === 1) hside = '平局';
+      else if(p.handicapSide === '0' || p.handicapSide === 0) hside = '负';
+    }
+    let reason = p.reason || '';
+    if(isLevel && reason.startsWith('让0')) reason = '不让球' + reason.slice(2);
     const hsideCls = BD_SIDE_CLS[p.handicapSide] || BD_SIDE_CLS[p.side] || 'dim';
     const hprob = p.handicapProbability != null ? `<b class="conf">${Number(p.handicapProbability).toFixed(0)}</b>` : '—';
     const odds = p.handicapOdds != null ? Number(p.handicapOdds).toFixed(2) : (p.odds != null ? Number(p.odds).toFixed(2) : '—');
@@ -2132,7 +2138,7 @@ function renderBdSpfGroup(title, list, kind){
       <td><span class="${hsideCls}">${isLevel ? esc(hside) : `让${hcp} ${esc(hside)}`}</span></td>
       <td class="mono">${odds}</td>
       <td class="predict">${hprob}</td>
-      <td class="signal">${esc(p.reason || '')}${ex ? `（${esc(ex)}）` : ''}</td>
+      <td class="signal">${esc(reason)}${ex ? `（${esc(ex)}）` : ''}</td>
     </tr>`;
   }).join('');
   const kindTag = kind === 'steady'

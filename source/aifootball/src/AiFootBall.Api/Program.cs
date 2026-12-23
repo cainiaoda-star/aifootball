@@ -2624,6 +2624,7 @@ app.MapPost("/api/bd/spf-picks", async (
         await repo.EnsureTableAsync(ct);
         await repo.SaveDayAsync(DateTime.Today, day, ct);
     }
+    BdSpfPickRowDisplay.ApplyDisplayToDay(day);
     return Results.Ok(day);
 });
 
