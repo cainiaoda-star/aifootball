@@ -17,34 +17,32 @@ namespace AiFootBall.Data;
 /// </summary>
 public sealed class DailyFollowRepository
 {
+    internal const string EnsureAltColumnsSql =
+        @"IF COL_LENGTH('dbo.FbDailyFollow','AltPlayType') IS NULL
+          ALTER TABLE dbo.FbDailyFollow ADD
+              AltPlayType nvarchar(8) NULL,
+              AltOptionCode nvarchar(16) NULL,
+              AltOptionName nvarchar(64) NULL,
+              AltOdds decimal(8,3) NULL,
+              AltModelProbability decimal(6,2) NULL,
+              AltEv decimal(8,3) NULL,
+              AltHit bit NULL;
+          IF COL_LENGTH('dbo.FbDailyFollow','AltReason') IS NULL
+              ALTER TABLE dbo.FbDailyFollow ADD AltReason nvarchar(512) NULL;";
+
     private readonly SqlConnectionFactory _factory;
+    private readonly DailyFollowAltColumnEnsure _altColumnEnsure = new();
 
     public DailyFollowRepository(SqlConnectionFactory factory) => _factory = factory;
 
-    private static int _altColumnsEnsured;
-
     /// <summary>
     /// 幂等补 Alt* 列（2026-11-11 双选）。FbDailyFollow 没有进 01_schema.sql，
-    /// 只能在代码里补；否则换台机器部署就少列，INSERT 直接失败。
+    /// 只能在代码里补；否则换台机器部署就少列，INSERT/SELECT 直接失败。
     /// </summary>
-    private static async Task EnsureAltColumnsAsync(
-        System.Data.Common.DbConnection conn, CancellationToken ct)
-    {
-        if (Interlocked.Exchange(ref _altColumnsEnsured, 1) == 1) return;
-        await conn.ExecuteAsync(new CommandDefinition(
-            @"IF COL_LENGTH('dbo.FbDailyFollow','AltPlayType') IS NULL
-              ALTER TABLE dbo.FbDailyFollow ADD
-                  AltPlayType nvarchar(8) NULL,
-                  AltOptionCode nvarchar(16) NULL,
-                  AltOptionName nvarchar(64) NULL,
-                  AltOdds decimal(8,3) NULL,
-                  AltModelProbability decimal(6,2) NULL,
-                  AltEv decimal(8,3) NULL,
-                  AltHit bit NULL;
-              IF COL_LENGTH('dbo.FbDailyFollow','AltReason') IS NULL
-                  ALTER TABLE dbo.FbDailyFollow ADD AltReason nvarchar(512) NULL;",
-            cancellationToken: ct));
-    }
+    private Task EnsureAltColumnsAsync(System.Data.Common.DbConnection conn, CancellationToken ct)
+        => _altColumnEnsure.RunOnceAsync(
+            alterCt => conn.ExecuteAsync(new CommandDefinition(EnsureAltColumnsSql, cancellationToken: alterCt)),
+            ct);
 
     /// <summary>
     /// 对比式保存当日逐场跟进。行为：
@@ -154,6 +152,7 @@ public sealed class DailyFollowRepository
     {
         var d = followDate.Date;
         await using var conn = await _factory.OpenAsync(ct);
+        await EnsureAltColumnsAsync(conn, ct);
         return (await conn.QueryAsync<DailyFollowRow>(new CommandDefinition(
             @"SELECT FollowId, FollowDate, MatchId, MatchNo, LeagueName, HomeTeam, AwayTeam, MatchTime,
                      PlayType, OptionCode, OptionName, Odds, ModelProbability, Ev, Reason,
@@ -174,6 +173,7 @@ public sealed class DailyFollowRepository
         bool hit, bool? altHit, string reviewText, CancellationToken ct = default)
     {
         await using var conn = await _factory.OpenAsync(ct);
+        await EnsureAltColumnsAsync(conn, ct);
         return await conn.ExecuteAsync(new CommandDefinition(
             @"UPDATE dbo.FbDailyFollow
               SET ActualScore=@actualScore, ActualHalfScore=@actualHalfScore, ActualGoals=@actualGoals,
@@ -194,6 +194,7 @@ public sealed class DailyFollowRepository
         bool hit, string reviewText, CancellationToken ct = default)
     {
         await using var conn = await _factory.OpenAsync(ct);
+        await EnsureAltColumnsAsync(conn, ct);
         return await conn.ExecuteAsync(new CommandDefinition(
             @"UPDATE dbo.FbDailyFollow
               SET ActualScore=@actualScore, ActualHalfScore=@actualHalfScore, ActualGoals=@actualGoals,
