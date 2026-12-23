@@ -1717,6 +1717,25 @@ public static class MilkPickEngine
                 matchPicks.Add(Blended(Option(pt, r), p, pt.Odds, jqOver, pt.PlayType, jqNorm));
             }
 
+            var spfOver = SnapshotComplete(points, JcPlayTypes.Spf) ? StandardOverRound(JcPlayTypes.Spf) : 0m;
+            var spfNorm = BlendNormalizer(points, JcPlayTypes.Spf, spfOver);
+            if (spfOver > 0m)
+            {
+                foreach (var pt in points.Where(p => p.PlayType == JcPlayTypes.Spf
+                                                      && JcPlayDomain.Contains(JcPlayTypes.Spf, p.OptionCode)))
+                {
+                    if (pt.Odds < MinOptionOdds) continue;
+                    char? side = pt.OptionCode switch { "3" => '3', "1" => '1', "0" => '0', _ => null };
+                    if (side is null) continue;
+                    var pModel = ResultProbability(grid, mass, side.Value);
+                    if (pModel <= 0) continue;
+                    var sp = Blended(Option(pt, r), (decimal)pModel, pt.Odds, spfOver, pt.PlayType, spfNorm);
+                    if (!PassesSafetyGate(sp) || !PassesValueGate(sp) || !PassesBaselineEv(sp, odds)) continue;
+                    if (sp.ModelProbability < 55m) continue;
+                    matchPicks.Add(sp);
+                }
+            }
+
             // 半全场：上半场（λ×0.45）+ 下半场（λ×0.55）两段泊松合并，得到「半场结果 × 全场结果」的联合分布。
             // 早前把半场概率和全场概率直接相乘是错的——两者高度相关，那样算会把「负胜」这种
             // 落后再翻盘的组合高估三到四倍（模型 11% 对盘口 2.7%），EV 榜于是被它整片霸占。
@@ -1823,6 +1842,28 @@ public static class MilkPickEngine
                     matchPicks.Add(Blended(bqPick, (decimal)p, pt.Odds, bqOver, pt.PlayType, bqNorm));
                 }
 
+                double nsWin = 0, nsDraw = 0, nsLose = 0;
+                var hcp = r.Handicap;
+                if (hcp is decimal line)
+                {
+                    foreach (var c in grid)
+                    {
+                        var adj = (c.Home - c.Away) + (double)line;
+                        if (adj > 0) nsWin += c.P;
+                        else if (adj == 0) nsDraw += c.P;
+                        else nsLose += c.P;
+                    }
+                    if (mass > 0)
+                    {
+                        nsWin /= mass;
+                        nsDraw /= mass;
+                        nsLose /= mass;
+                    }
+                }
+                var nspfOver = SnapshotComplete(points, JcPlayTypes.Nspf)
+                    ? StandardOverRound(JcPlayTypes.Nspf)
+                    : 0m;
+
                 // 让平出注（2026-11-07，技能10落地）：NSPF 让平是全引擎此前从不出注的最大价值档。
                 // 触发条件（满足其一）：①深盘(主让≥1球整数盘) + 主胜大热(≤1.5)——10.8万场回测
                 // 让平 26.4%、EV 0.92 > 让胜 0.78；②让胜陷阱（让胜被买到极端低水 + 净胜卡1球）。
@@ -1837,16 +1878,16 @@ public static class MilkPickEngine
                     var hcpHot = spfHome is not null && spfHome.Odds <= HcpDrawHotOdds;
                     if (hcpDrawP >= (double)HcpDrawMinProbability && (hcpHot || hotHomeTrap))
                     {
-                        var nspfOver = SnapshotComplete(points, JcPlayTypes.Nspf)
-                            ? StandardOverRound(JcPlayTypes.Nspf)
-                            : 0m;
                         var nd = Option(nspfDraw, r);
                         nd.HandicapDrawSetup = true;
                         nd.DrawSetup = drawSetup;
-                        matchPicks.Add(Blended(nd, (decimal)hcpDrawP, nspfDraw.Odds, nspfOver, nspfDraw.PlayType,
-                            BlendNormalizer(points, JcPlayTypes.Nspf, nspfOver)));
+                        var ndPick = Blended(nd, (decimal)hcpDrawP, nspfDraw.Odds, nspfOver, nspfDraw.PlayType,
+                            BlendNormalizer(points, JcPlayTypes.Nspf, nspfOver));
+                        StampNspfHandicap(ndPick, r.Handicap);
+                        matchPicks.Add(ndPick);
                     }
                 }
+
             }
 
             // 快照缺档时，这一注的概率完全没有掺盘口（见 Blend 的 overRound<=0 分支），
@@ -1859,6 +1900,8 @@ public static class MilkPickEngine
                     JcPlayTypes.Bf => bfOver > 0,
                     JcPlayTypes.Jq => jqOver > 0,
                     JcPlayTypes.Bq => bqOver > 0,
+                    JcPlayTypes.Spf => spfOver > 0,
+                    JcPlayTypes.Nspf => SnapshotComplete(points, JcPlayTypes.Nspf),
                     _ => true
                 };
                 p.WaterRisePct = waterRisePct;
@@ -2569,7 +2612,7 @@ public static class MilkPickEngine
     /// 榜单玩法的固定顺序。2026-11-06 用户定调侧重点：主攻半全场 → 总进球为辅 → 其次比分。
     /// 顺序即优先级，perMatch 逐场跟进按它选「每场一个大奶」，全局榜按它分玩法排序。
     /// </summary>
-    private static readonly string[] PlayOrder = { JcPlayTypes.Bq, JcPlayTypes.Nspf, JcPlayTypes.Jq, JcPlayTypes.Bf };
+    private static readonly string[] PlayOrder = { JcPlayTypes.Bq, JcPlayTypes.Nspf, JcPlayTypes.Jq, JcPlayTypes.Bf, JcPlayTypes.Spf };
 
     /// <summary>
     /// 市场方向占比达到这个数（%）就算「市场说得够明白」，此时与该方向相反的注直接撤（2026-11-05 加）。
@@ -2710,7 +2753,8 @@ public static class MilkPickEngine
         // 名义配额 1（历史值），实际恒为 0 注 —— 引擎无 NSPF 生成器，见上。
         [JcPlayTypes.Nspf] = 1,
         // 2026-11-11 由 2 降 1（只取最热那档）；同日晚因双选回到 2，允许同场两档并出。
-        [JcPlayTypes.Jq] = 2
+        [JcPlayTypes.Jq] = 2,
+        [JcPlayTypes.Spf] = 2
         // 比分不在这张表里（2026-11-16）。能中的比分全部出，不设每日名额。
     };
 
@@ -3024,6 +3068,14 @@ public static class MilkPickEngine
             }
         }
         return HalfDrawModel.Estimate(o3, o1, o0, jq, b31, b01);
+    }
+
+    private static void StampNspfHandicap(MilkPick pick, decimal? handicap)
+    {
+        if (!string.Equals(pick.PlayType, JcPlayTypes.Nspf, StringComparison.Ordinal)) return;
+        pick.DivergenceNote = handicap is decimal h
+            ? $"k={h.ToString(System.Globalization.CultureInfo.InvariantCulture)};k-source=captured-at;evidence=milk-engine"
+            : "k=absent;k-source=absent;evidence=milk-engine";
     }
 
     private static MilkPick Option(JcOddsHistoryPoint pt, MatchRecommendation r, double? probability = null)

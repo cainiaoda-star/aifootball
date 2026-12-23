@@ -15,7 +15,10 @@ public static class MilkPickRowDisplay
             r.CurrentOdds,
             r.ModelProbability,
             r.JcSpfBooked,
-            r.Voided);
+            r.Voided,
+            r.Odds > 1m,
+            r.BaselineEv,
+            r.Ev);
 
     public static MilkPick ToPick(MilkPickRow r) => new()
     {

@@ -14,32 +14,34 @@ public sealed class BoardCuratedDisplayTests
         decimal prob = 10m,
         bool voided = false,
         bool jcSpfBooked = true,
-        string play = JcPlayTypes.Jq) =>
-        new(play, league, oc, board, first, latest, prob, jcSpfBooked, voided);
+        string play = JcPlayTypes.Jq,
+        decimal? baselineEv = 0.82m) =>
+        new(play, league, oc, board, first, latest, prob, jcSpfBooked, voided, true, baselineEv, board * prob / 100m);
 
     [Fact]
-    public void FilterMilk_KeepsOnlyJq_RejectsBfAndBq()
+    public void FilterMilk_AllowsMixedPlays_WhenOnSaleAndConfident()
     {
         var source = new[]
         {
-            Jq(prob: 30),
-            Jq(prob: 20),
-            new MilkCuratedInput(JcPlayTypes.Bf, "\u82f1\u8d85", false, 10, null, null, 50, true, false),
-            new MilkCuratedInput(JcPlayTypes.Bq, "\u82f1\u8d85", false, 8, null, null, 40, true, false),
+            Jq(prob: 30, baselineEv: 0.8m),
+            Jq(prob: 20, baselineEv: 0.75m),
+            new MilkCuratedInput(JcPlayTypes.Bf, "\u82f1\u8d85", false, 10, null, null, 50, true, false, true, 0.9m, 5m),
+            new MilkCuratedInput(JcPlayTypes.Bq, "\u82f1\u8d85", false, 8, null, null, 40, true, false, true, 0.88m, 3.5m),
         };
         var result = BoardCuratedDisplay.FilterMilk(source);
-        Assert.Equal(2, result.Shown.Count);
-        Assert.All(result.Shown, x => Assert.Equal(JcPlayTypes.Jq, x.PlayType));
-        Assert.Equal(2, result.Excluded.Count(e => e.ReasonCode == "play-type"));
+        Assert.Equal(4, result.Shown.Count);
+        Assert.Contains(result.Shown, x => x.PlayType == JcPlayTypes.Bf);
+        Assert.Contains(result.Shown, x => x.PlayType == JcPlayTypes.Bq);
+        Assert.DoesNotContain(result.Excluded, e => e.ReasonCode == "play-type");
     }
 
     [Fact]
-    public void FilterMilk_CapsAtFour_ByModelProbability()
+    public void FilterMilk_CapsAtFour_ByCuratedScore()
     {
-        var source = Enumerable.Range(1, 7).Select(i => Jq(prob: i)).ToList();
+        var source = Enumerable.Range(0, 7).Select(i => Jq(prob: 10m + i, baselineEv: 0.7m + i * 0.02m)).ToList();
         var result = BoardCuratedDisplay.FilterMilk(source);
         Assert.Equal(4, result.Shown.Count);
-        Assert.Equal(new[] { 7m, 6m, 5m, 4m }, result.Shown.Select(s => s.ModelProbability).ToArray());
+        Assert.Equal(new[] { 16m, 15m, 14m, 13m }, result.Shown.Select(s => s.ModelProbability).ToArray());
         Assert.Equal(3, result.Excluded.Count(e => e.ReasonCode == "cap"));
     }
 

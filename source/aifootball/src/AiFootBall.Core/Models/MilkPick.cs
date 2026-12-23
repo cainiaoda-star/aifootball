@@ -120,6 +120,8 @@ public sealed class MilkPick
         JcPlayTypes.Bf => "比分",
         JcPlayTypes.Bq => "半全场",
         JcPlayTypes.Jq => "总进球",
+        JcPlayTypes.Spf => "胜平负",
+        JcPlayTypes.Nspf => "让球胜平负",
         _ => PlayType
     };
 

@@ -201,8 +201,9 @@ public class MilkBandAndScoreTests
         Assert.Equal("jq=0/1/2/3/4/5/6/7+", MilkPickEngine.GoalCandidateRule);
 
         var nspf = picks.Where(p => p.PlayType == JcPlayTypes.Nspf).ToList();
-        Assert.DoesNotContain(nspf, p => p.OptionCode is "3" or "0");
-        Assert.All(nspf, p => Assert.Equal("1", p.OptionCode));
+        Assert.NotEmpty(nspf);
+        Assert.All(nspf, p => Assert.False(string.IsNullOrWhiteSpace(p.DivergenceNote)));
+        Assert.Contains(nspf, p => p.OptionCode is "3" or "0" or "1");
     }
 
     [Fact]
@@ -342,6 +343,8 @@ public class MilkBandAndScoreTests
         Assert.NotEmpty(jq);
         Assert.Contains(("2", 5.0m), jq);
         Assert.All(jq, p => Assert.True(MilkPickEngine.IsGoalCandidate(p.OptionCode)));
-        Assert.DoesNotContain(picks, p => p.PlayType == JcPlayTypes.Nspf && p.OptionCode is "3" or "0");
+        var nspf = picks.Where(p => p.PlayType == JcPlayTypes.Nspf).ToList();
+        if (nspf.Count > 0)
+            Assert.All(nspf, p => Assert.False(string.IsNullOrWhiteSpace(p.DivergenceNote)));
     }
 }

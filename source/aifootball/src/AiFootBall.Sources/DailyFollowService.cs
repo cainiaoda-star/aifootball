@@ -205,7 +205,8 @@ public sealed class DailyFollowService
         var dir = p.MarketDirection switch { '3' => "主胜", '1' => "平局", '0' => "客胜", _ => null };
         var dirNote = dir is null ? "" : $"，市场方向 {dir}";
         var diverge = p.DivergedFromMarket ? "（与市场方向相反）" : "";
-        return $"模型 {p.OptionName} 概率 {p.ModelProbability:0.0}%，赔率 {p.Odds:0.00}{dirNote}{diverge}";
+        var meta = string.IsNullOrWhiteSpace(p.DivergenceNote) ? "" : $" [{p.DivergenceNote}]";
+        return $"模型 {p.OptionName} 概率 {p.ModelProbability:0.0}%，赔率 {p.Odds:0.00}{dirNote}{diverge}{meta}";
     }
 
     /// <summary>判中：比分/半全场/总进球分别对照赛果。</summary>
@@ -217,33 +218,35 @@ public sealed class DailyFollowService
         var half = score.HalfHomeScore is int hh && score.HalfAwayScore is int ha ? $"{hh}:{ha}" : null;
         var goals = h + a;
 
-        var hit = HitOf(r.PlayType, r.OptionCode, h, a, score.HalfHomeScore, score.HalfAwayScore);
+        var note = TicketNoteOf(r.Reason);
+        var hit = HitOf(r.PlayType, r.OptionCode, h, a, score.HalfHomeScore, score.HalfAwayScore, note);
         // 双选第二注（2026-11-11）。没备选时返回 null，与「备选判为未中」区分开。
         bool? altHit = string.IsNullOrWhiteSpace(r.AltPlayType) || string.IsNullOrWhiteSpace(r.AltOptionCode)
             ? null
-            : HitOf(r.AltPlayType!, r.AltOptionCode!, h, a, score.HalfHomeScore, score.HalfAwayScore);
+            : HitOf(r.AltPlayType!, r.AltOptionCode!, h, a, score.HalfHomeScore, score.HalfAwayScore, note);
         return (hit, altHit, scoreText, half, goals);
     }
 
-    /// <summary>单注是否命中。主推与备选共用，避免两处判定口径漂移。</summary>
-    private static bool HitOf(string playType, string optionCode, int h, int a, int? hh, int? ha)
+    /// <summary>单注是否命中。主推与备选共用，与 MilkPickMath / OfficialTicketFace 口径一致。</summary>
+    private static bool HitOf(string playType, string optionCode, int h, int a, int? hh, int? ha, string? ticketNote)
     {
-        var scoreText = $"{h}:{a}";
-        var goals = h + a;
-        return playType switch
+        if (playType == JcPlayTypes.Nspf)
         {
-            JcPlayTypes.Bf => scoreText == optionCode,
-            JcPlayTypes.Bq => HalfFullOf(hh, ha, h, a) == optionCode,
-            JcPlayTypes.Jq => goals >= 7 ? optionCode == "7" : optionCode == goals.ToString(),
-            _ => false
-        };
+            var d = OfficialTicketFace.Settle(playType, optionCode, ticketNote, h, a, hh, ha);
+            return d.Hit == true;
+        }
+        return MilkPickMath.IsHit(playType, optionCode, h, a, hh, ha);
     }
 
-    static string? HalfFullOf(int? hh, int? ha, int h, int a)
+    /// <summary>让球备注嵌在 Reason 方括号内（BuildDaily 时从 DivergenceNote 写入）。</summary>
+    static string? TicketNoteOf(string? reason)
     {
-        if (hh is null || ha is null) return null;
-        char SideOf(int x, int y) => x > y ? '3' : x < y ? '0' : '1';
-        return $"{SideOf(hh.Value, ha.Value)}-{SideOf(h, a)}";
+        if (string.IsNullOrWhiteSpace(reason)) return null;
+        var open = reason.LastIndexOf('[');
+        var close = reason.LastIndexOf(']');
+        if (open < 0 || close <= open) return null;
+        var inner = reason[(open + 1)..close];
+        return inner.Contains("k=", StringComparison.Ordinal) ? inner : null;
     }
 
     /// <summary>赛后复盘文字：命中理由 / 错误原因。</summary>
