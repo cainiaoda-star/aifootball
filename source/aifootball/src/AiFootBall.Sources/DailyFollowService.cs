@@ -104,7 +104,8 @@ public sealed class DailyFollowService
                 AltOptionName = alt?.OptionName,
                 AltOdds = alt?.Odds,
                 AltModelProbability = alt?.ModelProbability,
-                AltEv = alt?.Ev
+                AltEv = alt?.Ev,
+                AltReason = alt is null ? null : ReasonOf(alt)
             });
         }
 
@@ -140,7 +141,14 @@ public sealed class DailyFollowService
 
             var (hit, altHit, actualScore, halfScore, goals) = Judge(r, score);
             if (hit is null)
-                continue; // 让球缺 k 等：与主榜一致，不记未中、不写 SettledAt
+                continue; // 主推让球缺 k：与主榜一致，不记未中、不写 SettledAt
+            if (AltNspfUndecided(r, altHit))
+            {
+                await _follow.SettlePrimaryPendingAltAsync(
+                    r.MatchId, actualScore, halfScore, goals, hit.Value, ct);
+                settled++;
+                continue;
+            }
             var review = ReviewOf(r, hit.Value, score);
             await _follow.SettleAsync(r.MatchId, actualScore, halfScore, goals, hit.Value, altHit, review, ct);
             settled++;
@@ -211,8 +219,9 @@ public sealed class DailyFollowService
         return $"模型 {p.OptionName} 概率 {p.ModelProbability:0.0}%，赔率 {p.Odds:0.00}{dirNote}{diverge}{meta}";
     }
 
-    /// <summary>判中：比分/半全场/总进球分别对照赛果。</summary>
-    static (bool? Hit, bool? AltHit, string Score, string? Half, int? Goals) Judge(DailyFollowRow r, ReviewScore score)
+    /// <summary>判中：比分/半全场/总进球分别对照赛果。供单测调用。</summary>
+    internal static (bool? Hit, bool? AltHit, string Score, string? Half, int? Goals) Judge(
+        DailyFollowRow r, ReviewScore score)
     {
         var h = score.HomeScore!.Value;
         var a = score.AwayScore!.Value;
@@ -220,14 +229,22 @@ public sealed class DailyFollowService
         var half = score.HalfHomeScore is int hh && score.HalfAwayScore is int ha ? $"{hh}:{ha}" : null;
         var goals = h + a;
 
-        var note = TicketNoteOf(r.Reason);
-        var hit = HitOf(r.PlayType, r.OptionCode, h, a, score.HalfHomeScore, score.HalfAwayScore, note);
+        var mainNote = TicketNoteOf(r.Reason);
+        var altNote = TicketNoteOf(r.AltReason);
+        var hit = HitOf(r.PlayType, r.OptionCode, h, a, score.HalfHomeScore, score.HalfAwayScore, mainNote);
         // 双选第二注（2026-11-11）。没备选时返回 null，与「备选判为未中」区分开。
         bool? altHit = string.IsNullOrWhiteSpace(r.AltPlayType) || string.IsNullOrWhiteSpace(r.AltOptionCode)
             ? null
-            : HitOf(r.AltPlayType!, r.AltOptionCode!, h, a, score.HalfHomeScore, score.HalfAwayScore, note);
+            : HitOf(r.AltPlayType!, r.AltOptionCode!, h, a, score.HalfHomeScore, score.HalfAwayScore, altNote);
         return (hit, altHit, scoreText, half, goals);
     }
+
+    /// <summary>有备选让球注且仍缺 k，不能终审该行。</summary>
+    internal static bool AltNspfUndecided(DailyFollowRow r, bool? altHit)
+        => !string.IsNullOrWhiteSpace(r.AltPlayType)
+           && !string.IsNullOrWhiteSpace(r.AltOptionCode)
+           && string.Equals(r.AltPlayType, JcPlayTypes.Nspf, StringComparison.OrdinalIgnoreCase)
+           && altHit is null;
 
     /// <summary>单注是否命中。主推与备选共用，与 MilkPickMath / OfficialTicketFace 口径一致。</summary>
     private static bool? HitOf(string playType, string optionCode, int h, int a, int? hh, int? ha, string? ticketNote)

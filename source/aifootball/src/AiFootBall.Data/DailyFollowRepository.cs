@@ -40,7 +40,9 @@ public sealed class DailyFollowRepository
                   AltOdds decimal(8,3) NULL,
                   AltModelProbability decimal(6,2) NULL,
                   AltEv decimal(8,3) NULL,
-                  AltHit bit NULL;",
+                  AltHit bit NULL;
+              IF COL_LENGTH('dbo.FbDailyFollow','AltReason') IS NULL
+                  ALTER TABLE dbo.FbDailyFollow ADD AltReason nvarchar(512) NULL;",
             cancellationToken: ct));
     }
 
@@ -100,7 +102,7 @@ public sealed class DailyFollowRepository
                         PlayType=@PlayType, OptionCode=@OptionCode, OptionName=@OptionName,
                         Odds=@Odds, ModelProbability=@ModelProbability, Ev=@Ev, Reason=@Reason,
                         AltPlayType=@AltPlayType, AltOptionCode=@AltOptionCode, AltOptionName=@AltOptionName,
-                        AltOdds=@AltOdds, AltModelProbability=@AltModelProbability, AltEv=@AltEv,
+                        AltOdds=@AltOdds, AltModelProbability=@AltModelProbability, AltEv=@AltEv, AltReason=@AltReason,
                         LastCapturedAt=@LastCapturedAt,
                         OddsLastHome=@OddsLastHome, OddsLastDraw=@OddsLastDraw, OddsLastAway=@OddsLastAway,
                         ExRatioLast=@ExRatioLast, MajorChange=@MajorChange, UpdatedAt=SYSUTCDATETIME()
@@ -119,13 +121,13 @@ public sealed class DailyFollowRepository
                          FirstCapturedAt, LastCapturedAt,
                          OddsOpenHome, OddsOpenDraw, OddsOpenAway, OddsLastHome, OddsLastDraw, OddsLastAway,
                          ExRatioOpen, ExRatioLast, MajorChange,
-                         AltPlayType, AltOptionCode, AltOptionName, AltOdds, AltModelProbability, AltEv)
+                         AltPlayType, AltOptionCode, AltOptionName, AltOdds, AltModelProbability, AltEv, AltReason)
                       VALUES (@FollowDate, @MatchId, @MatchNo, @LeagueName, @HomeTeam, @AwayTeam, @MatchTime,
                               @PlayType, @OptionCode, @OptionName, @Odds, @ModelProbability, @Ev, @Reason,
                               @FirstCapturedAt, @LastCapturedAt,
                               @OddsOpenHome, @OddsOpenDraw, @OddsOpenAway, @OddsLastHome, @OddsLastDraw, @OddsLastAway,
                               @ExRatioOpen, @ExRatioLast, @MajorChange,
-                              @AltPlayType, @AltOptionCode, @AltOptionName, @AltOdds, @AltModelProbability, @AltEv)",
+                              @AltPlayType, @AltOptionCode, @AltOptionName, @AltOdds, @AltModelProbability, @AltEv, @AltReason)",
                     r, tx, cancellationToken: ct));
                 continue;
             }
@@ -135,7 +137,7 @@ public sealed class DailyFollowRepository
                 @"UPDATE dbo.FbDailyFollow SET
                     Odds=@Odds, ModelProbability=@ModelProbability, Ev=@Ev, Reason=@Reason,
                     AltPlayType=@AltPlayType, AltOptionCode=@AltOptionCode, AltOptionName=@AltOptionName,
-                    AltOdds=@AltOdds, AltModelProbability=@AltModelProbability, AltEv=@AltEv,
+                    AltOdds=@AltOdds, AltModelProbability=@AltModelProbability, AltEv=@AltEv, AltReason=@AltReason,
                     LastCapturedAt=@LastCapturedAt,
                     OddsLastHome=@OddsLastHome, OddsLastDraw=@OddsLastDraw, OddsLastAway=@OddsLastAway,
                     ExRatioLast=@ExRatioLast, MajorChange=@MajorChange, UpdatedAt=SYSUTCDATETIME()
@@ -158,7 +160,7 @@ public sealed class DailyFollowRepository
                      FirstCapturedAt, LastCapturedAt,
                      OddsOpenHome, OddsOpenDraw, OddsOpenAway, OddsLastHome, OddsLastDraw, OddsLastAway,
                      ExRatioOpen, ExRatioLast, MajorChange,
-                     AltPlayType, AltOptionCode, AltOptionName, AltOdds, AltModelProbability, AltEv,
+                     AltPlayType, AltOptionCode, AltOptionName, AltOdds, AltModelProbability, AltEv, AltReason,
                      ActualScore, ActualHalfScore, ActualGoals, Hit, AltHit, SettledAt, ReviewText, ReviewedAt
               FROM dbo.FbDailyFollow
               WHERE FollowDate=@d
@@ -180,6 +182,25 @@ public sealed class DailyFollowRepository
                   UpdatedAt=SYSUTCDATETIME()
               WHERE MatchId=@matchId AND SettledAt IS NULL",
             new { matchId, actualScore, actualHalfScore, actualGoals, hit, altHit, reviewText },
+            cancellationToken: ct));
+    }
+
+    /// <summary>
+    /// 主推已可判定、备选让球仍缺 k：写赛果与主推 Hit，备选 AltHit 保持 NULL，不写 SettledAt，
+    /// 以便后续补全 AltReason 后再次走 <see cref="SettleAsync"/>。
+    /// </summary>
+    public async Task<int> SettlePrimaryPendingAltAsync(
+        long matchId, string? actualScore, string? actualHalfScore, int? actualGoals,
+        bool hit, CancellationToken ct = default)
+    {
+        await using var conn = await _factory.OpenAsync(ct);
+        return await conn.ExecuteAsync(new CommandDefinition(
+            @"UPDATE dbo.FbDailyFollow
+              SET ActualScore=@actualScore, ActualHalfScore=@actualHalfScore, ActualGoals=@actualGoals,
+                  Hit=@hit, AltHit=NULL, SettledAt=NULL,
+                  UpdatedAt=SYSUTCDATETIME()
+              WHERE MatchId=@matchId AND SettledAt IS NULL",
+            new { matchId, actualScore, actualHalfScore, actualGoals, hit },
             cancellationToken: ct));
     }
 
@@ -279,6 +300,8 @@ public sealed class DailyFollowRow
     public decimal? AltOdds { get; set; }
     public decimal? AltModelProbability { get; set; }
     public decimal? AltEv { get; set; }
+    /// <summary>备选自己的理由（含备选 DivergenceNote 的 k=），与主推 Reason 分开。</summary>
+    public string? AltReason { get; set; }
     public bool? AltHit { get; set; }
 
     public string? ActualScore { get; set; }

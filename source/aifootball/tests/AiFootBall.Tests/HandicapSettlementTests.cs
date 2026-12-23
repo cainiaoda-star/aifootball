@@ -1,4 +1,5 @@
 using AiFootBall.Core.Models;
+using AiFootBall.Data;
 using AiFootBall.Sources;
 using Xunit;
 
@@ -103,9 +104,84 @@ public sealed class HandicapSettlementTests
     [Fact]
     public void DailyFollow_NspfMissingK_IsNullHit_NotFalse()
     {
-        var d = OfficialTicketFace.Settle(JcPlayTypes.Nspf, "3", null, 2, 0, null, null);
-        Assert.Null(d.Hit);
-        Assert.NotEqual(false, d.Hit);
+        var row = new DailyFollowRow
+        {
+            PlayType = JcPlayTypes.Nspf,
+            OptionCode = "3",
+            Reason = "\u6a21\u578b \u8ba9\u80dc \u6982\u7387 55.0%\uff0c\u8d54\u7387 2.00"
+        };
+        var score = new ReviewScore { HomeScore = 2, AwayScore = 0 };
+        var (hit, altHit, _, _, _) = DailyFollowService.Judge(row, score);
+        Assert.Null(hit);
+        Assert.Null(altHit);
+        Assert.True(DailyFollowService.AltNspfUndecided(row, altHit) is false);
+    }
+
+    [Fact]
+    public void DailyFollow_Judge_AltNspfUsesOwnK_NotMainReason()
+    {
+        var row = new DailyFollowRow
+        {
+            PlayType = JcPlayTypes.Jq,
+            OptionCode = "2",
+            Reason = "\u6a21\u578b \u603b\u8fdb\u7403 2\u7403 \u6982\u7387 20.0%\uff0c\u8d54\u7387 4.20",
+            AltPlayType = JcPlayTypes.Nspf,
+            AltOptionCode = "3",
+            AltReason = "\u6a21\u578b \u8ba9\u80dc \u6982\u7387 55.0%\uff0c\u8d54\u7387 2.00 [k=-1;k-source=captured-at;evidence=milk-engine]"
+        };
+        var score = new ReviewScore { HomeScore = 2, AwayScore = 0 };
+        var (hit, altHit, _, _, _) = DailyFollowService.Judge(row, score);
+        Assert.True(hit);
+        Assert.True(altHit);
+    }
+
+    [Fact]
+    public void DailyFollow_Judge_AltNspfMissingK_StayUndecided()
+    {
+        var row = new DailyFollowRow
+        {
+            PlayType = JcPlayTypes.Jq,
+            OptionCode = "3",
+            Reason = "\u6a21\u578b \u603b\u8fdb\u7403 3\u7403 \u6982\u7387 23.0%\uff0c\u8d54\u7387 3.40",
+            AltPlayType = JcPlayTypes.Nspf,
+            AltOptionCode = "3",
+            AltReason = "\u6a21\u578b \u8ba9\u80dc \u6982\u7387 55.0%\uff0c\u8d54\u7387 2.00"
+        };
+        var score = new ReviewScore { HomeScore = 2, AwayScore = 1 };
+        var (hit, altHit, _, _, _) = DailyFollowService.Judge(row, score);
+        Assert.True(hit);
+        Assert.Null(altHit);
+        Assert.True(DailyFollowService.AltNspfUndecided(row, altHit));
+    }
+
+    [Fact]
+    public void DailyFollow_Judge_BothNspf_EachUsesOwnK()
+    {
+        var row = new DailyFollowRow
+        {
+            PlayType = JcPlayTypes.Nspf,
+            OptionCode = "1",
+            Reason = "\u4e3b [k=-1;k-source=captured-at;evidence=milk-engine]",
+            AltPlayType = JcPlayTypes.Nspf,
+            AltOptionCode = "0",
+            AltReason = "\u5907 [k=+1;k-source=captured-at;evidence=milk-engine]"
+        };
+        // 2:1 让平 k=-1 命中；让负 k=+1 不命中
+        var score = new ReviewScore { HomeScore = 2, AwayScore = 1 };
+        var (hit, altHit, _, _, _) = DailyFollowService.Judge(row, score);
+        Assert.True(hit);
+        Assert.False(altHit);
+    }
+
+    [Fact]
+    public void PaperTradeRepository_FreezeAndSettle_ReadsHandicapFromNoteOnly()
+    {
+        var repoPath = @"D:\Setup\AiFootball_迁移包_20261104\WB_AiFootball_代码迁移_261104\source\aifootball\src\AiFootBall.Data\PaperTradeRepository.cs";
+        Assert.True(File.Exists(repoPath), repoPath);
+        var sql = File.ReadAllText(repoPath);
+        Assert.Contains("NspfHandicapFromNote(r.DivergenceNote)", sql, StringComparison.Ordinal);
+        Assert.Contains("t.Handicap AS Handicap", sql, StringComparison.Ordinal);
+        Assert.DoesNotContain("COALESCE(t.Handicap, m.Handicap)", sql, StringComparison.Ordinal);
     }
 
     [Fact]
