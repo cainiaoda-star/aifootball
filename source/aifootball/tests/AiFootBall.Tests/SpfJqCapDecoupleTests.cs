@@ -9,6 +9,7 @@ public sealed class SpfJqCapDecoupleTests
     private static MilkPick JqPick(long id, decimal prob, bool jcSpfBooked, bool spfWaiverObservatory = false, string code = "3") => new()
     {
         MatchId = id,
+        LeagueName = "英超",
         PlayType = JcPlayTypes.Jq,
         OptionCode = code,
         OptionName = code,
