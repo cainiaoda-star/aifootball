@@ -1954,10 +1954,7 @@ static async Task<(List<MilkPick> Picks, object? Display, object? Excluded)> Res
     CancellationToken ct)
 {
     if (!DisplayModeIsCurated(request, defaultCurated: true))
-    {
-        var scopePicks = RecommendationLeagueScope.WhereInRecommendationScope(build.Picks, p => p.LeagueName).ToList();
-        return (Picks: scopePicks, Display: null, Excluded: (object?)null);
-    }
+        return (Picks: build.Picks.ToList(), Display: null, Excluded: (object?)null);
 
     var status = await repo.GetBoardStatusAsync(DateTime.Today, ct);
     var rows = await repo.GetDayAsync(DateTime.Today, ct);
