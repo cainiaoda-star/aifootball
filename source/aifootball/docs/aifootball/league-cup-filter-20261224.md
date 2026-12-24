@@ -140,8 +140,8 @@ dotnet test tests/AiFootBall.Tests/AiFootBall.Tests.csproj -c Release --filter "
 
 | 结果 | 数量 |
 |---|---:|
-| 通过 | **1690** |
-| 失败 | **4** |
+| 通过 | **1691** |
+| 失败 | **3** |
 | 总计 | **1694** |
 
 失败仍为环境/历史用例（非本次范围逻辑回归）：
@@ -149,7 +149,8 @@ dotnet test tests/AiFootBall.Tests/AiFootBall.Tests.csproj -c Release --filter "
 1. `JcOddsIndexStartupTests.Startup_List_Has_No_Return_Then_Later_Batch`
 2. `MilkPickTests.Goals_OddsAndProbabilityFloors_BothApply`
 3. `JingcaiOfficialPathTests.Selector_keeps_the_first_tie_and_skips_non_positive_ev`
-4. （另 1 条与 FitTrace 排除后计数一致；相对首版 1691 总数 +3 为新增 `RecommendationLeagueScopeTests` 等）
+
+说明：`SpfJqCapDecoupleTests` 已为测试桩补 `LeagueName=英超`（commit `f56e154`，仅单测，DLL 与 ZIP 不变）。【已确认】
 
 ### 单测断言摘要
 
