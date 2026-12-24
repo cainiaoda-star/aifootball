@@ -6,80 +6,94 @@ namespace AiFootBall.Tests;
 public sealed class RecommendationLeagueScopeTests
 {
     [Theory]
-    [InlineData("\u82f1\u8d85")]
-    [InlineData("\u82f1\u51a0")]
-    [InlineData("\u5fb7\u7532")]
-    [InlineData("\u5fb7\u4e59")]
-    [InlineData("\u6cd5\u7532")]
-    [InlineData("\u6cd5\u4e59")]
-    [InlineData("\u610f\u7532")]
-    [InlineData("\u610f\u4e59")]
-    [InlineData("\u897f\u7532")]
-    [InlineData("\u897f\u4e59")]
-    [InlineData("\u8377\u7532")]
-    [InlineData("\u8377\u4e59")]
-    [InlineData("\u745e\u5178\u8d85")]
-    [InlineData("\u5df4\u7532")]
-    [InlineData("\u632a\u8d85")]
-    [InlineData("\u8461\u8d85")]
-    [InlineData("\u6bd4\u7532")]
-    [InlineData("\u82cf\u8d85")]
-    [InlineData("\u4e39\u8d85")]
-    [InlineData("\u745e\u58eb\u8d85")]
-    [InlineData("\u5965\u7532")]
+    [InlineData("英超")]
+    [InlineData("英冠")]
+    [InlineData("德甲")]
+    [InlineData("德乙")]
+    [InlineData("法甲")]
+    [InlineData("法乙")]
+    [InlineData("意甲")]
+    [InlineData("意乙")]
+    [InlineData("西甲")]
+    [InlineData("西乙")]
+    [InlineData("荷甲")]
+    [InlineData("荷乙")]
+    [InlineData("瑞典超")]
+    [InlineData("巴甲")]
+    [InlineData("挪超")]
+    [InlineData("葡超")]
+    [InlineData("比甲")]
+    [InlineData("苏超")]
+    [InlineData("丹超")]
+    [InlineData("瑞士超")]
+    [InlineData("奥甲")]
     public void Allowed_TwentyOneLeagues(string name)
         => Assert.True(RecommendationLeagueScope.IsAllowed(name));
 
     [Theory]
-    [InlineData("\u5df4\u897f\u7532")]
-    [InlineData("\u5df4\u7532")]
-    [InlineData("\u745e\u8d85")]
-    [InlineData("\u745e\u5178\u8d85")]
+    [InlineData("巴西甲")]
+    [InlineData("巴甲")]
+    [InlineData("瑞超")]
+    [InlineData("瑞典超")]
     public void Allowed_LeagueAliases(string name)
         => Assert.True(RecommendationLeagueScope.IsAllowed(name));
 
     [Theory]
-    [InlineData("\u82f1\u8054\u676f")]
-    [InlineData("\u82f1\u8db3\u603b\u676f")]
-    [InlineData("\u793e\u533a\u76fe")]
-    [InlineData("\u5fb7\u56fd\u676f")]
-    [InlineData("\u5fb7\u8d85\u676f")]
-    [InlineData("\u6cd5\u56fd\u676f")]
-    [InlineData("\u6cd5\u8d85\u676f")]
-    [InlineData("\u897f\u73ed\u7259\u676f")]
-    [InlineData("\u897f\u8d85\u676f")]
-    [InlineData("\u610f\u676f")]
-    [InlineData("\u610f\u8d85\u676f")]
-    [InlineData("\u82f1\u8054\u8d5b\u676f")]
-    [InlineData("\u56fd\u738b\u676f")]
-    [InlineData("\u610f\u5927\u5229\u676f")]
+    [InlineData("英联杯")]
+    [InlineData("英足总杯")]
+    [InlineData("社区盾")]
+    [InlineData("德国杯")]
+    [InlineData("德超杯")]
+    [InlineData("法国杯")]
+    [InlineData("法超杯")]
+    [InlineData("西班牙杯")]
+    [InlineData("西超杯")]
+    [InlineData("意杯")]
+    [InlineData("意超杯")]
+    [InlineData("英联赛杯")]
+    [InlineData("国王杯")]
+    [InlineData("意大利杯")]
     public void Allowed_BigFiveCups(string name)
         => Assert.True(RecommendationLeagueScope.IsAllowed(name));
 
     [Theory]
-    [InlineData("\u5e0c\u814a\u8d85")]
-    [InlineData("\u5e0c\u814a\u676f")]
-    [InlineData("\u82cf\u51a0")]
-    [InlineData("\u65e5\u804c")]
-    [InlineData("\u97e9\u804c")]
-    [InlineData("\u6fb3\u8d85")]
-    [InlineData("\u82f1\u7532")]
-    [InlineData("\u8461\u7532")]
-    [InlineData("\u745e\u58eb\u7532")]
-    [InlineData("\u82cf\u8054\u8d5b\u676f")]
-    [InlineData("\u82cf\u8db3\u603b\u676f")]
-    [InlineData("\u82f1\u6311\u676f")]
-    [InlineData("\u82f1\u5973\u676f")]
-    [InlineData("\u571f\u676f")]
-    [InlineData("\u65e5\u5929\u7687\u676f")]
+    [InlineData("希腊超")]
+    [InlineData("希腊杯")]
+    [InlineData("苏冠")]
+    [InlineData("日职")]
+    [InlineData("韩职")]
+    [InlineData("澳超")]
+    [InlineData("英甲")]
+    [InlineData("葡甲")]
+    [InlineData("瑞士甲")]
+    [InlineData("苏联赛杯")]
+    [InlineData("苏足总杯")]
+    [InlineData("英挑杯")]
+    [InlineData("英女杯")]
+    [InlineData("土杯")]
+    [InlineData("日天皇杯")]
     public void Blocked_OutOfScope(string name)
         => Assert.False(RecommendationLeagueScope.IsAllowed(name));
 
     [Fact]
     public void SuChaoAllowed_SuGuanBlocked()
     {
-        Assert.True(RecommendationLeagueScope.IsAllowed("\u82cf\u8d85"));
-        Assert.False(RecommendationLeagueScope.IsAllowed("\u82cf\u51a0"));
+        Assert.True(RecommendationLeagueScope.IsAllowed("苏超"));
+        Assert.False(RecommendationLeagueScope.IsAllowed("苏冠"));
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("")]
+    [InlineData("   ")]
+    public void Blocked_EmptyLeagueNameForRecommendation(string? league)
+    {
+        Assert.False(RecommendationLeagueScope.IsAllowed(league));
+        Assert.True(RecommendationLeagueScope.IsBlockedForRecommendation(league));
+        var input = new MilkCuratedInput(JcPlayTypes.Jq, league, false, 4m, null, null, 60m);
+        var result = BoardCuratedDisplay.FilterMilk(new[] { input });
+        Assert.Empty(result.Shown);
+        Assert.Contains(result.Excluded, e => e.ReasonCode == "league");
     }
 
     [Fact]
@@ -87,8 +101,8 @@ public sealed class RecommendationLeagueScopeTests
     {
         var source = new[]
         {
-            new MilkCuratedInput(JcPlayTypes.Jq, "\u8377\u4e59", false, 4m, null, null, 60m),
-            new MilkCuratedInput(JcPlayTypes.Jq, "\u610f\u4e59", false, 4m, null, null, 60m),
+            new MilkCuratedInput(JcPlayTypes.Jq, "荷乙", false, 4m, null, null, 60m),
+            new MilkCuratedInput(JcPlayTypes.Jq, "意乙", false, 4m, null, null, 60m),
         };
         var result = BoardCuratedDisplay.FilterMilk(source);
         Assert.Equal(2, result.Shown.Count);
@@ -101,7 +115,7 @@ public sealed class RecommendationLeagueScopeTests
         var pick = new BdSpfPick
         {
             MatchNo = "1",
-            LeagueName = "\u8377\u4e59",
+            LeagueName = "荷乙",
             Handicap = 0m,
             HandicapModelProb = 40m,
             HandicapMarketProb = 38m,

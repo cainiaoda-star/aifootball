@@ -1044,6 +1044,7 @@ app.MapGet("/api/daily-follow", async (DailyFollowRepository repo, string? date,
 {
     var d = DateTime.TryParse(date, out var dv) ? dv.Date : DateTime.Today;
     var rows = await repo.GetDayAsync(d, ct);
+    rows = rows.Where(r => !RecommendationLeagueScope.IsBlockedForRecommendation(r.LeagueName)).ToList();
     var skill = await repo.GetSkillAsync(d, ct);
     var changes = await repo.GetChangesAsync(d, ct);
     var settled = rows.Where(r => r.SettledAt is not null).ToList();
@@ -1876,7 +1877,8 @@ app.MapGet("/api/recommend/{board}", async (string board, RecommendationService 
     var recs = await svc.RecommendAsync(board, null, ct);
     var build = await svc.RecommendMilkWithGateAsync(recs, ct);
     var milkView = await ResolveMilkPicksForDisplayAsync(request, milkRepo, build, ct);
-    var ticket = MilkPickEngine.BuildTicket(build.Picks, DateTime.Today);
+    var ticketPicks = RecommendationLeagueScope.WhereInRecommendationScope(build.Picks, p => p.LeagueName).ToList();
+    var ticket = MilkPickEngine.BuildTicket(ticketPicks, DateTime.Today);
 
     return Results.Ok(new
     {
@@ -1902,7 +1904,8 @@ app.MapGet("/api/recommend", async (RecommendationService svc, MilkPickRepositor
     var recs = await svc.RecommendAsync(Boards.Jc, null, ct);
     var build = await svc.RecommendMilkWithGateAsync(recs, ct);
     var milkView = await ResolveMilkPicksForDisplayAsync(request, milkRepo, build, ct);
-    var ticket = MilkPickEngine.BuildTicket(build.Picks, DateTime.Today);
+    var ticketPicks = RecommendationLeagueScope.WhereInRecommendationScope(build.Picks, p => p.LeagueName).ToList();
+    var ticket = MilkPickEngine.BuildTicket(ticketPicks, DateTime.Today);
 
     return Results.Ok(new
     {
@@ -1951,7 +1954,10 @@ static async Task<(List<MilkPick> Picks, object? Display, object? Excluded)> Res
     CancellationToken ct)
 {
     if (!DisplayModeIsCurated(request, defaultCurated: true))
-        return (Picks: build.Picks.ToList(), Display: null, Excluded: (object?)null);
+    {
+        var scopePicks = RecommendationLeagueScope.WhereInRecommendationScope(build.Picks, p => p.LeagueName).ToList();
+        return (Picks: scopePicks, Display: null, Excluded: (object?)null);
+    }
 
     var status = await repo.GetBoardStatusAsync(DateTime.Today, ct);
     var rows = await repo.GetDayAsync(DateTime.Today, ct);
@@ -2299,6 +2305,7 @@ app.MapGet("/api/milk/picks", async (MilkPickRepository repo, HttpRequest reques
     // 撤注行两种情形都保留（见上一条注释）。
     if (!explicitDate)
         list = list.Where(r => r.SettledAt is null || r.Voided).ToList();
+    list = list.Where(r => !RecommendationLeagueScope.IsBlockedForRecommendation(r.LeagueName)).ToList();
     // 玩法级 EV 天花板（2026-11-08 加）：不是 DB 列，按 PlayType 现算。
     // 前端拿它判「模型高估」并与 ev 并排展示，页面不再自己拍一个倍数。
     foreach (var r in list) r.EvCap = MilkPickEngine.EvCapFor(r.PlayType);
@@ -2352,6 +2359,7 @@ app.MapGet("/api/milk/voided", async (MilkPickRepository repo, string? date, Can
 {
     var d = DateTime.TryParse(date, out var dv) ? dv.Date : DateTime.Today;
     var rows = await repo.GetVoidedAsync(d, ct);
+    rows = rows.Where(r => !RecommendationLeagueScope.IsBlockedForRecommendation(r.LeagueName)).ToList();
     return Results.Ok(rows.Select(r => new
     {
         kind = r.Kind,
@@ -2584,6 +2592,8 @@ app.MapGet("/api/bd/spf-picks", async (BdSpfPickRepository repo, HttpRequest req
     var d = DateTime.TryParse(date, out var dv) ? dv.Date : DateTime.Today;
     // 兜底：无数据时也返回空结构而非 null（null 会被序列化成空响应体，前端 response.json() 会报错）。
     var day = await repo.GetDayAsync(d, ct) ?? new BdSpfPickDay { Day = d };
+    day.Steady = RecommendationLeagueScope.WhereInRecommendationScope(day.Steady, p => p.LeagueName).ToList();
+    day.Reverse = RecommendationLeagueScope.WhereInRecommendationScope(day.Reverse, p => p.LeagueName).ToList();
     if (!DisplayModeIsCurated(request, defaultCurated: true))
         return Results.Ok(day);
 
@@ -2639,7 +2649,9 @@ app.MapGet("/api/bd/spf-record", async (BdSpfPickRepository repo, int? days, Can
 app.MapGet("/api/steady/picks", async (SteadyPickRepository repo, string? date, CancellationToken ct) =>
 {
     var day = DateTime.TryParse(date, out var d) ? d.Date : DateTime.Today;
-    return Results.Ok(await repo.GetDayAsync(day, ct));
+    var dayDto = await repo.GetDayAsync(day, ct);
+    dayDto.Picks = RecommendationLeagueScope.WhereInRecommendationScope(dayDto.Picks, p => p.LeagueName).ToList();
+    return Results.Ok(dayDto);
 });
 
 // 稳胆战绩（近 N 天逐注 + 汇总）。分母只算已结算注数，回报 = 命中赔率合计 ÷ 注数。
@@ -2655,9 +2667,10 @@ app.MapGet("/api/steady/record", async (SteadyPickRepository repo, int? days, Ca
 app.MapPost("/api/steady/preview", async (RecommendationService svc, CancellationToken ct) =>
 {
     var built = await svc.BuildSteadyAsync(null, ct);
+    var picks = RecommendationLeagueScope.WhereInRecommendationScope(built.Picks, p => p.LeagueName).ToList();
     return Results.Ok(new
     {
-        picks = built.Picks,
+        picks,
         candidates = built.Candidates,
         excluded = built.Excluded,
         overOdds = built.OverOdds,
@@ -2715,7 +2728,7 @@ app.MapGet("/api/milk/gate/backtest", async (
         blocked = build.BlockedPicks,
         archived,
         gates = build.Gates,
-        board = build.Picks.Select(ToMilkItem)
+        board = RecommendationLeagueScope.WhereInRecommendationScope(build.Picks, p => p.LeagueName).Select(ToMilkItem)
     });
 });
 

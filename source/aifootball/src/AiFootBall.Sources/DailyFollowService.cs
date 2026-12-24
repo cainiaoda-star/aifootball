@@ -44,6 +44,7 @@ public sealed class DailyFollowService
         // 而「逐场跟进」的产品形态本来就是一场一张卡，卡片里并排列出主推/备选更直观。
         var byMatch = build.Picks
             .Where(p => p.MatchId is > 0)
+            .Where(p => !RecommendationLeagueScope.IsBlockedForRecommendation(p.LeagueName))
             .GroupBy(p => p.MatchId!.Value)
             .ToList();
         if (byMatch.Count == 0)

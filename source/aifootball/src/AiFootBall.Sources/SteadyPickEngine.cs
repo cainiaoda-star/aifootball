@@ -47,6 +47,13 @@ public static class SteadyPickEngine
             var label = $"{r.MatchNo} {r.HomeTeam}vs{r.AwayTeam}";
 
             // 1) 名单。稳胆仍跳过。竞彩大奶从 2026-11-16 起不在入漏斗前读这两份名单。
+            if (RecommendationLeagueScope.IsBlockedForRecommendation(r.LeagueName))
+            {
+                result.Excluded++;
+                if (result.Skipped.Count < 30)
+                    result.Skipped.Add($"{label}：{r.LeagueName} 不在推荐联赛/杯赛范围");
+                continue;
+            }
             if (NoPickLeagues.IsExcluded(r.LeagueName) || NoParlayLeagues.IsExcluded(r.LeagueName))
             {
                 result.Excluded++;
