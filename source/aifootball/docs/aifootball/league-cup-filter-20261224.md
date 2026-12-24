@@ -11,25 +11,37 @@
 | 分支 | `cursor/spf-waiver-scheme-a-7008` |
 | 基线 / 生产 DLL | `1a6c4514161504862bbc5be9f77f6e7e01db7643` |
 | 代码 commit（ZIP 以此为准） | **`e2cea2ebd62ba8919db6411c7133e9faa2e8d422`**（父：`6a8db960ca67686f6d138dbe322cee76bb972418` → `1a6c451`） |
-| 文档-only commit（不含于 ZIP） | `7b2436d43de768d4cc444eb03a54711ac2c479a6`（首版报告） |
+| 分支 HEAD | `6b986dd`（`display=all` 候选视图恢复，**不在 e2cea2e ZIP 内**） |
+| 文档 commit | `7b2436d`（首版报告）等；**均不含于 ZIP** |
 
 **未部署、未推送。** 生产运行仍为 **`1a6c451`**。生产库未做 DELETE/UPDATE/TRUNCATE，未改表结构。【已确认】
 
 ### 中文源文件核验
 
-`git show e2cea2e` 中 `RecommendationLeagueScope.cs` 与 `RecommendationLeagueScopeTests.cs` 含字面量 **`英超`** 等中文；**无** C# 源码中的字面量 `\uXXXX` 转义序列。【已确认】工作区文件首字节：`RecommendationLeagueScope.cs` → `6E`（`namespace`）；测试文件 → `75`（`using`），均为 UTF-8 无 BOM。【已确认】
+`git show e2cea2e:source/aifootball/src/AiFootBall.Core/Models/RecommendationLeagueScope.cs` 含字面量 **`英超`** 等中文；**无** 字面量 `\uXXXX`。【已确认】（monorepo 根相对路径。）
 
 ## 二、冻结候选包
 
 | 项 | 值 |
 |---|---|
 | ZIP | `D:\Setup\AiFootball_迁移包_20261104\WB_AiFootball_代码迁移_261104\release-candidates\aifootball-candidate-20261224-e2cea2e-league-cup-filter.zip` |
-| SHA256 | `6B6A5B8A66238E008CD22B8BCD53592E831497DA1046667E3DB21B8406FCEEED` |
+| SHA256 | **`4C6A0DAF7AF51D78B9C0BAFBB052BFEF30BE32E153AE9081CA0CB0DC303E01A2`** |
+| 解压目录（绝对路径） | `D:\Setup\AiFootball_迁移包_20261104\WB_AiFootball_代码迁移_261104\release-candidates\aifootball-candidate-20261224-e2cea2e-league-cup-filter` |
 | `version/COMMIT.txt` | `e2cea2ebd62ba8919db6411c7133e9faa2e8d422` |
+| `version/BUILD.txt` | `league-cup-filter-handover 2026-12-24 parent=6a8db96` |
 
-四核心 DLL `ProductVersion`：`1.0.0+e2cea2ebd62ba8919db6411c7133e9faa2e8d422`。【已确认】
+**已按 6a8db96 方法重建**（作废 publish-only 包 SHA256 `6B6A5B8A…`）：从 **`deploy-package`** 只读复制 `app/`、`_probe/`，在 commit **e2cea2e** 上 `dotnet publish` 后向 `app/api` **叠四核 DLL + Api.deps/runtimeconfig + wwwroot/*.html**，删除三份活配置；**未改** `deploy-package`。【已确认】
 
-ZIP 根目录：`app/`、`version/`、`_probe/`；`app/api` 已排除 `appsettings.json`、`jobs.json`、`job-schedules.json`。【已确认】
+| 核对项 | e2cea2e（新） | 6a8db96 参考 |
+|---|---|---|
+| ZIP 根级目录 | `app`, `version`, `_probe` | 同左 |
+| `_probe/harvest.mjs` | 有 | 有 |
+| `version/BUILD.txt` | 有 | 有 |
+| `app/api` 无 `appsettings.json` / `jobs.json` / `job-schedules.json` | 是 | 是 |
+| `app/api` 文件数（扁平） | **365** | **365** |
+| 四核 DLL `ProductVersion` | `1.0.0+e2cea2e…`（api） | `1.0.0+6a8db96…` |
+
+四核 DLL（`app/api`）：`AiFootBall.Api.dll`、`AiFootBall.Core.dll`、`AiFootBall.Data.dll`、`AiFootBall.Sources.dll` 均为 **`1.0.0+e2cea2ebd62ba8919db6411c7133e9faa2e8d422`**。【已确认】`app/collector` 四核仍为 deploy 既有版本（与 6a8db96 一致，未叠加发布）。【已确认】
 
 ## 三、白名单（完整）
 
@@ -70,10 +82,19 @@ ZIP 根目录：`app/`、`version/`、`_probe/`；`app/api` 已排除 `appsettin
 
 | 出口 | 处置 | 说明 |
 |---|---|---|
-| `GET /api/recommend`、`GET /api/recommend/jc` | **已过滤** | `ResolveMilkPicksForDisplay`：curated 走精选；`display=all` 时 `build.Picks` 经 `WhereInRecommendationScope`；`milkTicket` 仅用范围内注 |
-| `GET /api/milk/picks` | **已过滤** | 读库后先按范围滤，再 curated / 平铺 |
+| `GET /api/recommend*`（`display=curated` 默认） | **已过滤** | 精选读落库榜 / `FilterMilkPicks`；`milkTicket` 仅用 `WhereInRecommendationScope(build.Picks)` |
+| `GET /api/recommend*`（`display=all`） | **见下「display=all」** | `ResolveMilkPicksForDisplay`：`build.Picks` 为当场引擎漏斗 |
+| `GET /api/milk/picks`（默认即 `display=all`） | **已过滤** | **推荐台账**（`FbMilkPick`）；读库后按联赛范围滤，再可选 curated |
 | `GET /api/milk/picks?display=curated` | **已过滤** | 精选层含联赛规则 |
-| `GET /api/milk/picks?display=all` | **已过滤** | 仍为推荐台账视图，非候选漏斗；与旧版「全量漏斗」不同，handover 要求名单外不出现在推荐 |
+
+### 3.6.1 `display=all` 判定
+
+| 出口 | 改前（6a8db96） | e2cea2e ZIP 内 | 分支 `6b986dd` |
+|---|---|---|---|
+| `/api/recommend?display=all` | `ResolveMilkPicksForDisplay` 返回完整 **`build.Picks`**（注释：引擎全量）→ **候选视图**，非对外推荐榜 | 误加 `WhereInRecommendationScope` → **不应交付** | **已恢复** `build.Picks.ToList()` |
+| `/api/milk/picks` 默认 | 读库推荐榜，无联赛滤 | 读库后联赛滤 → **推荐出口，保留** | 同 e2cea2e |
+
+**结论：** 仅 **recommend 的 `display=all`** 为候选全量；**本 handover ZIP 仍为 e2cea2e 字节**（含 recommend `display=all` 误滤）。隔离验收若要看候选全量，用分支 **`6b986dd`** 重冻 DLL，或接受 ZIP 已知偏差。【已确认】源码：`Program.cs` `ResolveMilkPicksForDisplayAsync`、`DisplayModeIsCurated`。
 | `GET /api/milk/voided` | **已过滤** | 撤榜展示 |
 | `GET /api/daily-follow` | **已过滤** | GET 读库后滤 |
 | `POST /api/daily-follow/build` | **已过滤** | `DailyFollowService` 分组前滤 |
