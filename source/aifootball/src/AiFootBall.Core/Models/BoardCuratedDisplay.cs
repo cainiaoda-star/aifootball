@@ -12,13 +12,6 @@ public static class BoardCuratedDisplay
     /// </summary>
     public const decimal CuratedMinSpfNspfModelPct = 55m;
 
-    private static readonly string[] CuratedLeagueTokens =
-    {
-        "\u65e5\u804c", "J\u8054\u8d5b", "J1", "J2", "\u65e5\u8054",
-        "\u97e9\u804c", "K\u8054\u8d5b", "K1", "K2",
-        "\u8377\u4e59", "\u610f\u4e59", "\u82f1\u7532", "\u8461\u7532", "\u745e\u58eb\u7532"
-    };
-
     private static readonly string[] MilkCuratedPlayPriority =
     {
         JcPlayTypes.Bq, JcPlayTypes.Nspf, JcPlayTypes.Jq, JcPlayTypes.Bf, JcPlayTypes.Spf
@@ -27,17 +20,7 @@ public static class BoardCuratedDisplay
     private static readonly HashSet<decimal> AllowedBdHandicaps = new() { 0m, -1m, 1m };
 
     public static bool IsCuratedLeagueBlocked(string? leagueName)
-    {
-        if (string.IsNullOrWhiteSpace(leagueName)) return false;
-        if (NoParlayLeagues.IsExcluded(leagueName)) return true;
-        var lg = leagueName.Trim();
-        foreach (var token in CuratedLeagueTokens)
-        {
-            if (lg.Equals(token, StringComparison.OrdinalIgnoreCase)) return true;
-            if (lg.Contains(token, StringComparison.OrdinalIgnoreCase)) return true;
-        }
-        return false;
-    }
+        => RecommendationLeagueScope.IsBlockedForRecommendation(leagueName);
 
     public static decimal OddsDriftBasis(MilkCuratedInput item)
         => item.FirstSnapshotOdds is > 0m ? item.FirstSnapshotOdds.Value : item.BoardOdds;

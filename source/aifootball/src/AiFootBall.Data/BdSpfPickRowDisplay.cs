@@ -36,6 +36,7 @@ public sealed class BdSpfPickRow
     public string? ActualScore { get; set; }
     public bool? Hit { get; set; }
     public DateTime? SettledAt { get; set; }
+    public DateTime? CreatedAt { get; set; }
 }
 
 public static class BdSpfPickRowDisplay

@@ -110,9 +110,8 @@ public sealed class BdSpfPickService
 
         foreach (var r in live)
         {
-            // 联赛黑名单（2026-11-07 用户拍板）：澳超整类不进串关——无升降级+高方差+判罚争议高发，
-            // 11-07 珀斯光荣（越位进球判有效）正是实购 4 串 1 的挂腿。名单见 NoParlayLeagues。
-            if (NoParlayLeagues.IsExcluded(r.LeagueName)) continue;
+            // 2026-12-24：21 联赛 + 五大杯赛白名单；名单外（含澳超）不落北单推荐。
+            if (RecommendationLeagueScope.IsBlockedForRecommendation(r.LeagueName)) continue;
 
             // 没有让球盘方向（引擎没算出让球结果）的场次跳过。
             if (r.RecHandicap is not char hside) continue;

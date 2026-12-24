@@ -21,6 +21,8 @@ public class LeagueNamesTests
     [InlineData("亚冠", "亚冠杯")]
     [InlineData("亚洲冠军乙级联赛", "亚冠联2")]
     [InlineData("英联赛杯", "英联杯")]
+    [InlineData("国王杯", "西班牙杯")]
+    [InlineData("意大利杯", "意杯")]
     [InlineData("日联赛杯", "日联杯")]   // 2026-11-11：竞彩卡写法，FbMatch 里 407 场叫「日联杯」
     [InlineData(" 韩职 ", "K1联赛")]   // 采集端带空格也不能漏
     public void Resolve_MapsJcNamesToSourceNames(string jc, string expected)

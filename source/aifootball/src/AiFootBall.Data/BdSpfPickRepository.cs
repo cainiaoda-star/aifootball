@@ -330,7 +330,7 @@ public sealed class BdSpfPickRepository
             : "CAST(NULL AS DECIMAL(6,2)) AS HandicapModelProb, CAST(NULL AS DECIMAL(6,2)) AS HandicapMarketProb, ")
         + @"FinalOdds, FinalAt, FinalSource, HitProbability, MarketProb,
                  RatioHome, RatioAway, PnlIdxHome, PnlIdxAway, Reason, Confidence,
-                 ActualScore, Hit, SettledAt
+                 ActualScore, Hit, SettledAt, CreatedAt
           FROM dbo.FbBdSpfPick WHERE PickDate=@d"
         + GetDayOrderBy;
 
@@ -387,6 +387,7 @@ public sealed class BdSpfPickRepository
         }
 
         if (rows.Count == 0) return null;
+        rows = BdSpfPickLatestRound.KeepLatestCreatedAtRound(rows, r => r.CreatedAt).ToList();
         return MapRowsToDay(d, rows);
     }
 }

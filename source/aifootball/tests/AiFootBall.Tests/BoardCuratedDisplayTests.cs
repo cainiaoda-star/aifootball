@@ -70,12 +70,21 @@ public sealed class BoardCuratedDisplayTests
     [InlineData("\u65e5\u804c\u8054")]
     [InlineData("\u97e9K\u8054\u8d5b")]
     [InlineData("\u6fb3\u8d85")]
-    [InlineData("\u8377\u4e59")]
-    public void FilterMilk_BlocksListedLeagues(string league)
+    [InlineData("\u5e0c\u814a\u8d85")]
+    [InlineData("\u5e0c\u814a\u676f")]
+    public void FilterMilk_BlocksOutOfScopeLeagues(string league)
     {
         var result = BoardCuratedDisplay.FilterMilk(new[] { Jq(league: league), Jq() });
         Assert.Single(result.Shown);
         Assert.Contains(result.Excluded, e => e.ReasonCode == "league" && e.Item.LeagueName == league);
+    }
+
+    [Fact]
+    public void FilterMilk_AllowsHeYiInWhitelist()
+    {
+        var result = BoardCuratedDisplay.FilterMilk(new[] { Jq(league: "\u8377\u4e59", prob: 60), Jq(prob: 10) });
+        Assert.Equal(2, result.Shown.Count);
+        Assert.DoesNotContain(result.Excluded, e => e.ReasonCode == "league");
     }
 
     [Fact]

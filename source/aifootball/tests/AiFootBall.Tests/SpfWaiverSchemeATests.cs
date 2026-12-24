@@ -139,8 +139,8 @@ public sealed class SpfWaiverSchemeATests
     [Fact]
     public void Curated_IncludesNoSpfJq_CompetesOnSameRules()
     {
-        var withSpf = new MilkCuratedInput(JcPlayTypes.Jq, "EPL", false, 4m, null, null, 50m, true, false);
-        var noSpf = new MilkCuratedInput(JcPlayTypes.Jq, "EPL", false, 4m, null, null, 99m, false, false);
+        var withSpf = new MilkCuratedInput(JcPlayTypes.Jq, "\u82f1\u8d85", false, 4m, null, null, 50m, true, false);
+        var noSpf = new MilkCuratedInput(JcPlayTypes.Jq, "\u82f1\u8d85", false, 4m, null, null, 99m, false, false);
         var result = BoardCuratedDisplay.FilterMilk(new[] { noSpf, withSpf });
         Assert.Equal(2, result.Shown.Count);
         Assert.DoesNotContain(result.Excluded, e => e.ReasonCode == "no-spf");
