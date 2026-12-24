@@ -10,11 +10,15 @@
 | 机器名 | WinSev25Data |
 | 分支 | `cursor/spf-waiver-scheme-a-7008` |
 | 基线 / 生产 DLL | `1a6c4514161504862bbc5be9f77f6e7e01db7643` |
-| 代码 commit（ZIP 以此为准） | **`e2cea2ebd62ba8919db6411c7133e9faa2e8d422`**（父：`6a8db960ca67686f6d138dbe322cee76bb972418` → `1a6c451`） |
-| 分支 HEAD | `6b986dd`（`display=all` 候选视图恢复，**不在 e2cea2e ZIP 内**） |
-| 文档 commit | `7b2436d`（首版报告）等；**均不含于 ZIP** |
+| 代码 commit（**ZIP / handover**） | **`6b986ddeefd1628027a0785eca2d6cefaf9727f0`**（`6b986dd`） |
+| Git 父提交 | `1e5abd22f0ca3fed0a7911907f37a494b93e2dd9`（docs）；功能链 `e2cea2e` → `f56e154`（单测）→ `6b986dd`（`display=all` 恢复） |
+| 分支 | **`cursor/spf-waiver-scheme-a-7008`**（非 detached）【已确认】 |
+| 基线 / 生产 DLL | `1a6c4514161504862bbc5be9f77f6e7e01db7643` |
+| 文档 commit | `7b2436d` 等；**均不含于 ZIP** |
 
-**未部署、未推送。** 生产运行仍为 **`1a6c451`**。生产库未做 DELETE/UPDATE/TRUNCATE，未改表结构。【已确认】
+**未部署、未推送、未写库。** 生产运行仍为 **`1a6c451`**。生产库未做 DELETE/UPDATE/TRUNCATE，未改表结构。【已确认】
+
+**作废候选包（勿交付）：** `aifootball-candidate-20261224-e2cea2e-league-cup-filter.zip`（SHA256 `4C6A0DAF…`，recommend `display=all` 误滤）；更早 publish-only `6B6A5B8A…`。【已确认】
 
 ### 中文源文件核验
 
@@ -24,24 +28,25 @@
 
 | 项 | 值 |
 |---|---|
-| ZIP | `D:\Setup\AiFootball_迁移包_20261104\WB_AiFootball_代码迁移_261104\release-candidates\aifootball-candidate-20261224-e2cea2e-league-cup-filter.zip` |
-| SHA256 | **`4C6A0DAF7AF51D78B9C0BAFBB052BFEF30BE32E153AE9081CA0CB0DC303E01A2`** |
-| 解压目录（绝对路径） | `D:\Setup\AiFootball_迁移包_20261104\WB_AiFootball_代码迁移_261104\release-candidates\aifootball-candidate-20261224-e2cea2e-league-cup-filter` |
-| `version/COMMIT.txt` | `e2cea2ebd62ba8919db6411c7133e9faa2e8d422` |
-| `version/BUILD.txt` | `league-cup-filter-handover 2026-12-24 parent=6a8db96` |
+| ZIP | `D:\Setup\AiFootball_迁移包_20261104\WB_AiFootball_代码迁移_261104\release-candidates\aifootball-candidate-20261224-6b986dd-league-cup-filter.zip` |
+| SHA256 | **`02BE2303C31998ACD3714BF2B55E0C36B6096A3A4116175B38005A19E55FBBED`** |
+| 解压目录（绝对路径） | `D:\Setup\AiFootball_迁移包_20261104\WB_AiFootball_代码迁移_261104\release-candidates\aifootball-candidate-20261224-6b986dd-league-cup-filter` |
+| ZIP 根级目录 | **`app`、`version`、`_probe`** |
+| `version/COMMIT.txt` | `6b986ddeefd1628027a0785eca2d6cefaf9727f0` |
+| `version/BUILD.txt` | `bd-handicap-zero-display 2026-12-23 parent=a424adf`（与 **1a6c451** / **6a8db96** 候选一致；**未**沿用 e2cea2e 临时改写）【已确认】 |
 
-**已按 6a8db96 方法重建**（作废 publish-only 包 SHA256 `6B6A5B8A…`）：从 **`deploy-package`** 只读复制 `app/`、`_probe/`，在 commit **e2cea2e** 上 `dotnet publish` 后向 `app/api` **叠四核 DLL + Api.deps/runtimeconfig + wwwroot/*.html**，删除三份活配置；**未改** `deploy-package`。【已确认】
+打包：只读复制 **`deploy-package`** 的 `app/`、`_probe/` → 在 **`6b986dd`** 上 `dotnet publish` → `app/api` 叠加四核 DLL + `Api.deps.json` + `runtimeconfig.json` + `wwwroot/*.html` → 删除 `appsettings.json`、`jobs.json`、`job-schedules.json`。【已确认】未修改 `deploy-package`。
 
-| 核对项 | e2cea2e（新） | 6a8db96 参考 |
-|---|---|---|
-| ZIP 根级目录 | `app`, `version`, `_probe` | 同左 |
-| `_probe/harvest.mjs` | 有 | 有 |
-| `version/BUILD.txt` | 有 | 有 |
-| `app/api` 无 `appsettings.json` / `jobs.json` / `job-schedules.json` | 是 | 是 |
-| `app/api` 文件数（扁平） | **365** | **365** |
-| 四核 DLL `ProductVersion` | `1.0.0+e2cea2e…`（api） | `1.0.0+6a8db96…` |
+四核 DLL `ProductVersion`（`app/api`，均为同一 hash）：
 
-四核 DLL（`app/api`）：`AiFootBall.Api.dll`、`AiFootBall.Core.dll`、`AiFootBall.Data.dll`、`AiFootBall.Sources.dll` 均为 **`1.0.0+e2cea2ebd62ba8919db6411c7133e9faa2e8d422`**。【已确认】`app/collector` 四核仍为 deploy 既有版本（与 6a8db96 一致，未叠加发布）。【已确认】
+| DLL | ProductVersion |
+|---|---|
+| AiFootBall.Api.dll | `1.0.0+6b986ddeefd1628027a0785eca2d6cefaf9727f0` |
+| AiFootBall.Core.dll | `1.0.0+6b986ddeefd1628027a0785eca2d6cefaf9727f0` |
+| AiFootBall.Data.dll | `1.0.0+6b986ddeefd1628027a0785eca2d6cefaf9727f0` |
+| AiFootBall.Sources.dll | `1.0.0+6b986ddeefd1628027a0785eca2d6cefaf9727f0` |
+
+`app/api` 扁平文件数 **365**（与 6a8db96 参考包一致）。【已确认】
 
 ## 三、白名单（完整）
 
@@ -83,18 +88,9 @@
 | 出口 | 处置 | 说明 |
 |---|---|---|
 | `GET /api/recommend*`（`display=curated` 默认） | **已过滤** | 精选读落库榜 / `FilterMilkPicks`；`milkTicket` 仅用 `WhereInRecommendationScope(build.Picks)` |
-| `GET /api/recommend*`（`display=all`） | **见下「display=all」** | `ResolveMilkPicksForDisplay`：`build.Picks` 为当场引擎漏斗 |
+| `GET /api/recommend*`（`display=all`） | **候选全量可见** | `ResolveMilkPicksForDisplay` 返回完整 **`build.Picks`**（`6b986dd`）；`milkTicket` 仍仅范围内注 |
 | `GET /api/milk/picks`（默认即 `display=all`） | **已过滤** | **推荐台账**（`FbMilkPick`）；读库后按联赛范围滤，再可选 curated |
 | `GET /api/milk/picks?display=curated` | **已过滤** | 精选层含联赛规则 |
-
-### 3.6.1 `display=all` 判定
-
-| 出口 | 改前（6a8db96） | e2cea2e ZIP 内 | 分支 `6b986dd` |
-|---|---|---|---|
-| `/api/recommend?display=all` | `ResolveMilkPicksForDisplay` 返回完整 **`build.Picks`**（注释：引擎全量）→ **候选视图**，非对外推荐榜 | 误加 `WhereInRecommendationScope` → **不应交付** | **已恢复** `build.Picks.ToList()` |
-| `/api/milk/picks` 默认 | 读库推荐榜，无联赛滤 | 读库后联赛滤 → **推荐出口，保留** | 同 e2cea2e |
-
-**结论：** 仅 **recommend 的 `display=all`** 为候选全量；**本 handover ZIP 仍为 e2cea2e 字节**（含 recommend `display=all` 误滤）。隔离验收若要看候选全量，用分支 **`6b986dd`** 重冻 DLL，或接受 ZIP 已知偏差。【已确认】源码：`Program.cs` `ResolveMilkPicksForDisplayAsync`、`DisplayModeIsCurated`。
 | `GET /api/milk/voided` | **已过滤** | 撤榜展示 |
 | `GET /api/daily-follow` | **已过滤** | GET 读库后滤 |
 | `POST /api/daily-follow/build` | **已过滤** | `DailyFollowService` 分组前滤 |
@@ -109,6 +105,12 @@
 | `GET /api/bd/spf-record`、`GET /api/steady/record` | **未改** | 历史战绩逐注，含范围外旧数据 |
 | `GET /api/milk/paper*` | **未改** | 空跑冻结账，非 live 推荐榜 |
 | `MilkPickEngine` 漏斗 / `SaveDayAsync` | **未改** | 内部落库与校准；对外由 API/精选/生成层挡住 |
+
+### 3.6.1 `display=all` 与 `6b986dd` 范围
+
+- **`6b986dd` 仅改一处**：`ResolveMilkPicksForDisplayAsync` 在 `display=all` 时恢复 `build.Picks.ToList()`；**未删除** `milkTicket` / `milk/picks` / 北单 / 跟单等推荐出口的 `RecommendationLeagueScope` 过滤。【已确认】
+- **`/api/recommend?display=all`**：**候选视图**（当场引擎漏斗），须保持可见 — **本 ZIP 已满足**。
+- **`/api/milk/picks` 默认**：**推荐榜**（读库），联赛范围滤 **保留**。
 
 ### 3.7 北单 `GetDayAsync` 最新 `CreatedAt` 轮
 
@@ -149,7 +151,7 @@
 | `tests/.../LeagueNamesTests.cs` | 国王杯/意大利杯映射 |
 | `tests/.../SpfJqCapDecoupleTests.cs`、`SpfWaiverSchemeATests.cs` | 联赛名改为白名单内写法 |
 
-**handover 代码增量：** commit **`e2cea2e`**（5 文件：空名、UTF-8 中文单测、API 出口过滤）。
+**handover 代码线：** `6a8db96` → **`e2cea2e`**（空名、API 推荐出口滤）→ **`f56e154`**（单测桩联赛名，仅 tests）→ **`6b986dd`**（recommend `display=all` 候选恢复）。
 
 未改：`MilkPickEngine` 漏斗常量、T=1.25、结算、出票开关、spf-lessons / aleague 技能阈值。【已确认】
 
@@ -159,13 +161,15 @@
 dotnet test tests/AiFootBall.Tests/AiFootBall.Tests.csproj -c Release --filter "FullyQualifiedName!~FitTraceDb"
 ```
 
+在 commit **`6b986dd`** 上执行（`FullyQualifiedName!~FitTraceDb`）：
+
 | 结果 | 数量 |
 |---|---:|
 | 通过 | **1691** |
 | 失败 | **3** |
 | 总计 | **1694** |
 
-失败仍为环境/历史用例（非本次范围逻辑回归）：
+失败 **3 条与基线相同**（非联赛范围回归）：
 
 1. `JcOddsIndexStartupTests.Startup_List_Has_No_Return_Then_Later_Batch`
 2. `MilkPickTests.Goals_OddsAndProbabilityFloors_BothApply`
