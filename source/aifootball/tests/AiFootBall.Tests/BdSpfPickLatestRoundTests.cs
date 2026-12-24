@@ -20,7 +20,8 @@ public sealed class BdSpfPickLatestRoundTests
         var kept = BdSpfPickLatestRound.KeepLatestCreatedAtRound(rows, r => r.CreatedAt);
         Assert.Equal(2, kept.Count);
         Assert.DoesNotContain(kept, r => r.MatchNo == "39");
-        Assert.All(kept, r => Assert.Equal(late, r.CreatedAt));
+        Assert.Contains(kept, r => r.MatchNo == "1");
+        Assert.Contains(kept, r => r.MatchNo == "2");
     }
 
     [Fact]
@@ -34,5 +35,38 @@ public sealed class BdSpfPickLatestRoundTests
         };
         var kept = BdSpfPickLatestRound.KeepLatestCreatedAtRound(rows, r => r.CreatedAt);
         Assert.Equal(2, kept.Count);
+    }
+
+    [Fact]
+    public void KeepLatestCreatedAtRound_OneSecondSpreadSameSave_KeepsSteadyAndReverse()
+    {
+        var t0 = new DateTime(2026, 11, 21, 11, 41, 23);
+        var t1 = new DateTime(2026, 11, 21, 11, 41, 24);
+        var rows = new List<BdSpfPickRow>
+        {
+            new() { MatchNo = "a", Kind = "steady", LeagueName = "罗甲", CreatedAt = t0 },
+            new() { MatchNo = "b", Kind = "steady", LeagueName = "丹甲", CreatedAt = t0 },
+            new() { MatchNo = "c", Kind = "reverse", CreatedAt = t1 },
+            new() { MatchNo = "d", Kind = "steady", CreatedAt = t1 },
+        };
+        var kept = BdSpfPickLatestRound.KeepLatestCreatedAtRound(rows, r => r.CreatedAt);
+        Assert.Equal(4, kept.Count);
+        Assert.Contains(kept, r => r.MatchNo == "a");
+        Assert.Contains(kept, r => r.MatchNo == "b");
+    }
+
+    [Fact]
+    public void KeepLatestCreatedAtRound_OneSecondSpread_InScopeLeagueOnEarlierSecond_Kept()
+    {
+        var t0 = new DateTime(2026, 11, 21, 11, 41, 23);
+        var t1 = new DateTime(2026, 11, 21, 11, 41, 24);
+        var rows = new List<BdSpfPickRow>
+        {
+            new() { MatchNo = "1", Kind = "steady", LeagueName = "英超", CreatedAt = t0 },
+            new() { MatchNo = "2", Kind = "steady", LeagueName = "德甲", CreatedAt = t1 },
+        };
+        var kept = BdSpfPickLatestRound.KeepLatestCreatedAtRound(rows, r => r.CreatedAt);
+        Assert.Equal(2, kept.Count);
+        Assert.Contains(kept, r => r.LeagueName == "英超");
     }
 }

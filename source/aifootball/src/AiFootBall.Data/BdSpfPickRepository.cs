@@ -108,6 +108,10 @@ public sealed class BdSpfPickRepository
             "DELETE FROM dbo.FbBdSpfPick WHERE PickDate=@d AND Hit IS NULL AND SettledAt IS NULL",
             new { d }, tx, cancellationToken: ct));
 
+        var batchCreatedAt = await conn.ExecuteScalarAsync<DateTime>(new CommandDefinition(
+            "SELECT CAST(SYSDATETIME() AS datetime2(0))",
+            transaction: tx, cancellationToken: ct));
+
         var rows = 0;
         foreach (var (kind, list) in new[] { ("steady", day.Steady), ("reverse", day.Reverse) })
         foreach (var p in list)
@@ -119,15 +123,16 @@ public sealed class BdSpfPickRepository
                      Side, SideName, Odds, Handicap, HandicapSide, HandicapSideName,
                      HandicapProbability, HandicapOdds, HandicapModelProb, HandicapMarketProb,
                      FinalOdds, FinalAt, FinalSource, HitProbability, MarketProb,
-                     RatioHome, RatioAway, PnlIdxHome, PnlIdxAway, Reason, Confidence)
+                     RatioHome, RatioAway, PnlIdxHome, PnlIdxAway, Reason, Confidence, CreatedAt)
                   VALUES (@d, @kind, @mid, @no, @lg, @home, @away, @time,
                           @side, @sideName, @odds, @hcp, @hside, @hsideName,
                           @hprob, @hodds, @hmodel, @hmarket,
                           @fo, @fa, @fs, @hit, @market,
-                          @rh, @ra, @ph, @pa, @reason, @conf)",
+                          @rh, @ra, @ph, @pa, @reason, @conf, @batchCreatedAt)",
                 new
                 {
                     d, kind, mid = p.MatchId, no = p.MatchNo, lg = p.LeagueName,
+                    batchCreatedAt,
                     home = p.HomeTeam, away = p.AwayTeam, time = p.MatchTime,
                     side = p.Side.ToString(), sideName = p.SideName, odds = p.Odds,
                     hcp = p.Handicap, hside = p.HandicapSide?.ToString(), hsideName = p.HandicapSideName,
