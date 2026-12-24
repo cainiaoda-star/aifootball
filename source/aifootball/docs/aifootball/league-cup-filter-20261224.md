@@ -190,7 +190,7 @@ dotnet test tests/AiFootBall.Tests/AiFootBall.Tests.csproj -c Release --filter "
 
 | 分类 | 说明 |
 |---|---|
-| **已确认** | 生产 DLL `1a6c451`；代码 `e2cea2e` + ZIP SHA256；中文源非 `\u` 转义；空名不通过 `IsAllowed`；只读 SQL 两轮/单轮 `CreatedAt`；未部署/未推送/未写库；DDL 不需要 |
+| **已确认** | 生产 DLL `1a6c451`；handover 代码 **`6b986ddeefd1628027a0785eca2d6cefaf9727f0`**；ZIP SHA256 **`02BE2303C31998ACD3714BF2B55E0C36B6096A3A4116175B38005A19E55FBBED`**；中文源非 `\u` 转义；空名不通过 `IsAllowed`；只读 SQL 两轮/单轮 `CreatedAt`；未部署/未推送/未写库；DDL 不需要 |
 | **推断** | 候选 DLL 替换生产后 §3.6 出口与北单读榜与单测一致；库内旧范围外行仍存但不再从推荐 API 露出 |
 | **未测** | 运行中 API 进程上 `GET /api/bd/spf-picks` 端到端；SQL2025Test 隔离环境 HTTP；重新跑生成作业 |
 
