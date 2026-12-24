@@ -200,7 +200,8 @@ public class MilkPickTests
         var picks = MilkPickEngine.Build(new[] { rec }, odds, model);
 
         var codes = picks.Select(p => p.OptionCode).ToHashSet();
-        Assert.DoesNotContain("2", codes);   // 赔率 3.45 < 4.0
+        // 2026-11-21 起总进球八档全进候选，不设 MinOptionOdds 赔率下限；2 球赔率 3.45 仍可为合法候选。
+        Assert.Contains("2", codes);
         Assert.DoesNotContain("7", codes);   // 概率 < MinGoalProbability
         Assert.Contains("3", codes);
         // 概率守恒：全部总进球选项概率合计不超过 1

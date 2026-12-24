@@ -1,8 +1,6 @@
 -- 福彩3D / 排列三 五行组号域（可重复执行）
 -- 依赖 dbo.LotteryType、dbo.LotteryDraw（人工 01_schema 已建时才有 FK）
-IF OBJECT_ID(N'dbo.LotteryType', N'U') IS NULL
-    RETURN;
-GO
+-- 每批用 IF 依赖表存在再 DDL/DML，避免单独结束当前批后仍有后续 GO 批次执行。
 
 IF OBJECT_ID(N'dbo.LottoD3WuxingDigitMap', N'U') IS NULL
 BEGIN
@@ -13,7 +11,8 @@ BEGIN
     );
 END
 GO
-
+IF OBJECT_ID(N'dbo.LotteryType', N'U') IS NOT NULL
+BEGIN
 IF OBJECT_ID(N'dbo.LottoD3ModeArchDict', N'U') IS NULL
 BEGIN
     CREATE TABLE dbo.LottoD3ModeArchDict
@@ -25,8 +24,10 @@ BEGIN
         CONSTRAINT PK_LottoD3ModeArchDict PRIMARY KEY (DictKind, Code)
     );
 END
+END
 GO
-
+IF OBJECT_ID(N'dbo.LotteryType', N'U') IS NOT NULL
+BEGIN
 IF OBJECT_ID(N'dbo.LottoD3IssueCalendar', N'U') IS NULL
 BEGIN
     CREATE TABLE dbo.LottoD3IssueCalendar
@@ -49,8 +50,10 @@ BEGIN
     );
     CREATE INDEX IX_LottoD3Cal_DrawDate ON dbo.LottoD3IssueCalendar (DrawDate);
 END
+END
 GO
-
+IF OBJECT_ID(N'dbo.LotteryType', N'U') IS NOT NULL AND OBJECT_ID(N'dbo.LotteryDraw', N'U') IS NOT NULL
+BEGIN
 IF OBJECT_ID(N'dbo.LottoD3DrawExt', N'U') IS NULL
 BEGIN
     CREATE TABLE dbo.LottoD3DrawExt
@@ -82,8 +85,10 @@ BEGIN
             REFERENCES dbo.LotteryDraw (LotteryId, Issue) ON DELETE CASCADE
     );
 END
+END
 GO
-
+IF OBJECT_ID(N'dbo.LotteryType', N'U') IS NOT NULL AND OBJECT_ID(N'dbo.LotteryDraw', N'U') IS NOT NULL
+BEGIN
 IF OBJECT_ID(N'dbo.LottoD3TrialDraw', N'U') IS NULL
 BEGIN
     CREATE TABLE dbo.LottoD3TrialDraw
@@ -98,8 +103,10 @@ BEGIN
             REFERENCES dbo.LotteryDraw (LotteryId, Issue) ON DELETE CASCADE
     );
 END
+END
 GO
-
+IF OBJECT_ID(N'dbo.LotteryType', N'U') IS NOT NULL
+BEGIN
 IF OBJECT_ID(N'dbo.LottoD3AnalysisRun', N'U') IS NULL
 BEGIN
     CREATE TABLE dbo.LottoD3AnalysisRun
@@ -121,8 +128,10 @@ BEGIN
     );
     CREATE INDEX IX_LottoD3Run_CodeDate ON dbo.LottoD3AnalysisRun (LotteryCode, RecDate DESC);
 END
+END
 GO
-
+IF OBJECT_ID(N'dbo.LotteryType', N'U') IS NOT NULL
+BEGIN
 IF OBJECT_ID(N'dbo.LottoD3ArchDecision', N'U') IS NULL
 BEGIN
     CREATE TABLE dbo.LottoD3ArchDecision
@@ -135,8 +144,10 @@ BEGIN
         CONSTRAINT FK_LottoD3Arch_Run FOREIGN KEY (RunId) REFERENCES dbo.LottoD3AnalysisRun(RunId) ON DELETE CASCADE
     );
 END
+END
 GO
-
+IF OBJECT_ID(N'dbo.LotteryType', N'U') IS NOT NULL
+BEGIN
 IF OBJECT_ID(N'dbo.LottoD3CoreWuxing', N'U') IS NULL
 BEGIN
     CREATE TABLE dbo.LottoD3CoreWuxing
@@ -153,8 +164,10 @@ BEGIN
         CONSTRAINT FK_LottoD3Core_Run FOREIGN KEY (RunId) REFERENCES dbo.LottoD3AnalysisRun(RunId) ON DELETE CASCADE
     );
 END
+END
 GO
-
+IF OBJECT_ID(N'dbo.LotteryType', N'U') IS NOT NULL
+BEGIN
 IF OBJECT_ID(N'dbo.LottoD3AdjustDecision', N'U') IS NULL
 BEGIN
     CREATE TABLE dbo.LottoD3AdjustDecision
@@ -167,8 +180,10 @@ BEGIN
         CONSTRAINT FK_LottoD3Adjust_Run FOREIGN KEY (RunId) REFERENCES dbo.LottoD3AnalysisRun(RunId) ON DELETE CASCADE
     );
 END
+END
 GO
-
+IF OBJECT_ID(N'dbo.LotteryType', N'U') IS NOT NULL
+BEGIN
 IF OBJECT_ID(N'dbo.LottoD3WuxingConfig', N'U') IS NULL
 BEGIN
     CREATE TABLE dbo.LottoD3WuxingConfig
@@ -187,8 +202,10 @@ BEGIN
         CONSTRAINT FK_LottoD3WxCfg_Run FOREIGN KEY (RunId) REFERENCES dbo.LottoD3AnalysisRun(RunId) ON DELETE CASCADE
     );
 END
+END
 GO
-
+IF OBJECT_ID(N'dbo.LotteryType', N'U') IS NOT NULL
+BEGIN
 IF OBJECT_ID(N'dbo.LottoD3DigitPool', N'U') IS NULL
 BEGIN
     CREATE TABLE dbo.LottoD3DigitPool
@@ -203,8 +220,10 @@ BEGIN
         CONSTRAINT FK_LottoD3Pool_Run FOREIGN KEY (RunId) REFERENCES dbo.LottoD3AnalysisRun(RunId) ON DELETE CASCADE
     );
 END
+END
 GO
-
+IF OBJECT_ID(N'dbo.LotteryType', N'U') IS NOT NULL
+BEGIN
 IF OBJECT_ID(N'dbo.LottoD3PermutePattern', N'U') IS NULL
 BEGIN
     CREATE TABLE dbo.LottoD3PermutePattern
@@ -217,8 +236,10 @@ BEGIN
         CONSTRAINT FK_LottoD3Perm_Run FOREIGN KEY (RunId) REFERENCES dbo.LottoD3AnalysisRun(RunId) ON DELETE CASCADE
     );
 END
+END
 GO
-
+IF OBJECT_ID(N'dbo.LotteryType', N'U') IS NOT NULL
+BEGIN
 IF OBJECT_ID(N'dbo.LottoD3Candidate', N'U') IS NULL
 BEGIN
     CREATE TABLE dbo.LottoD3Candidate
@@ -241,8 +262,10 @@ BEGIN
     );
     CREATE INDEX IX_LottoD3Cand_Score ON dbo.LottoD3Candidate (RunId, Score DESC);
 END
+END
 GO
-
+IF OBJECT_ID(N'dbo.LotteryType', N'U') IS NOT NULL
+BEGIN
 IF OBJECT_ID(N'dbo.LottoD3FilterProfile', N'U') IS NULL
 BEGIN
     CREATE TABLE dbo.LottoD3FilterProfile
@@ -261,8 +284,10 @@ BEGIN
         IsActive          BIT           NOT NULL CONSTRAINT DF_LottoD3Filter_Active DEFAULT (1)
     );
 END
+END
 GO
-
+IF OBJECT_ID(N'dbo.LotteryType', N'U') IS NOT NULL
+BEGIN
 IF OBJECT_ID(N'dbo.LottoD3FilterResult', N'U') IS NULL
 BEGIN
     CREATE TABLE dbo.LottoD3FilterResult
@@ -276,8 +301,10 @@ BEGIN
         CONSTRAINT FK_LottoD3FilterRes_Prof FOREIGN KEY (ProfileId) REFERENCES dbo.LottoD3FilterProfile(ProfileId)
     );
 END
+END
 GO
-
+IF OBJECT_ID(N'dbo.LotteryType', N'U') IS NOT NULL
+BEGIN
 IF OBJECT_ID(N'dbo.LottoD3TicketDraft', N'U') IS NULL
 BEGIN
     CREATE TABLE dbo.LottoD3TicketDraft
@@ -294,8 +321,10 @@ BEGIN
         UpdatedAt       DATETIME2(0)  NOT NULL CONSTRAINT DF_LottoD3Draft_Updated DEFAULT (SYSDATETIME())
     );
 END
+END
 GO
-
+IF OBJECT_ID(N'dbo.LotteryType', N'U') IS NOT NULL
+BEGIN
 IF OBJECT_ID(N'dbo.LottoD3TicketDraftBet', N'U') IS NULL
 BEGIN
     CREATE TABLE dbo.LottoD3TicketDraftBet
@@ -314,8 +343,10 @@ BEGIN
         CONSTRAINT FK_LottoD3Bet_Draft FOREIGN KEY (DraftId) REFERENCES dbo.LottoD3TicketDraft(DraftId) ON DELETE CASCADE
     );
 END
+END
 GO
-
+IF OBJECT_ID(N'dbo.LotteryType', N'U') IS NOT NULL
+BEGIN
 IF OBJECT_ID(N'dbo.LottoD3TicketDraftExpand', N'U') IS NULL
 BEGIN
     CREATE TABLE dbo.LottoD3TicketDraftExpand
@@ -337,8 +368,10 @@ BEGIN
     );
     CREATE INDEX IX_LottoD3Exp_Issue ON dbo.LottoD3TicketDraftExpand (LotteryCode, TargetIssue);
 END
+END
 GO
-
+IF OBJECT_ID(N'dbo.LotteryType', N'U') IS NOT NULL AND OBJECT_ID(N'dbo.LotteryDraw', N'U') IS NOT NULL
+BEGIN
 IF OBJECT_ID(N'dbo.LottoD3Settlement', N'U') IS NULL
 BEGIN
     CREATE TABLE dbo.LottoD3Settlement
@@ -358,8 +391,10 @@ BEGIN
             REFERENCES dbo.LotteryDraw (LotteryId, Issue)
     );
 END
+END
 GO
-
+IF OBJECT_ID(N'dbo.LotteryType', N'U') IS NOT NULL AND OBJECT_ID(N'dbo.LotteryDraw', N'U') IS NOT NULL
+BEGIN
 IF OBJECT_ID(N'dbo.LottoD3FormulaBacktest', N'U') IS NULL
 BEGIN
     CREATE TABLE dbo.LottoD3FormulaBacktest
@@ -379,5 +414,6 @@ BEGIN
         CONSTRAINT FK_LottoD3Bt_Draw FOREIGN KEY (LotteryId, Issue)
             REFERENCES dbo.LotteryDraw (LotteryId, Issue) ON DELETE CASCADE
     );
+END
 END
 GO

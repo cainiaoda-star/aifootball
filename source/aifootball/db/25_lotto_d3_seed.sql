@@ -1,8 +1,6 @@
 -- 福彩3D / 排列三 字典种子（可重复执行）
-IF OBJECT_ID(N'dbo.LottoD3WuxingDigitMap', N'U') IS NULL
-    RETURN;
-GO
-
+IF OBJECT_ID(N'dbo.LottoD3WuxingDigitMap', N'U') IS NOT NULL
+BEGIN
 MERGE dbo.LottoD3WuxingDigitMap AS t
 USING (VALUES
     ('W', '1,6'),
@@ -14,12 +12,11 @@ USING (VALUES
     ON t.WuxingCode = s.WuxingCode
 WHEN MATCHED THEN UPDATE SET DigitsCsv = s.DigitsCsv
 WHEN NOT MATCHED THEN INSERT (WuxingCode, DigitsCsv) VALUES (s.WuxingCode, s.DigitsCsv);
+END
 GO
 
-IF OBJECT_ID(N'dbo.LottoD3ModeArchDict', N'U') IS NULL
-    RETURN;
-GO
-
+IF OBJECT_ID(N'dbo.LottoD3ModeArchDict', N'U') IS NOT NULL
+BEGIN
 MERGE dbo.LottoD3ModeArchDict AS t
 USING (VALUES
     ('ARCH', 'SINGLE', N'单一出号', N'三位五行互异'),
@@ -33,15 +30,15 @@ USING (VALUES
     ON t.DictKind = s.DictKind AND t.Code = s.Code
 WHEN MATCHED THEN UPDATE SET NameZh = s.NameZh, FormulaHint = s.FormulaHint
 WHEN NOT MATCHED THEN INSERT (DictKind, Code, NameZh, FormulaHint) VALUES (s.DictKind, s.Code, s.NameZh, s.FormulaHint);
+END
 GO
 
-IF OBJECT_ID(N'dbo.LottoD3FilterProfile', N'U') IS NULL
-    RETURN;
-GO
-
+IF OBJECT_ID(N'dbo.LottoD3FilterProfile', N'U') IS NOT NULL
+BEGIN
 IF NOT EXISTS (SELECT 1 FROM dbo.LottoD3FilterProfile WHERE Name = N'默认稳健')
 BEGIN
     INSERT INTO dbo.LottoD3FilterProfile (Name, SumMin, SumMax, SpanMin, SpanMax, IsActive)
     VALUES (N'默认稳健', 6, 21, 2, 8, 1);
+END
 END
 GO

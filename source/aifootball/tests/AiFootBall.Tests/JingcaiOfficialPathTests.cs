@@ -47,8 +47,14 @@ public class JingcaiOfficialPathTests
             Quote("JQ", "5", 3.20m, 0.40),
             Quote("JQ", "7", 15m, 0.20)
         });
-        Assert.Equal("5", One(goals, "JQ").Option);
-        Assert.Equal(3.20m, One(goals, "JQ").Odds);
+        // 总进球 0–7 八档均为候选；正期望里取模型概率最高 → "2"（0.90），不再排除 2 球。
+        Assert.Equal("2", One(goals, "JQ").Option);
+        Assert.Equal(8m, One(goals, "JQ").Odds);
+        Assert.Empty(JingcaiOfficialSave.Select(new[]
+        {
+            Quote("JQ", "5", 3.20m, 0.10),
+            Quote("JQ", "7", 15m, 0.05)
+        }));
         Assert.Equal(-1m, One(tie, "NSPF").Handicap);
         var none = JingcaiOfficialSave.Select(new[]
         {
