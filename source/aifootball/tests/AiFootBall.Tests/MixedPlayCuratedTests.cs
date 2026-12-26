@@ -73,7 +73,8 @@ public sealed class MixedPlayCuratedTests
         Assert.Equal(4, result.Shown.Count);
         Assert.Contains(result.Excluded, e => e.ReasonCode == "cap");
         Assert.Contains(result.Excluded, e => e.ReasonCode == "league");
-        Assert.Contains(result.Excluded, e => e.ReasonCode == "overconfident");
+        // 2026-12-26 P0-1 / A1：overconfident 不再硬挡精选。
+        Assert.DoesNotContain(result.Excluded, e => e.ReasonCode == "overconfident");
         Assert.Contains(result.Excluded, e => e.ReasonCode == "odds-drift");
     }
 

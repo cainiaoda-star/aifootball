@@ -226,11 +226,13 @@ public sealed class HitProbabilityService
             total = bucket.Total;
         }
 
-        var shrunk = HitRateMath.Shrink(hits, total, p0);
-        rec.HitProbability = Math.Round(shrunk * 100m, 1);
+        // 2026-12-26 修复 P0-3：不再用 HitRateMath.Shrink(hits, total, p0) 把单场概率拉向水位段无条件均值。
+        // 原公式在 total=1000（均值 50%）时会把 p0=75% 强队坍缩成 51.9%，越跑越平庸。
+        // 历史桶命中率仍交给下方 ApplyEmpiricalGate 做降级判断（那里的先验是 55% 精选门槛，符合统计用途）。
+        rec.HitProbability = Math.Round(p0 * 100m, 1);
         rec.HitProbabilityNote = snapshot.Model.UsesLogistic
-            ? "去水后用欧赔升降、亚盘和必发校准，再按联赛和水位段收缩"
-            : "去水后的水位，再按联赛和该水位段已结算场次收缩";
+            ? "去水后用欧赔升降、亚盘和必发校准（保留单场区分度）"
+            : "去水后的市场隐含概率（保留单场区分度）";
 
         // 落库用：水位是「这条预测值多少钱」的唯一凭据，模型标识用来事后区分
         // 哪一版模型给出的预测，避免模型换代后把两批结论混在一起算校准。

@@ -77,20 +77,21 @@ public sealed class HitProbabilityModel
             .ThenBy(x => x.Row.MatchId)
             .ToList();
 
-        var leagues = CountLeagues(usable);
-        if (usable.Count < 300) return Inactive(leagues);
+        if (usable.Count < 300) return Inactive(CountLeagues(usable));
 
         var holdoutCount = Math.Max(40, usable.Count / 5);
         var fitCount = usable.Count - holdoutCount;
-        if (fitCount < 200) return Inactive(leagues);
+        if (fitCount < 200) return Inactive(CountLeagues(usable));
 
         var calibCount = Math.Max(30, fitCount / 5);
         var trainCount = fitCount - calibCount;
-        if (trainCount < 150) return Inactive(leagues);
+        if (trainCount < 150) return Inactive(CountLeagues(usable));
 
         var train = usable.Take(trainCount).ToList();
         var calib = usable.Skip(trainCount).Take(calibCount).ToList();
         var hold = usable.Skip(fitCount).ToList();
+        // 2026-12-26 修复 P0-3：联赛统计仅限训练集，避免 calib/hold 泄漏。
+        var leagues = CountLeagues(train);
 
         var meanHome = MeanRatio(train.Select(x => x.Row.RatioHome));
         var meanAway = MeanRatio(train.Select(x => x.Row.RatioAway));
@@ -154,20 +155,13 @@ public sealed class HitProbabilityModel
 
     private (decimal Home, decimal Draw, decimal Away) ShrinkLeague(decimal home, decimal draw, decimal away, string? league)
     {
-        // 竞彩名 → 数据源名（韩职→K1联赛 等，见 LeagueNames）。查不到就原样返回，
-        // 保持「没有联赛信息就不收缩」的旧行为。
-        var name = LeagueNames.Resolve(league);
-        if (string.IsNullOrEmpty(name) || !_leagues.TryGetValue(name, out var c))
-            return (home, draw, away);
-        var n = c.H + c.D + c.A;
-        if (n < LeagueMinMatches) return (home, draw, away);
-
-        var hs = HitRateMath.Shrink(c.H, n, home, LeagueStrength);
-        var ds = HitRateMath.Shrink(c.D, n, draw, LeagueStrength);
-        var aws = HitRateMath.Shrink(c.A, n, away, LeagueStrength);
-        var sum = hs + ds + aws;
-        if (sum <= 0) return (home, draw, away);
-        return (hs / sum, ds / sum, aws / sum);
+        // 2026-12-26 修复 P0-3：不再用 HitRateMath.Shrink(c.H, n, home, 80) 把单场概率拉向联赛无条件均值。
+        // 原公式在 n=2000（主胜率 45%）时会把 85% 强队坍缩成 (900+68)/2080 = 46.5%，
+        // 且 PredictRaw（holdout 验证路径）根本未包含该步骤，导致验证与线上口径不一致。
+        // 现直接返回校准/去水概率，保证单场区分度与 holdout Brier 评估一致；
+        // 联赛级残差偏置须经前向验证显著降 Brier 后再另行引入。
+        _ = league;
+        return (home, draw, away);
     }
 
     private static Dictionary<string, (int H, int D, int A)> CountLeagues(

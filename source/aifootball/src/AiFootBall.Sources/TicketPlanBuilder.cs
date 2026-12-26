@@ -32,6 +32,9 @@ public static class TicketPlanBuilder
             // 模型值用 rec 上留的泊松结果，盘口值用出票查询到的让球价现算，两者同源同快照。
             var modelP = r.HandicapModelProbability is decimal mp ? mp / 100m : (decimal?)null;
             var pickP = RecommendationSelection.JcCoverTicket.PickProbability(modelP, marketP).Value;
+            // 2026-12-26 修复 P2-5：取完 Min(modelP, marketP) 后复核垃圾线，避免市场过线但模型远低于 45% 的腿混入票面。
+            if (pickP is decimal pv && pv * 100m < RecommendationScoring.MinTicketLegProbability)
+                continue;
             legs.Add((r, leg.Value.Odds, leg.Value.Option, pickP, modelP, marketP));
         }
 

@@ -13,7 +13,7 @@ public class RecommendationRulesTests
 
         Assert.Equal('3', rec.RecResult);
         Assert.Equal(3, rec.SignalLevel);
-        Assert.Equal(85.7m, rec.Confidence);
+        Assert.Equal(65m, rec.Confidence);
         Assert.True(RecommendationScoring.CountsInHitRate(rec.RecResult, false, rec.Confidence));
     }
 
@@ -109,7 +109,7 @@ public class RecommendationRulesTests
 
         Assert.Equal('3', rec.RecResult);
         Assert.Equal(2, rec.SignalLevel);
-        Assert.Equal(61.3m, rec.Confidence);
+        Assert.Equal(60m, rec.Confidence);
     }
 
     [Fact]
@@ -145,7 +145,7 @@ public class RecommendationRulesTests
         Assert.False(rec.IsOddsFallback);
         Assert.Contains("不是稳胆", rec.SignalDesc);
         Assert.DoesNotContain("照发", rec.SignalDesc);
-        Assert.Equal(85.7m, rec.Confidence);
+        Assert.Equal(65m, rec.Confidence);
         Assert.Empty(RecommendationSelection.ForDisplay(Boards.Jc, new[] { rec }));
     }
 
@@ -179,7 +179,7 @@ public class RecommendationRulesTests
         var rec = Recommend(delta: 0.12m, home: 40m, away: 30m, spfHome: 1.42m, spfDraw: 4.10m, spfAway: 2.40m);
 
         Assert.Equal('0', rec.RecResult);
-        Assert.Equal(41.7m, rec.Confidence);
+        Assert.Equal(45m, rec.Confidence);
         Assert.DoesNotContain("低水不发布", rec.SignalDesc);
     }
 
@@ -191,7 +191,7 @@ public class RecommendationRulesTests
         Assert.Equal('0', rec.RecResult);
         Assert.Contains("不是稳胆", rec.SignalDesc);
         Assert.DoesNotContain("照发", rec.SignalDesc);
-        Assert.Equal(71.4m, rec.Confidence);
+        Assert.Equal(62m, rec.Confidence);
         Assert.Empty(RecommendationSelection.ForDisplay(Boards.Jc, new[] { rec }));
     }
 
@@ -747,7 +747,7 @@ public class RecommendationRulesTests
             spfHome: 2.20m, spfDraw: 3.20m, spfAway: 3.40m, handicap: 0m);
 
         Assert.Equal('3', rec.RecResult);
-        Assert.Equal(85.7m, rec.Confidence);
+        Assert.Equal(65m, rec.Confidence);
     }
 
     [Fact]

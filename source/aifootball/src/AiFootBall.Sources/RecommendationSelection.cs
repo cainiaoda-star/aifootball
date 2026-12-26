@@ -146,6 +146,13 @@ public static class RecommendationSelection
         _ => "让负"
     };
 
+    /// <summary>让球胜平负 SP 合理性上限：超过此值说明抓串了其他玩法/选项，置空防止误导。</summary>
+    public const decimal MaxReasonableHandicapOdds = 25m;
+
+    /// <summary>统一校验让球胜平负赔率：须在 (1, 25] 区间内，否则置空。</summary>
+    public static decimal? SanitizeHandicapOdds(decimal? odds)
+        => odds is > 1m and <= MaxReasonableHandicapOdds ? odds : null;
+
     /// <summary>
     /// 北单只卖让球胜平负：用欧赔去水 + 大小球盘算出这个让球数下三项的概率，推概率最高的一项。
     /// 不让球方向只作参考写在说明里。没有欧赔或没有让球数时不给。
@@ -186,10 +193,10 @@ public static class RecommendationSelection
             };
             rec.HandicapMarketProbability = Math.Round(mp * 100m, 1);
         }
-        rec.HandicapOdds = best.Item3 is > 1 ? best.Item3 : null;
+        rec.HandicapOdds = SanitizeHandicapOdds(best.Item3);
         // 让平档单留一份：BdSpfPick 的「赢球不赢盘→让平优先」规则要用（教训 1e/1l）。
         rec.HandicapDrawProbability = Math.Round(p.Value.Draw * 100m, 1);
-        rec.HandicapDrawOdds = spDraw is > 1 ? spDraw : null;
+        rec.HandicapDrawOdds = SanitizeHandicapOdds(spDraw);
 
         var hcpText = hcp > 0 ? $"+{hcp:0.##}" : $"{hcp:0.##}";
         var sp = rec.HandicapOdds is decimal o ? $"，北单 SP {o:0.00}（开奖前会变）" : "";
@@ -250,15 +257,12 @@ public static class RecommendationSelection
 
         rec.RecHandicap = side;
         rec.HandicapProbability = Math.Round(sideProb * 100m, 1);
-        rec.HandicapOdds = side switch
+        rec.HandicapOdds = SanitizeHandicapOdds(side switch
         {
-            '3' => rqWin is > 1 ? rqWin : null,
-            '1' => rqDraw is > 1 ? rqDraw : null,
-            _ => rqLoss is > 1 ? rqLoss : null
-        };
-        // 2026-11-07 合理性闸：北单让球胜平负 SP 正常区间约 1.0~15，极端死局盘也不该超过 25。
-        // 超过说明抓串了别的玩法/选项（场227 让负曾串成让平的 36.47），置空显示「SP未知」，宁缺毋错。
-        if (rec.HandicapOdds is > 25m) rec.HandicapOdds = null;
+            '3' => rqWin,
+            '1' => rqDraw,
+            _ => rqLoss
+        });
         rec.HandicapMarketProbability = market is null
             ? null
             : Math.Round((side == '3' ? market.Value.Home : side == '1' ? market.Value.Draw : market.Value.Away) * 100m, 1);
@@ -614,12 +618,15 @@ public static class RecommendationSelection
 
         public static decimal StakeFor(int n) => BetCountFor(n) * UnitStake;
 
-        /// <summary>某票型的注数。单关 n 注、2串1 全包 C(n,2) 注，其余按本项目固定档位。</summary>
+        /// <summary>某票型的注数。单关 n 注、单串「k串1」按 C(n,k)，其余按本项目固定档位。</summary>
         public static int BetCountOf(string pass, int n)
         {
             if (!Sellable(n)) return 0;
             if (pass == "单关") return n;
-            if (pass == "2串1") return n < 2 ? 0 : Comb(n, 2);
+            if (!string.IsNullOrEmpty(pass) && !pass.Contains('#', StringComparison.Ordinal)
+                && pass.EndsWith("串1", StringComparison.Ordinal)
+                && int.TryParse(pass[..^2], out var k) && k >= 2)
+                return n < k ? 0 : Comb(n, k);
             return BetCountFor(n);
         }
 

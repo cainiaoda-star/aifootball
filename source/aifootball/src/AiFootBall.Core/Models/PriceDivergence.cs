@@ -166,6 +166,7 @@ public static class PriceDivergence
         if (exOpen is not > 1m || exCurr is not > 1m) return null;
         var jc = (jcOpen.Value - jcCurr.Value) / jcOpen.Value * 100m;
         var ex = (exOpen.Value - exCurr.Value) / exOpen.Value * 100m;
-        return new SideMove(Math.Round(jc, 1), Math.Round(ex, 1));
+        // 2026-12-26 修复 P2-6：保留未取整的精确百分比参与 >=10 / <3 阈值判断，避免 9.96% 误判为 10.0%。
+        return new SideMove(jc, ex);
     }
 }

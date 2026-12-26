@@ -70,14 +70,41 @@ public static class SteadyPickEngine
 
             // 2) 胜平负三档。缺一档就不算——两档凑出来的「去水概率」是假精度。
             decimal? oh = null, od = null, oa = null;
-            foreach (var p in points)
+            var spfPoints = points
+                .Where(p => p.PlayType == JcPlayTypes.Spf && p.Odds > 1m
+                            && p.OptionCode is "3" or "1" or "0")
+                .ToList();
+            if (spfPoints.Any(p => p.CapturedAt != default))
             {
-                if (p.PlayType != JcPlayTypes.Spf || p.Odds <= 1m) continue;
-                switch (p.OptionCode)
+                foreach (var grp in spfPoints.GroupBy(p => p.CapturedAt).OrderByDescending(g => g.Key))
                 {
-                    case "3": oh = p.Odds; break;
-                    case "1": od = p.Odds; break;
-                    case "0": oa = p.Odds; break;
+                    decimal? gh = null, gd = null, ga = null;
+                    foreach (var p in grp)
+                    {
+                        switch (p.OptionCode)
+                        {
+                            case "3": gh = p.Odds; break;
+                            case "1": gd = p.Odds; break;
+                            case "0": ga = p.Odds; break;
+                        }
+                    }
+                    if (gh is > 1m && gd is > 1m && ga is > 1m)
+                    {
+                        oh = gh; od = gd; oa = ga;
+                        break;
+                    }
+                }
+            }
+            else
+            {
+                foreach (var p in spfPoints)
+                {
+                    switch (p.OptionCode)
+                    {
+                        case "3": oh = p.Odds; break;
+                        case "1": od = p.Odds; break;
+                        case "0": oa = p.Odds; break;
+                    }
                 }
             }
             if (oh is not decimal h || od is not decimal d || oa is not decimal a)

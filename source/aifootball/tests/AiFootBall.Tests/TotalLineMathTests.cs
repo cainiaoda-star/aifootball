@@ -45,7 +45,8 @@ public class TotalLineMathTests
             TotalLine = 3.5m
         };
         TotalLineMath.Apply(rec, ScorelineModel.Empty);
-        Assert.NotNull(rec.OuSide);
+        Assert.Null(rec.OuSide);
+        Assert.Contains("缺少球队攻防样本", rec.OuNote);
         Assert.Contains("只作参考，不进精选", rec.OuNote);
         Assert.Contains("3.5", rec.OuNote);
     }

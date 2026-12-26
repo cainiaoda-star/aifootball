@@ -56,6 +56,9 @@ public sealed class BdSpfPickService
     /// SPF 主胜 ≤1.5 + 让-1 深盘 → 让平 26.4%、EV 0.92。必发热度和低水满足其一即触发让平档。</summary>
     public const decimal JcLowWaterThreshold = 1.5m;
 
+    /// <summary>让平覆盖（「赢球不赢盘」）的最低让平概率下限（%），防止低概率让平无条件挤入串关正路。</summary>
+    public const decimal SerialDrawOverrideMinProb = 20m;
+
     /// <summary>深盘让平雷阈值（2026-11-07 三张实购票复盘）：让-1 且让平概率 ≥25% 的场次，
     /// 净胜卡盘近似掷硬币，让胜/让负两侧都可能是坟场（场40 押负、票三押胜，全死在让平）——踢出串关。
     /// 让平命门命中的场次例外：那类场直接改推让平，是出注不是踢出。</summary>
@@ -83,12 +86,13 @@ public sealed class BdSpfPickService
         // 北单一期（scheduleDate=今天）的场次会跨到次日凌晨开赛（最晚约 08:50）。
         // BettingCard 没存 scheduleDate/期号，只能用开赛时间界定「今晚这一期」：
         // 取 [今天 00:00, 明天 12:00) 开赛的场次，排除提前预售的未来几天场次。
-        var today = DateTime.Today;
+        var beijingNow = RecommendationSelection.JcSaleHours.Now();
+        var today = beijingNow.Date;
         var cutoff = today.AddDays(1).AddHours(12);
         var live = recs
             .Where(r => r.MatchId is > 0 && r.MatchTime is not null
                         && r.MatchTime >= today && r.MatchTime < cutoff
-                        && r.MatchTime > DateTime.Now)
+                        && r.MatchTime > beijingNow)
             .ToList();
 
         if (live.Count == 0) return null;
@@ -116,25 +120,29 @@ public sealed class BdSpfPickService
             // 没有让球盘方向（引擎没算出让球结果）的场次跳过。
             if (r.RecHandicap is not char hside) continue;
 
-            // 教训 1e/1l（11-07 赛果验证 2/2：町田2:1申花、场40克拉科夫2:1、场49阿根廷独立2:1）：
-            // 主胜大热 + 深盘让-1 + 引擎还推「让胜」（追大热）→ 「赢球不赢盘」让平才是高概率落点，
-            // 让胜（需净胜≥2）是负期望陷阱。把方向改成让平档。
-            // 大热两个口径满足其一即可：必发 RatioHome≥70，或竞彩 SPF 主胜低水≤1.5（技能10）。
+            // 教训 1e/1l（仅针对让-1 盘口：主胜大热 + 让-1 + 引擎还推「让胜」→「赢球不赢盘」让平）。
+            // 2026-12-26 修复 P1-4：原 dh <= -1m 误伤 -2/-3 深盘（让-2 的让平是刚好赢2球而非1球），
+            // 且无概率下限保护、直接 continue 跳过反向检查。
             var spfHome = r.MatchId is long mid2 && spfHomeByMatch.TryGetValue(mid2, out var sh) ? sh : null;
             var hotByBf = (r.RatioHome ?? 0) >= HotRatioThreshold;
             var hotByJc = spfHome is decimal s && s > 0 && s <= JcLowWaterThreshold;
-            if (r.Handicap is decimal dh && dh <= -1m
+            if (r.Handicap is decimal dh && dh == -1m
                 && (hotByBf || hotByJc)
                 && hside == '3'
-                && r.HandicapDrawProbability is decimal dp)
+                && r.HandicapDrawProbability is decimal dp
+                && dp >= SerialDrawOverrideMinProb)
             {
-                steady.Add(BuildDrawPick(r, dp, r.HandicapDrawOdds));
+                if (IsReverseSignal(r, '1'))
+                    reverse.Add(BuildPick(r, '1', reversed: true));
+                else
+                    steady.Add(BuildDrawPick(r, dp, r.HandicapDrawOdds));
                 continue;
             }
 
-            // 深盘让平雷（2026-11-07 票复盘：15 条挂腿 9 条死于"平"）：让-1 且让平概率≥25%，
-            // 剩下的让胜/让负方向是掷硬币，不进串关（让平命门命中的已经在上面改推让平了）。
-            if (r.Handicap is decimal dh2 && dh2 <= -1m
+            // 深盘让平雷（2026-11-07 票复盘）：仅对让-1 且非原生让平（hside != '1'）且让平概率≥25% 踢出串关，
+            // 避免误删引擎原生让平或误伤 -2/-3 深盘。
+            if (r.Handicap is decimal dh2 && dh2 == -1m
+                && hside != '1'
                 && r.HandicapDrawProbability is decimal dv && dv >= SerialHcpDrawVeto)
             {
                 continue;
@@ -181,7 +189,7 @@ public sealed class BdSpfPickService
 
         return new BdSpfPickDay
         {
-            Day = DateTime.Today,
+            Day = today,
             Steady = steady,
             Reverse = reverse
         };
@@ -208,7 +216,7 @@ public sealed class BdSpfPickService
         {
             if (kept.Count >= max) break;
 
-            var league = p.LeagueName;
+            var league = RecommendationLeagueScope.NormalizeName(p.LeagueName);
             if (string.IsNullOrWhiteSpace(league))
             {
                 // 无联赛名 → 每注单独占一格，永远不会被上限卡住

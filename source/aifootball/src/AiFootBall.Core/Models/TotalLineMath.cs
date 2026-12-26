@@ -132,9 +132,14 @@ public static class TotalLineMath
         if (rec.TotalLine is not decimal line) return;
 
         var team = scores?.ExpectedGoals(rec.LeagueName, rec.HomeTeam, rec.AwayTeam, line);
-        var fromTeams = team is not null;
-        var lh = team?.Home ?? (double)line / 2;
-        var la = team?.Away ?? (double)line / 2;
+        // 2026-12-26 修复 P2-8：无球队样本时不靠「盘口对半拆的对称泊松」硬选大/小。
+        if (team is null)
+        {
+            rec.OuNote = $"大小球 {line:0.##}：缺少球队攻防样本，不给出大/小方向。只作参考，不进精选。";
+            return;
+        }
+        var lh = team.Value.Home;
+        var la = team.Value.Away;
         var split = Chances(lh, la, line);
         if (split is null) return;
 
@@ -144,8 +149,7 @@ public static class TotalLineMath
         rec.OuSide = over ? "大" : "小";
         rec.OuProbability = Math.Round(win * 100m, 1);
         rec.OuPush = Math.Round(push * 100m, 1);
-        var how = fromTeams ? "按球队攻防，再向盘口缩放" : "没有球队样本，按盘口当进球期望";
-        rec.OuNote = $"大小球 {line:0.##}，看{rec.OuSide}，胜算 {rec.OuProbability:0.#}%，走盘约 {rec.OuPush:0.#}%。{how}。只作参考，不进精选。";
+        rec.OuNote = $"大小球 {line:0.##}，看{rec.OuSide}，折算赢面约 {rec.OuProbability:0.#}%，走盘/半走约 {rec.OuPush:0.#}%。按球队攻防，再向盘口缩放。只作参考，不进精选。";
     }
 
     private static double Poisson(int k, double lambda)

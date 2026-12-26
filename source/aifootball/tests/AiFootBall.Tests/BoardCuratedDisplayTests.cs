@@ -59,11 +59,33 @@ public sealed class BoardCuratedDisplayTests
     }
 
     [Fact]
-    public void FilterMilk_BlocksOverconfident()
+    public void FilterMilk_AllowsOverconfident_PreservingFlag()
     {
+        // 2026-12-26 P0-1 / A1：精选层不再硬挡 ModelOverconfident（保留高估标记供前端展示）。
         var result = BoardCuratedDisplay.FilterMilk(new[] { Jq(oc: true, prob: 99), Jq(prob: 10) });
+        Assert.Equal(2, result.Shown.Count);
+        Assert.Contains(result.Shown, x => x.ModelOverconfident);
+        Assert.DoesNotContain(result.Excluded, e => e.ReasonCode == "overconfident");
+    }
+
+    [Fact]
+    public void FilterMilk_AllowsScorePlay_WhenOverconfident()
+    {
+        var bf = new MilkCuratedInput(JcPlayTypes.Bf, "\u82f1\u8d85", true, 9m, null, null, 8.5m, true, false, true, 0.78m, 0.765m, MatchId: 901);
+        var result = BoardCuratedDisplay.FilterMilk(new[] { bf });
         Assert.Single(result.Shown);
-        Assert.Contains(result.Excluded, e => e.ReasonCode == "overconfident");
+        Assert.True(result.Shown[0].ModelOverconfident);
+    }
+
+    [Fact]
+    public void FilterMilkPicks_DuplicateInputs_MapsDistinctSourceObjects()
+    {
+        // 2026-12-26 P2-1：两条字段值完全相同的输入，应映射回各自不同的源对象。
+        var p1 = new MilkPick { MatchId = 0, MatchNo = "A", PlayType = JcPlayTypes.Jq, LeagueName = "\u82f1\u8d85", Odds = 4m, ModelProbability = 15m, BaselineEv = 0.85m, Ev = 0.60m };
+        var p2 = new MilkPick { MatchId = 0, MatchNo = "B", PlayType = JcPlayTypes.Jq, LeagueName = "\u82f1\u8d85", Odds = 4m, ModelProbability = 15m, BaselineEv = 0.85m, Ev = 0.60m };
+        var result = BoardCuratedDisplay.FilterMilkPicks(new[] { p1, p2 });
+        Assert.Equal(2, result.Shown.Count);
+        Assert.Equal(new[] { "A", "B" }, result.Shown.Select(p => p.MatchNo).ToArray());
     }
 
     [Theory]
@@ -135,13 +157,38 @@ public sealed class BoardCuratedDisplayTests
     }
 
     [Fact]
-    public void FilterBd_BlocksModelMarketGap15pp()
+    public void FilterBd_BlocksModelMarketGap15pp_Symmetric()
     {
-        var blocked = BdPick(-1, "\u82f1\u8d85", model: 50, market: 34, prob: 70);
-        var ok = BdPick(-1, "\u82f1\u8d85", model: 40, market: 36, prob: 50);
-        var result = BoardCuratedDisplay.FilterBdSteady(new[] { blocked, ok });
+        var blockedPos = BdPick(-1, "\u82f1\u8d85", model: 50, market: 34, prob: 70, no: "pos16");
+        var blockedNeg = BdPick(-1, "\u82f1\u8d85", model: 30, market: 46, prob: 70, no: "neg16");
+        var ok = BdPick(-1, "\u82f1\u8d85", model: 40, market: 36, prob: 50, no: "ok");
+        var result = BoardCuratedDisplay.FilterBdSteady(new[] { blockedPos, blockedNeg, ok });
         Assert.Single(result.Shown);
-        Assert.Contains(result.Excluded, e => e.ReasonCode == "model-market");
+        Assert.Equal("ok", result.Shown[0].MatchNo);
+        Assert.Equal(2, result.Excluded.Count(e => e.ReasonCode == "model-market"));
+    }
+
+    [Fact]
+    public void FilterBd_SortPrefersModelWithin5ppOverNegativeGap8pp()
+    {
+        var negGap8 = BdPick(0, "\u82f1\u8d85", model: 35, market: 43, prob: 75, no: "neg8");
+        var gap3 = BdPick(0, "\u6cd5\u7532", model: 41, market: 38, prob: 60, no: "ok3");
+        var result = BoardCuratedDisplay.FilterBdSteady(new[] { negGap8, gap3 });
+        Assert.Equal(2, result.Shown.Count);
+        Assert.Equal("ok3", result.Shown[0].MatchNo);
+        Assert.Equal("neg8", result.Shown[1].MatchNo);
+    }
+
+    [Fact]
+    public void FilterBd_DeduplicatesSameMatchId()
+    {
+        var a = BdPick(0, "\u82f1\u8d85", model: 41, market: 38, prob: 60, no: "a");
+        a.MatchId = 555;
+        var b = BdPick(-1, "\u82f1\u8d85", model: 40, market: 38, prob: 58, no: "b");
+        b.MatchId = 555;
+        var result = BoardCuratedDisplay.FilterBdSteady(new[] { a, b });
+        Assert.Single(result.Shown);
+        Assert.Contains(result.Excluded, e => e.ReasonCode == "same-match");
     }
 
     [Fact]

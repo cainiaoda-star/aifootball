@@ -120,97 +120,81 @@ public static class BoardCuratedDisplay
     public static CuratedFilterResult<MilkPick> FilterMilkPicks(IReadOnlyList<MilkPick> source, IReadOnlyList<MilkCuratedInput>? inputs = null)
     {
         inputs ??= source.Select(p => FromMilkPick(p)).ToList();
-        var filtered = FilterMilk(inputs);
-        var shown = MapMilkPicks(filtered.Shown, inputs, source);
-        var excluded = filtered.Excluded.Select(e => MapExcluded(e, inputs, source)).ToList();
+        var (shownIdx, excludedIdx) = FilterMilkWithIndices(inputs);
+        var shown = shownIdx.Select(i => source[i]).ToList();
+        var excluded = excludedIdx.Select(e => new CuratedExcluded<MilkPick>(source[e.Index], e.ReasonCode, e.Reason)).ToList();
         return new CuratedFilterResult<MilkPick>(shown, excluded);
     }
 
-    private static List<MilkPick> MapMilkPicks(IReadOnlyList<MilkCuratedInput> keys, IReadOnlyList<MilkCuratedInput> inputs, IReadOnlyList<MilkPick> source)
+    public static (List<int> ShownIndices, List<(int Index, string ReasonCode, string Reason)> ExcludedIndices) FilterMilkWithIndices(
+        IReadOnlyList<MilkCuratedInput> source)
     {
-        var shown = new List<MilkPick>(keys.Count);
-        for (var i = 0; i < keys.Count; i++)
-        {
-            var key = keys[i];
-            for (var j = 0; j < inputs.Count; j++)
-            {
-                if (inputs[j] != key) continue;
-                shown.Add(source[j]);
-                break;
-            }
-        }
-        return shown;
-    }
-
-    private static CuratedExcluded<MilkPick> MapExcluded(CuratedExcluded<MilkCuratedInput> e, IReadOnlyList<MilkCuratedInput> inputs, IReadOnlyList<MilkPick> source)
-    {
-        var idx = -1;
-        for (var j = 0; j < inputs.Count; j++)
-        {
-            if (inputs[j] != e.Item) continue;
-            idx = j;
-            break;
-        }
-        var pick = idx >= 0 ? source[idx] : source[0];
-        return new CuratedExcluded<MilkPick>(pick, e.ReasonCode, e.Reason);
-    }
-
-    public static CuratedFilterResult<MilkCuratedInput> FilterMilk(IReadOnlyList<MilkCuratedInput> source)
-    {
-        var shown = new List<MilkCuratedInput>();
-        var excluded = new List<CuratedExcluded<MilkCuratedInput>>();
-        var candidates = new List<(MilkCuratedInput Item, decimal Score, int Tier, decimal Prob, int InputIndex)>();
+        var shown = new List<int>();
+        var excluded = new List<(int Index, string ReasonCode, string Reason)>();
+        var candidates = new List<(int InputIndex, MilkCuratedInput Item, int HasBaselineTier, decimal Score, int Tier, decimal Prob)>();
 
         for (var i = 0; i < source.Count; i++)
         {
             var item = source[i];
-            if (item.Voided) { excluded.Add(Exclude(item, "voided", "voided")); continue; }
+            if (item.Voided) { excluded.Add((i, "voided", "voided")); continue; }
             if (!IsPlayOnSale(item))
-            { excluded.Add(Exclude(item, "not-on-sale", "not-on-sale")); continue; }
+            { excluded.Add((i, "not-on-sale", "not-on-sale")); continue; }
             if (string.Equals(item.PlayType, JcPlayTypes.Spf, StringComparison.OrdinalIgnoreCase) && !item.JcSpfBooked)
-            { excluded.Add(Exclude(item, "no-spf", "spf-not-booked")); continue; }
+            { excluded.Add((i, "no-spf", "spf-not-booked")); continue; }
             if (!PassesCuratedConfidence(item))
-            { excluded.Add(Exclude(item, "below-floor", "below-curated-floor")); continue; }
-            if (item.ModelOverconfident)
-            { excluded.Add(Exclude(item, "overconfident", "model-overconfident")); continue; }
+            { excluded.Add((i, "below-floor", "below-curated-floor")); continue; }
+            // 2026-12-26 修复 P0-1 / A1：不再硬挡 ModelOverconfident（保留高估标记供展示），
+            // 避免与 MinEvPaybackRatio = 1.05m 撞车导致 BF 精选 0 存活、BQ/SPF/NSPF 仅单点存活。
             if (IsCuratedLeagueBlocked(item.LeagueName))
-            { excluded.Add(Exclude(item, "league", "league-blocked")); continue; }
+            { excluded.Add((i, "league", "league-blocked")); continue; }
             if (IsOddsDriftFirstVsLatest(item))
-            { excluded.Add(Exclude(item, "odds-drift", FormatOddsDriftReason(item))); continue; }
+            { excluded.Add((i, "odds-drift", FormatOddsDriftReason(item))); continue; }
 
-            candidates.Add((item, CuratedRankScore(item), CuratedPlayTier(item.PlayType), item.ModelProbability, i));
+            // 2026-12-26 修复 P2-2：有实证基线的注排在仅模型 EV 回退的注之前，避免跨量纲混排。
+            var hasBaselineTier = item.BaselineEv is not null ? 0 : 1;
+            candidates.Add((i, item, hasBaselineTier, CuratedRankScore(item), CuratedPlayTier(item.PlayType), item.ModelProbability));
         }
 
         var curatedMatchIds = new HashSet<long>();
         foreach (var c in candidates
-                     .OrderByDescending(x => x.Score)
+                     .OrderBy(x => x.HasBaselineTier)
+                     .ThenByDescending(x => x.Score)
                      .ThenBy(x => x.Tier)
                      .ThenByDescending(x => x.Prob)
                      .ThenBy(x => x.InputIndex))
         {
-            if (shown.Count >= MaxCuratedPicks) { excluded.Add(Exclude(c.Item, "cap", "cap")); continue; }
+            if (shown.Count >= MaxCuratedPicks) { excluded.Add((c.InputIndex, "cap", "cap")); continue; }
             if (c.Item.MatchId is long mid && mid > 0)
             {
                 if (!curatedMatchIds.Add(mid))
                 {
-                    excluded.Add(Exclude(c.Item, "same-match", "same-match-curated"));
+                    excluded.Add((c.InputIndex, "same-match", "same-match-curated"));
                     continue;
                 }
             }
-            shown.Add(c.Item);
+            shown.Add(c.InputIndex);
         }
 
+        return (shown, excluded);
+    }
+
+    public static CuratedFilterResult<MilkCuratedInput> FilterMilk(IReadOnlyList<MilkCuratedInput> source)
+    {
+        var (shownIdx, excludedIdx) = FilterMilkWithIndices(source);
+        var shown = shownIdx.Select(i => source[i]).ToList();
+        var excluded = excludedIdx.Select(e => Exclude(source[e.Index], e.ReasonCode, e.Reason)).ToList();
         return new CuratedFilterResult<MilkCuratedInput>(shown, excluded);
     }
 
     /// <summary>
-    /// 北单精选模型−市场分层：0 = 双概率齐全且差值 ≤+5pp；1 = (+5pp, +15pp) 或缺双概率无法算差值。
-    /// 缺概率场次与 &gt;+5pp 同属第二档，排在全部 ≤+5pp 之后；同档内按让球概率降序，再按输入序稳定。
+    /// 北单精选模型−市场分层（2026-12-26 修复 P1-7 / A3 对称区间）：
+    /// 0 = 双概率齐全且 |差值| ≤ 5pp；1 = 5pp &lt; |差值| &lt; 15pp 或缺双概率无法算差值。
+    /// 同档内按让球概率降序，再按输入序稳定。
     /// </summary>
     public static int BdModelMarketPreferTier(decimal? modelMarketGapPp)
     {
         if (modelMarketGapPp is null) return 1;
-        if (modelMarketGapPp <= BdModelMarketPreferMaxPp) return 0;
+        if (Math.Abs(modelMarketGapPp.Value) <= BdModelMarketPreferMaxPp) return 0;
         return 1;
     }
 
@@ -229,7 +213,7 @@ public static class BoardCuratedDisplay
             { excluded.Add(Exclude(pick, "league", "league-blocked")); continue; }
 
             var gap = ModelMarketGapPp(pick.HandicapModelProb, pick.HandicapMarketProb);
-            if (gap is >= BdModelMarketHardBlockPp)
+            if (gap is decimal g && Math.Abs(g) >= BdModelMarketHardBlockPp)
             { excluded.Add(Exclude(pick, "model-market", "model-market")); continue; }
 
             var tier = BdModelMarketPreferTier(gap);
@@ -237,9 +221,12 @@ public static class BoardCuratedDisplay
             candidates.Add((pick, tier, prob, i));
         }
 
+        var usedMatches = new HashSet<long>();
         foreach (var c in candidates.OrderBy(x => x.Tier).ThenByDescending(x => x.Prob).ThenBy(x => x.InputIndex))
         {
             if (shown.Count >= MaxCuratedPicks) { excluded.Add(Exclude(c.Item, "cap", "cap")); continue; }
+            if (c.Item.MatchId > 0 && !usedMatches.Add(c.Item.MatchId))
+            { excluded.Add(Exclude(c.Item, "same-match", "same-match-curated")); continue; }
             shown.Add(c.Item);
         }
 

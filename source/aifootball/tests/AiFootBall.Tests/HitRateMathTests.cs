@@ -173,8 +173,12 @@ public class HitRateMathTests
         var plain = model.Predict(2.50m, 3.20m, 2.70m, null, null, null, null, null, null);
         var awayLeague = model.Predict(2.50m, 3.20m, 2.70m, null, null, null, null, null, "客胜联赛");
         var tiny = model.Predict(2.50m, 3.20m, 2.70m, null, null, null, null, null, "样本太少");
-        Assert.True(awayLeague.Away > plain.Away + 0.05m);
+        // 2026-12-26 修复 P0-3：不再把单场概率拉向联赛无条件胜率，避免大样本下强队概率被坍缩为联赛均值。
+        Assert.Equal(plain.Away, awayLeague.Away);
         Assert.Equal(plain.Away, tiny.Away);
+
+        var heavyFav = model.Predict(1.15m, 7.00m, 14.00m, null, null, null, null, null, "客胜联赛");
+        Assert.True(heavyFav.Home > 0.70m, $"1.15 强队主胜不应被客胜联赛历史均值拉塌，实际 {heavyFav.Home:P1}");
     }
 
     [Fact]

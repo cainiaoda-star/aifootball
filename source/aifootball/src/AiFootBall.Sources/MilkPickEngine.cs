@@ -83,9 +83,17 @@ public static class MilkPickEngine
     /// </summary>
     public const decimal BqModelOverMarketMax = 1.6m;
 
+    /// 让平赔率下限（2026-12-26 修复 P0-2 / A2）：覆盖竞彩常规让-1让平 3.20~3.70 主力区。
+    /// 原先共用 MinOptionOdds = 4.0m 导致主力让平被大量误杀。
+    /// </summary>
+    public const decimal MinNspfDrawOdds = 2.80m;
+
+    /// <summary>让球胜平负纯模型概率下限（%），避免 ProbabilityFloor 静默返回 0m。</summary>
+    public const decimal MinNspfProbability = 10.0m;
+
     /// <summary>
-    /// 让平仍用的赔率线。总进球从 2026-11-20 起不再用它，也不再设上限替代。
-    /// 比分从 2026-11-16 起不再用它。
+    /// 让球胜负等档仍用的赔率线。总进球从 2026-11-20 起不再用它；比分从 2026-11-16 起不再用它；
+    /// 让平从 2026-12-26 起改用 <see cref="MinNspfDrawOdds"/>。
     /// </summary>
     public const decimal MinOptionOdds = 4.0m;
 
@@ -1113,6 +1121,7 @@ public static class MilkPickEngine
         JcPlayTypes.Bf => MinScoreProbability,
         JcPlayTypes.Bq => MinHalfFullProbability,
         JcPlayTypes.Jq => MinGoalProbability,
+        JcPlayTypes.Nspf => MinNspfProbability,
         _ => 0m
     };
 
@@ -1177,6 +1186,12 @@ public static class MilkPickEngine
             var split = SplitScore(pick.OptionCode);
             return split is { } s && s.H > s.A;
         }
+
+        if (pick.PlayType == JcPlayTypes.Spf)
+            return pick.OptionCode == "3";
+
+        if (pick.PlayType == JcPlayTypes.Nspf)
+            return pick.OptionCode == "3";
 
         return false;
     }
@@ -1718,24 +1733,10 @@ public static class MilkPickEngine
                 matchPicks.Add(Blended(Option(pt, r), p, pt.Odds, jqOver, pt.PlayType, jqNorm));
             }
 
+            // 2026-12-26（P0-2 / A2）：移除原 SPF 候选生成器（Odds >= 4.0m 与 blended >= 55m 数学互斥，
+            // 在 MarketWeightSpf = 0.7m 下即便纯模型 100% 混合上限仅 45.36%，属不可达死代码）。
+            // SPF 暂不进大奶榜；仍保留上方市场快照与后续方向闸/存档所需数据。
             var spfOver = SnapshotComplete(points, JcPlayTypes.Spf) ? StandardOverRound(JcPlayTypes.Spf) : 0m;
-            var spfNorm = BlendNormalizer(points, JcPlayTypes.Spf, spfOver);
-            if (spfOver > 0m)
-            {
-                foreach (var pt in points.Where(p => p.PlayType == JcPlayTypes.Spf
-                                                      && JcPlayDomain.Contains(JcPlayTypes.Spf, p.OptionCode)))
-                {
-                    if (pt.Odds < MinOptionOdds) continue;
-                    char? side = pt.OptionCode switch { "3" => '3', "1" => '1', "0" => '0', _ => null };
-                    if (side is null) continue;
-                    var pModel = ResultProbability(grid, mass, side.Value);
-                    if (pModel <= 0) continue;
-                    var sp = Blended(Option(pt, r), (decimal)pModel, pt.Odds, spfOver, pt.PlayType, spfNorm);
-                    if (!PassesSafetyGate(sp) || !PassesValueGate(sp) || !PassesBaselineEv(sp, odds)) continue;
-                    if (sp.ModelProbability < 55m) continue;
-                    matchPicks.Add(sp);
-                }
-            }
 
             // 半全场：上半场（λ×0.45）+ 下半场（λ×0.55）两段泊松合并，得到「半场结果 × 全场结果」的联合分布。
             // 早前把半场概率和全场概率直接相乘是错的——两者高度相关，那样算会把「负胜」这种
@@ -1821,8 +1822,9 @@ public static class MilkPickEngine
                     }
 
                     if (p <= 0) continue;
-                    // 市场一致性闸（2026-11-07）：模型概率超过市场隐含 2.5 倍即判「模型跑飞了」。
+                    // 市场一致性闸（2026-11-07）：混合概率超过市场隐含 1.6 倍即判「模型跑飞了」（BqModelOverMarketMax = 1.6m）。
                     // 半全场的联合概率会把 λ 的偏差放大，不设这道闸，模型估偏的场次会靠虚高 EV 霸榜。
+                    // 注：此处按 blended 判定（w=0.5 时等价允许纯模型约 ≤ 2.2 倍市场）。
                     // 注意量纲：Blend 返回 0~1 的小数（ModelProbability 落库时才 ×100），
                     // 市场隐含也必须是小数，写成 100/odds/over 会恒假（当日已栽过一次）。
                     var blended = Blend((decimal)p, pt.Odds, bqOver, pt.PlayType, bqNorm);
@@ -1870,7 +1872,7 @@ public static class MilkPickEngine
                 // 让平 26.4%、EV 0.92 > 让胜 0.78；②让胜陷阱（让胜被买到极端低水 + 净胜卡1球）。
                 // 概率 = 模型「主队净胜恰卡盘口」的格子合计（让-1 → 净胜1球）。半球盘不发（无走盘语义）。
                 var nspfDraw = points.FirstOrDefault(p => p.PlayType == JcPlayTypes.Nspf && p.OptionCode == "1");
-                if (nspfDraw is not null && nspfDraw.Odds >= MinOptionOdds
+                if (nspfDraw is not null && nspfDraw.Odds >= MinNspfDrawOdds
                     && r.Handicap is decimal hcpLine
                     && hcpLine <= HcpDrawMaxLine && hcpLine == Math.Floor(hcpLine))
                 {
@@ -2393,8 +2395,8 @@ public static class MilkPickEngine
             //   而 0.3 的市场权重掺的正是市场自己的报价——等于「用市场的乐观替模型担保」。
             //   热那亚 负胜@36：纯模型 1.21%、市场 2.22%、混合 1.51%，用 1.51 去比 2.64 的基线
             //   得到 0.57，干干净净过关。改用纯模型值判（<see cref="ModelPctBeforeBlend"/>）。
-            .Where(t => ModelPctBeforeBlend(t.Pick.ModelProbability, t.Pick.Odds,
-                           StandardOverRound(JcPlayTypes.Bq)) >= t.BasePct * CounterHighModelVsBaseMin)
+            .Where(t => PureModelPct(t.Pick, StandardOverRound(JcPlayTypes.Bq))
+                        >= t.BasePct * CounterHighModelVsBaseMin)
             // 模型自己怎么看这个价（2026-11-08 新增，见 CounterHighModelVsMarketMin）：
             // 纯模型值必须 ≥ 市场去水隐含 × 0.70。模型认为市场高估 30% 以上就别买——
             // 我们付的是市场价，没理由赌一个自己模型都不看好的价。
@@ -2403,7 +2405,7 @@ public static class MilkPickEngine
                 var over = StandardOverRound(JcPlayTypes.Bq);
                 if (over <= 0m) return true;
                 var marketPct = 100m / t.Pick.Odds / over;
-                var purePct = ModelPctBeforeBlend(t.Pick.ModelProbability, t.Pick.Odds, over);
+                var purePct = PureModelPct(t.Pick, over);
                 return purePct >= marketPct * CounterHighModelVsMarketMin;
             })
             // 保留全局 EV 天花板（防模型爆表把 EV 撑到 2.5 以上）
@@ -2453,22 +2455,23 @@ public static class MilkPickEngine
                 verdict = MilkCounterVerdicts.LeagueBelowFloor;
                 why = $"该联赛该档实测 {bpv:F2}% < 准入门槛 {MinCounterHighLeaguePct:F2}%（友谊赛这类基本不出反转的联赛在此出局）";
             }
-            else if (ModelPctBeforeBlend(c.ModelProbability, c.Odds, StandardOverRound(JcPlayTypes.Bq))
+            else if (PureModelPct(c, StandardOverRound(JcPlayTypes.Bq))
                      < bpv * CounterHighModelVsBaseMin)
             {
+                var purePct = PureModelPct(c, StandardOverRound(JcPlayTypes.Bq));
                 verdict = MilkCounterVerdicts.ModelVeto;
-                why = $"模型仅 {c.ModelProbability:F2}%，低于基线×{CounterHighModelVsBaseMin:F2}"
+                why = $"模型纯值仅 {purePct:F2}%，低于基线×{CounterHighModelVsBaseMin:F2}"
                     + $"（{bpv * CounterHighModelVsBaseMin:F2}%）——模型连方向都不认同";
             }
             else if (StandardOverRound(JcPlayTypes.Bq) > 0m
-                     && ModelPctBeforeBlend(c.ModelProbability, c.Odds, StandardOverRound(JcPlayTypes.Bq))
+                     && PureModelPct(c, StandardOverRound(JcPlayTypes.Bq))
                         < 100m / c.Odds / StandardOverRound(JcPlayTypes.Bq) * CounterHighModelVsMarketMin)
             {
                 // 2026-11-08 新增：模型自己怎么看这个价。热那亚 负胜@36 就是死在这一条——
                 // 纯模型 1.21% vs 市场隐含 2.22% = 0.55，低于 0.70，模型认为市场高估近一半。
                 var over = StandardOverRound(JcPlayTypes.Bq);
                 var marketPct = 100m / c.Odds / over;
-                var purePct = ModelPctBeforeBlend(c.ModelProbability, c.Odds, over);
+                var purePct = PureModelPct(c, over);
                 verdict = MilkCounterVerdicts.ModelVsMarket;
                 why = $"模型纯值 {purePct:F2}% 只有市场隐含 {marketPct:F2}% 的 "
                     + $"{purePct / marketPct:F2} 倍（门槛 {CounterHighModelVsMarketMin:F2}）"
@@ -2772,9 +2775,8 @@ public static class MilkPickEngine
         // 名义配额 1（历史值），实际恒为 0 注 —— 引擎无 NSPF 生成器，见上。
         [JcPlayTypes.Nspf] = 1,
         // 2026-11-11 由 2 降 1（只取最热那档）；同日晚因双选回到 2，允许同场两档并出。
-        [JcPlayTypes.Jq] = 2,
-        [JcPlayTypes.Spf] = 2
-        // 比分不在这张表里（2026-11-16）。能中的比分全部出，不设每日名额。
+        [JcPlayTypes.Jq] = 2
+        // SPF 暂不进大奶榜（2026-12-26 P0-2 / A2）；比分不在这张表里（2026-11-16）。
     };
 
     /* ---------------- 同一场的一致性 ---------------- */
@@ -2814,14 +2816,32 @@ public static class MilkPickEngine
         if (IsZeroGoalBucket(pick) && anchor.PlayType == JcPlayTypes.Bq
             && anchor.OptionCode is "3-3" or "0-0") return false;
 
-        // 半全场「平平」= 终场平局，总进球只能落在 0 / 2 / 4 / 6（平局比分必为偶数）。
-        // 榜上同时出现「平平」和「总进球 3 球」，就是用户说的那种一眼假的矛盾。
-        if (pick.PlayType == JcPlayTypes.Bq && pick.OptionCode == "1-1"
+        // 半全场「平平」/「胜平」/「负平」= 终场平局，总进球只能落在 0 / 2 / 4 / 6（平局比分必为偶数）。
+        // 榜上同时出现终场平局档和「总进球 3 球」，就是用户说的那种一眼假的矛盾。
+        if (pick.PlayType == JcPlayTypes.Bq && pick.OptionCode is "1-1" or "3-1" or "0-1"
             && anchor.PlayType == JcPlayTypes.Jq && !IsEvenGoalBucket(anchor.OptionCode)) return false;
-        if (anchor.PlayType == JcPlayTypes.Bq && anchor.OptionCode == "1-1"
+        if (anchor.PlayType == JcPlayTypes.Bq && anchor.OptionCode is "1-1" or "3-1" or "0-1"
             && pick.PlayType == JcPlayTypes.Jq && !IsEvenGoalBucket(pick.OptionCode)) return false;
 
+        // 0 球（0:0）半场必然平局，不能与「胜平」(3-1) 或「负平」(0-1) 共存。
+        if (IsZeroGoalBucket(anchor) && pick.PlayType == JcPlayTypes.Bq
+            && pick.OptionCode is "3-1" or "0-1") return false;
+        if (IsZeroGoalBucket(pick) && anchor.PlayType == JcPlayTypes.Bq
+            && anchor.OptionCode is "3-1" or "0-1") return false;
+
         return true;
+    }
+
+    /// <summary>
+    /// 取纯模型概率（%）。运行态优先读取已留存的 <see cref="MilkPick.ModelPctPure"/>，
+    /// 以及未掺盘口的 <see cref="MilkPick.HalfDrawRefined"/>（防止二次反解把纯模型值压低）；
+    /// 仅在二者都缺失时回退 <see cref="ModelPctBeforeBlend"/> 并显式传入玩法。
+    /// </summary>
+    internal static decimal PureModelPct(MilkPick pick, decimal overRound)
+    {
+        if (pick.HalfDrawRefined) return pick.ModelProbability;
+        if (pick.ModelPctPure > 0m) return pick.ModelPctPure;
+        return ModelPctBeforeBlend(pick.ModelProbability, pick.Odds, overRound, pick.PlayType);
     }
 
     private static bool IsZeroGoalBucket(MilkPick pick)
@@ -2848,13 +2868,22 @@ public static class MilkPickEngine
                 return s.Value.H > s.Value.A ? '3' : s.Value.H == s.Value.A ? '1' : '0';
             }
 
+            case JcPlayTypes.Spf:
+                return pick.OptionCode switch { "3" => '3', "1" => '1', "0" => '0', _ => null };
+
+            case JcPlayTypes.Nspf:
+                // 让球胜负('3'/'0')接入方向闭环；让平('1')表示净胜恰卡盘口而非全场平局，不强行等同于'1'。
+                return pick.OptionCode switch { "3" => '3', "0" => '0', _ => null };
+
             default:
                 return null;
         }
     }
 
     private static bool IsOtherScoreCode(MilkPick pick)
-        => pick.PlayType == JcPlayTypes.Bf && pick.OptionCode.EndsWith("其它", StringComparison.Ordinal);
+        => pick.PlayType == JcPlayTypes.Bf
+           && (pick.OptionCode.EndsWith("其它", StringComparison.Ordinal)
+               || pick.OptionCode.EndsWith("其他", StringComparison.Ordinal));
 
     // 赛事类型分类（2026-11-06 加，2026-11-13 迁到 Core 的 LeagueCategory）。
     // 迁出去的原因：NoPickLeagues 也要判「是不是友谊赛」，两处各写一份必然分叉——

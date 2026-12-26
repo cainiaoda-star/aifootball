@@ -2002,28 +2002,7 @@ static async Task<(List<MilkPick> Picks, object? Display, object? Excluded)> Res
     return (Picks: filtered.Shown.ToList(), Display: display, Excluded: excludedPayload);
 }
 
-static List<MilkPickRow> MapMilkRowsByInput(
-    IReadOnlyList<MilkCuratedInput> keys,
-    IReadOnlyList<MilkCuratedInput> inputs,
-    IReadOnlyList<MilkPickRow> source)
-{
-    var shown = new List<MilkPickRow>(keys.Count);
-    foreach (var key in keys)
-    {
-        var idx = CuratedInputIndex(inputs, key);
-        if (idx >= 0) shown.Add(source[idx]);
-    }
-    return shown;
-}
-
-static int CuratedInputIndex(IReadOnlyList<MilkCuratedInput> inputs, MilkCuratedInput key)
-{
-    for (var j = 0; j < inputs.Count; j++)
-    {
-        if (inputs[j] == key) return j;
-    }
-    return -1;
-}
+// MapMilkRowsByInput / CuratedInputIndex removed: Program.cs now uses BoardCuratedDisplay.FilterMilkWithIndices.
 
 static object ToHotItem(MatchRecommendation r)
 {
@@ -2323,8 +2302,8 @@ app.MapGet("/api/milk/picks", async (MilkPickRepository repo, HttpRequest reques
         return Results.Ok(list);
 
     var inputs = list.Select(MilkPickRowDisplay.ToCuratedInput).ToList();
-    var filtered = BoardCuratedDisplay.FilterMilk(inputs);
-    var shown = MapMilkRowsByInput(filtered.Shown, inputs, list);
+    var (shownIdx, excludedIdx) = BoardCuratedDisplay.FilterMilkWithIndices(inputs);
+    var shown = shownIdx.Select(i => list[i]).ToList();
     var includeFiltered = DisplayIncludeFiltered(request);
     return Results.Ok(new
     {
@@ -2336,15 +2315,10 @@ app.MapGet("/api/milk/picks", async (MilkPickRepository repo, HttpRequest reques
             maxPicks = BoardCuratedDisplay.MaxCuratedPicks,
             totalBefore = list.Count,
             shown = shown.Count,
-            excluded = filtered.Excluded.Count
+            excluded = excludedIdx.Count
         },
         excluded = includeFiltered
-            ? filtered.Excluded.Select(e =>
-            {
-                var idx = CuratedInputIndex(inputs, e.Item);
-                var row = idx >= 0 ? list[idx] : list[0];
-                return new { reasonCode = e.ReasonCode, reason = e.Reason, pick = row };
-            }).ToList()
+            ? excludedIdx.Select(e => new { reasonCode = e.ReasonCode, reason = e.Reason, pick = list[e.Index] }).ToList()
             : null
     });
 });

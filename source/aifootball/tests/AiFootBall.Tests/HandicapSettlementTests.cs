@@ -272,11 +272,21 @@ public sealed class HandicapSettlementTests
     [Fact]
     public void NspfHandicapLose_GeneratedWhenOnSaleAndGatesPass()
     {
-        // 主受让一球（+1）下让负单独过闸；与让胜夹具（主让 -1）对称。
+        // 主受让一球（+1）下让负单独过闸（需客队实际占优且市场方向不与客胜严重背离）。
+        // 2026-12-26 P0-5/P0-2 修复后，原 StrongHome()+SPF主胜1.40 夹具中的低概率让负不再漏过 0m 下限。
+        var odds = new List<JcOddsHistoryPoint>
+        {
+            Pt(2, JcPlayTypes.Nspf, "3", 4.5m),
+            Pt(2, JcPlayTypes.Nspf, "1", 4.5m),
+            Pt(2, JcPlayTypes.Nspf, "0", 4.5m),
+            Pt(2, JcPlayTypes.Spf, "3", 5.50m),
+            Pt(2, JcPlayTypes.Spf, "1", 4.20m),
+            Pt(2, JcPlayTypes.Spf, "0", 1.55m)
+        };
         var picks = MilkPickEngine.Build(
             new[] { Rec(2, 1m) },
-            new Dictionary<long, List<JcOddsHistoryPoint>> { [2] = FullNspfOdds(2) },
-            StrongHome());
+            new Dictionary<long, List<JcOddsHistoryPoint>> { [2] = odds },
+            StrongAway());
         Assert.Contains(picks, p => p.PlayType == JcPlayTypes.Nspf && p.OptionCode == "0");
     }
 

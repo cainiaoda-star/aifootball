@@ -160,6 +160,8 @@ public sealed class ScorelineModel
     /// </summary>
     private readonly bool _crossLeague;
 
+    private readonly Dictionary<string, (double AttSum, double DefSum, double Weight, int Games)> _ownTeamRatios;
+
     private ScorelineModel(
         bool ready,
         double globalHome,
@@ -173,13 +175,15 @@ public sealed class ScorelineModel
         Dictionary<string, double>? leagueStrength = null,
         DateTime? fitFrom = null,
         DateTime? fitTo = null,
-        int fitGames = 0)
+        int fitGames = 0,
+        Dictionary<string, (double AttSum, double DefSum, double Weight, int Games)>? ownTeamRatios = null)
     {
         Ready = ready;
         _globalHome = globalHome;
         _globalAway = globalAway;
         _leagues = leagues;
         _teams = teams;
+        _ownTeamRatios = ownTeamRatios ?? new Dictionary<string, (double AttSum, double DefSum, double Weight, int Games)>(StringComparer.Ordinal);
         _teamTotals = teamTotals;
         _globalNames = new HashSet<string>(teamTotals.Keys, StringComparer.Ordinal);
         _globalCore = BuildCoreIndex(_globalNames);
@@ -193,7 +197,7 @@ public sealed class ScorelineModel
         FitGames = fitGames;
     }
 
-    public static ScorelineModel Empty { get; } = new(false, 1.45, 1.15, new(), new(), new(), new(), -0.1);
+    public static ScorelineModel Empty { get; } = new(false, 1.45, 1.15, new(), new(), new(), new(), DefaultRho);
 
     public bool Ready { get; }
 
@@ -687,24 +691,30 @@ public sealed class ScorelineModel
         // 这样荷甲 1.6 球/场的队和意甲 1.2 球/场的队才可比，跨联赛累计不会把联赛风格当成球队实力。
         // 方案 1（2026-11-05）：有联赛强度系数时，把场均再除以强度——强联赛的进球更有含金量，
         // 归一后才能跨联赛比。荷甲场均 2.8 球（进攻性强）不等于荷甲队比意甲队强。
+        // 2026-12-26 修复 P1-1 & P1-3：
+        // - ownTeamRatios：同联赛按主/客场场均分别归一（消除小样本主客赛程偏斜）；
+        // - teamTotals：跨联赛归一时强度倍率方向修正——强联赛(s>1)进攻乘以强度、失球除以强度。
+        var ownTeamRatios = new Dictionary<string, (double AttSum, double DefSum, double Weight, int Games)>(StringComparer.Ordinal);
         var teamTotals = new Dictionary<string, (double AttSum, double DefSum, double Weight, int Games)>(StringComparer.Ordinal);
         foreach (var s in usable)
         {
             var w = WeightOf(s);
             var lg = s.LeagueName?.Trim() ?? "";
-            var sHome = strength.TryGetValue(lg, out var sh) ? sh : 1.0;
-            var sAway = strength.TryGetValue(lg, out var sa) ? sa : 1.0;
-            var hAvg = Math.Max(0.4, LgHome(lg) * sHome);
-            var aAvg = Math.Max(0.4, LgAway(lg) * sAway);
-            AddTotal(teamTotals, s.HomeTeam.Trim(), s.HomeScore / hAvg, s.AwayScore / aAvg, w);
-            AddTotal(teamTotals, s.AwayTeam.Trim(), s.AwayScore / aAvg, s.HomeScore / hAvg, w);
+            var lgH = Math.Max(0.4, LgHome(lg));
+            var lgA = Math.Max(0.4, LgAway(lg));
+            AddTotal(ownTeamRatios, Key(lg, s.HomeTeam), s.HomeScore / lgH, s.AwayScore / lgA, w);
+            AddTotal(ownTeamRatios, Key(lg, s.AwayTeam), s.AwayScore / lgA, s.HomeScore / lgH, w);
+
+            var str = strength.TryGetValue(lg, out var st) && st > 0 ? st : 1.0;
+            AddTotal(teamTotals, s.HomeTeam.Trim(), (s.HomeScore / lgH) * str, (s.AwayScore / lgA) / str, w);
+            AddTotal(teamTotals, s.AwayTeam.Trim(), (s.AwayScore / lgA) * str, (s.HomeScore / lgH) / str, w);
         }
 
         var namesByLeague = BuildNameIndex(teams);
         // ρ 固定（2026-11-13 用户拍板选项 B，见 DefaultRho 的注释）：不再调 FitRho 估计。
         // 官方理由是可复现，不是「更准」——拟合出的 −0.060 在前向测试集上 1X2 显著更差。
         var model = new ScorelineModel(true, globalHome, globalAway, leagues, teams, teamTotals, namesByLeague,
-            DefaultRho, crossLeague, strength, fitFrom, fitTo, fitGames);
+            DefaultRho, crossLeague, strength, fitFrom, fitTo, fitGames, ownTeamRatios);
         model.Trace = FitModelTrace.Capture(
             paired.Select(p => p.trace).ToList(),
             leagues, teams, teamTotals, globalHome, globalAway,
@@ -765,13 +775,15 @@ public sealed class ScorelineModel
 
         // 第二步：收集跨联赛交手（两队主联赛不同），记净胜球差 + 谁主场。
         // 一个联赛队形如 { 净胜球和, 场次 }，主场优势作为全局常数在解里一并估。
-        var cross = new List<(string HomeLg, string AwayLg, double Diff)>();
+        // 2026-12-26 修复 P1-1：用对数比分比 ln((h+0.5)/(a+0.5)) 拟合加性对数强度，
+        // 这样 Math.Exp(sArr[i] - mean) 才是量纲一致的乘性强度倍率（而非把加性净胜球直接 Exp）。
+        var cross = new List<(string HomeLg, string AwayLg, double LogRatio)>();
         foreach (var s in samples)
         {
             if (!mainLeague.TryGetValue(s.HomeTeam, out var hl)) continue;
             if (!mainLeague.TryGetValue(s.AwayTeam, out var al)) continue;
             if (hl == al) continue;   // 同联赛不算跨联赛
-            cross.Add((hl, al, s.HomeScore - s.AwayScore));
+            cross.Add((hl, al, Math.Log((s.HomeScore + 0.5) / (s.AwayScore + 0.5))));
         }
         if (cross.Count < minGames) return new Dictionary<string, double>(StringComparer.Ordinal);
 
@@ -904,7 +916,7 @@ public sealed class ScorelineModel
     public ScorelineModel WithRho(double rho)
         => Ready
             ? new ScorelineModel(true, _globalHome, _globalAway, _leagues, _teams, _teamTotals,
-                _namesByLeague, rho, _crossLeague, _leagueStrength, FitFrom, FitTo, FitGames)
+                _namesByLeague, rho, _crossLeague, _leagueStrength, FitFrom, FitTo, FitGames, _ownTeamRatios)
             : Empty;
 
     /// <summary>
@@ -924,9 +936,10 @@ public sealed class ScorelineModel
             if (string.IsNullOrWhiteSpace(s.HomeTeam) || string.IsNullOrWhiteSpace(s.AwayTeam)) continue;
             if (s.HomeScore < 0 || s.AwayScore < 0 || s.HomeScore > 12 || s.AwayScore > 12) continue;
             var (lh, la) = Lambdas(s.LeagueName, s.HomeTeam, s.AwayTeam, null);
-            var tau = Tau(s.HomeScore, s.AwayScore, lh, la);
+            var tau = s.HomeScore <= 1 && s.AwayScore <= 1 ? Tau(s.HomeScore, s.AwayScore, lh, la) : 1d;
             if (tau <= 1e-6) continue;
-            var p = tau * Poisson(Math.Min(s.HomeScore, MaxGoals), lh) * Poisson(Math.Min(s.AwayScore, MaxGoals), la);
+            // 2026-12-26 修复 P1-2：不得用 Math.Min(score, MaxGoals) 将 7..12 球折叠到 6 球概率上。
+            var p = tau * Poisson(s.HomeScore, lh) * Poisson(s.AwayScore, la);
             if (p <= 1e-12) p = 1e-12;
             sum += Math.Log(p);
             n++;
@@ -962,8 +975,9 @@ public sealed class ScorelineModel
         if (ouLine is > 0 && lh + la > 0)
         {
             var scale = Math.Clamp((double)ouLine.Value / (lh + la), 0.65, 1.55);
-            lh *= scale;
-            la *= scale;
+            // 2026-12-26 修复 P1-2：缩放后再 Clamp，避免 lh/la 被放大到 4.5*1.55=6.975 突破网格上限。
+            lh = Math.Clamp(lh * scale, 0.15, 4.5);
+            la = Math.Clamp(la * scale, 0.15, 4.5);
         }
         return (lh, la);
     }
@@ -992,8 +1006,15 @@ public sealed class ScorelineModel
         if (resolved is null) return (1, 1);
 
         // 先看本联赛自己的样本。够 5 场就用它——同联赛的攻防是同一个竞争环境里的数字，
-        // 直接比较最可靠，别没事去掺别的赛事。
-        if (_teams.TryGetValue(Key(league, resolved), out var own) && own.Games >= MinOwnGames)
+        // 2026-12-26 修复 P1-3：优先使用主/客场各自归一的 ownTeamRatios，消除小样本主客偏斜。
+        var ownKey = Key(league, resolved);
+        if (_ownTeamRatios.TryGetValue(ownKey, out var ownRatio) && ownRatio.Games >= MinOwnGames)
+        {
+            var attack = (ownRatio.AttSum + PriorGames) / (ownRatio.Weight + PriorGames);
+            var defense = (ownRatio.DefSum + PriorGames) / (ownRatio.Weight + PriorGames);
+            return (Math.Clamp(attack, 0.2, 4.5), Math.Clamp(defense, 0.2, 4.5));
+        }
+        if (_teams.TryGetValue(ownKey, out var own) && own.Games >= MinOwnGames)
         {
             var attack = (own.For + PriorGames * teamAvg) / (own.Weight + PriorGames) / teamAvg;
             var defense = (own.Against + PriorGames * teamAvg) / (own.Weight + PriorGames) / teamAvg;

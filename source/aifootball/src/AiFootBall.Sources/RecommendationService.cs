@@ -539,9 +539,21 @@ public sealed class RecommendationService
             var changed = HitProbabilityService.Stamp(rec, hitSnap, spfHome, spfDraw, spfAway, ah.Open, ah.Close);
             if (changed)
             {
+                var sideAfterStamp = rec.RecResult;
                 RecommendationEngine.ReapplyGuards(
                     rec, delta, ah.Open, ah.Close, lateDelta, homePts, awayPts,
                     spfHome, spfDraw, spfAway);
+                // 2026-12-26 修复 P2-4：若 ReapplyGuards 把方向改回或清空，必须同步重算/清空原方向的赔率与概率字段。
+                if (rec.RecResult != sideAfterStamp)
+                {
+                    rec.PickOdds = null;
+                    rec.MarketProb = null;
+                    rec.HitProbability = null;
+                    rec.HitProbabilityNote = null;
+                    rec.ModelTag = null;
+                    if (rec.RecResult is '3' or '1' or '0')
+                        HitProbabilityService.Stamp(rec, hitSnap, spfHome, spfDraw, spfAway, ah.Open, ah.Close);
+                }
             }
             RecommendationEngine.ApplyScoreline(rec, hitSnap.Scores, spfHome, spfAway);
 

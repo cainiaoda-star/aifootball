@@ -318,6 +318,12 @@ public static partial class TurnGuard
                 return s.Value.H > s.Value.A ? '3' : s.Value.H == s.Value.A ? '1' : '0';
             }
 
+            case JcPlayTypes.Spf:
+                return optionCode switch { "3" => '3', "1" => '1', "0" => '0', _ => null };
+
+            case JcPlayTypes.Nspf:
+                return optionCode switch { "3" => '3', "0" => '0', _ => null };
+
             default:
                 return null;
         }

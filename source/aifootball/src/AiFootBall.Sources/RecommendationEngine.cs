@@ -138,7 +138,8 @@ public static class RecommendationEngine
         if (oddsDown && homeHot && !oddsBigDown)
         {
             rec.RecResult = '3';
-            rec.Confidence = 85.7m;
+            // 2026-12-26 修复 P1-6：去除小样本 6/7 硬编码 85.7%，改为信号等级基线置信度。
+            rec.Confidence = 65m;
             rec.SignalLevel = 3;
             rec.Tags |= SignalTag.OddsSmallDrop | SignalTag.ExchangeHot;
             rec.SignalDesc = $"赔率主胜小降({homeOddsDelta:F2}) + 必发主胜偏热({ratioHome}%)";
@@ -147,7 +148,7 @@ public static class RecommendationEngine
         {
             // 小升或大升 + 客热：客向双信号（大升不按诱盘处理）
             rec.RecResult = '0';
-            rec.Confidence = oddsBigUp ? 78m : 71.4m;
+            rec.Confidence = oddsBigUp ? 65m : 62m;
             rec.SignalLevel = 3;
             rec.Tags |= SignalTag.ExchangeHot;
             if (oddsBigUp) rec.Tags |= SignalTag.OddsBigRise;
@@ -206,7 +207,7 @@ public static class RecommendationEngine
         {
             // 小降单信号：近60日主胜约 53%，略高于持平，可参考
             rec.RecResult = '3';
-            rec.Confidence = 61.3m;
+            rec.Confidence = 60m;
             rec.SignalLevel = 2;
             rec.Tags |= SignalTag.OddsSmallDrop;
             rec.SignalDesc = $"赔率主胜小降({homeOddsDelta:F2})";
@@ -225,7 +226,7 @@ public static class RecommendationEngine
         {
             // 大升单信号：客向偏强，可进精选（与大降不对称）
             rec.RecResult = '0';
-            rec.Confidence = 62m;
+            rec.Confidence = 60m;
             rec.SignalLevel = 2;
             rec.Tags |= SignalTag.OddsBigRise | SignalTag.AwayPick;
             rec.SignalDesc = $"赔率主胜大升({homeOddsDelta:F2})，看客胜";
@@ -233,7 +234,7 @@ public static class RecommendationEngine
         else if (oddsUp)
         {
             rec.RecResult = '0';
-            rec.Confidence = 41.7m;
+            rec.Confidence = 45m;
             rec.SignalLevel = 1;
             rec.SignalDesc = $"赔率主胜上升({homeOddsDelta:F2})，弱信号";
         }
@@ -249,7 +250,7 @@ public static class RecommendationEngine
         else if (awayHot)
         {
             rec.RecResult = '0';
-            rec.Confidence = 55.6m;
+            rec.Confidence = 50m;
             rec.SignalLevel = 1;
             rec.Tags |= SignalTag.ExchangeHot;
             rec.SignalDesc = $"必发客胜偏热({ratioAway}%)，弱信号";
@@ -260,7 +261,7 @@ public static class RecommendationEngine
             rec.RecResult = '3';
             if (spfHome is > 1m and <= DeepHomeEuMax)
             {
-                rec.Confidence = 73.8m;
+                rec.Confidence = 62m;
                 rec.SignalLevel = 2;
                 rec.SignalDesc = $"亚盘主让深({asianClose:0.##})，低水主胜";
             }
@@ -532,7 +533,8 @@ public static class RecommendationEngine
             {
                 rec.SignalLevel = 1;
                 rec.Confidence = 45m;
-                rec.SignalDesc += "；缺少赔率，无法确认水位，不发布";
+                rec.Tags |= SignalTag.NotFeatured;
+                rec.SignalDesc += "；缺少赔率，无法确认水位，不进精选、不发布";
             }
             return;
         }
