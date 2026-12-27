@@ -536,6 +536,8 @@ public sealed class RecommendationService
             if (c.MatchId is long euId && closingEu.TryGetValue(euId, out var euClose))
                 rec.HomeWinEuClose = euClose.Home;
 
+            var sideBeforeStamp = rec.RecResult;
+            var tagsBeforeStamp = rec.Tags;
             var changed = HitProbabilityService.Stamp(rec, hitSnap, spfHome, spfDraw, spfAway, ah.Open, ah.Close);
             if (changed)
             {
@@ -543,9 +545,13 @@ public sealed class RecommendationService
                 RecommendationEngine.ReapplyGuards(
                     rec, delta, ah.Open, ah.Close, lateDelta, homePts, awayPts,
                     spfHome, spfDraw, spfAway);
-                // 2026-12-26 修复 P2-4：若 ReapplyGuards 把方向改回或清空，必须同步重算/清空原方向的赔率与概率字段。
+                // 2026-12-26 修复 P2-4；2026-12-27 清理首次 Stamp 废弃方向写入的残余标签。
                 if (rec.RecResult != sideAfterStamp)
                 {
+                    if (rec.RecResult != '1' && (tagsBeforeStamp & SignalTag.DrawByModel) == 0)
+                        rec.Tags &= ~SignalTag.DrawByModel;
+                    if (rec.RecResult != '0' && (tagsBeforeStamp & SignalTag.AwayPick) == 0)
+                        rec.Tags &= ~SignalTag.AwayPick;
                     rec.PickOdds = null;
                     rec.MarketProb = null;
                     rec.HitProbability = null;
@@ -1296,7 +1302,7 @@ public sealed class RecommendationService
 
         foreach (var p in open)
         {
-            var dir = TurnGuard.PickDirection(p.PlayType, p.OptionCode);
+            var dir = TurnGuard.PickDirection(p.PlayType, p.OptionCode, p.Handicap);
             var hit = map.TryGetValue((p.MatchId, p.PlayType, p.OptionCode), out var a);
             rows.Add(new TurnGuardScanRow
             {
@@ -1398,7 +1404,7 @@ public sealed class RecommendationService
             // 现在照常进判官（diag 传 null），转向类信号自然不报，但 EV 破线照样拦。
             diagMap.TryGetValue(p.MatchId, out var diag);
 
-            var pickDir = TurnGuard.PickDirection(p.PlayType, p.OptionCode);
+            var pickDir = TurnGuard.PickDirection(p.PlayType, p.OptionCode, p.Handicap);
 
             (decimal OddsAtIssue, decimal OddsNow)? rangSheng = null;
             if (nspfOpen.TryGetValue(p.MatchId, out var openWin) && nspf.TryGetValue(p.MatchId, out var now))

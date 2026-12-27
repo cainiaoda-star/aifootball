@@ -30,8 +30,9 @@ public static class BoardCuratedDisplay
         if (item.LatestSnapshotOdds is not decimal latest || latest <= 0) return false;
         var basis = OddsDriftBasis(item);
         if (basis <= 0) return false;
-        var rel = Math.Abs(latest - basis) / basis;
-        return rel >= OddsDriftRelativeThreshold;
+        // 2026-12-27 修复：仅拦截不利方向的显著升水（市场抛弃该选项），不再对称误杀降水确认。
+        var relUp = (latest - basis) / basis;
+        return relUp >= OddsDriftRelativeThreshold;
     }
 
     public static string FormatOddsDriftReason(MilkCuratedInput item)
@@ -188,15 +189,17 @@ public static class BoardCuratedDisplay
     }
 
     /// <summary>
-    /// 北单精选模型−市场分层（2026-12-26 修复 P1-7 / A3 对称区间）：
-    /// 0 = 双概率齐全且 |差值| ≤ 5pp；1 = 5pp &lt; |差值| &lt; 15pp 或缺双概率无法算差值。
-    /// 同档内按让球概率降序，再按输入序稳定。
+    /// 北单精选模型−市场分层（2026-12-27 修复：区分正负号，不再奖励负 edge）：
+    /// 0 = 双概率齐全且 0 &lt;= gap &lt;= 5pp（模型不低于市场且偏差可控）；
+    /// 1 = gap &gt; 5pp（且 &lt; 15pp）或缺双概率；
+    /// 2 = -15pp &lt; gap &lt; 0（模型低于市场，负 edge 置后）。
     /// </summary>
     public static int BdModelMarketPreferTier(decimal? modelMarketGapPp)
     {
-        if (modelMarketGapPp is null) return 1;
-        if (Math.Abs(modelMarketGapPp.Value) <= BdModelMarketPreferMaxPp) return 0;
-        return 1;
+        if (modelMarketGapPp is not decimal g) return 1;
+        if (g >= 0m && g <= BdModelMarketPreferMaxPp) return 0;
+        if (g > BdModelMarketPreferMaxPp) return 1;
+        return 2;
     }
 
     public static CuratedFilterResult<BdSpfPick> FilterBdSteady(IReadOnlyList<BdSpfPick> steady)

@@ -1805,14 +1805,11 @@ public static class MilkPickEngine
                     bqPick.HighReversalFavorite = highRevFav;
                     bqPick.CrushFavorite = crushFav;
 
-                    // 胜平(3-1)/负平(0-1) 换用 HalfDrawModel 的概率（2026-11-08 接入选注）。
-                    // 这两档竞彩报同一个价，价格不含方向信息，所以**不能掺盘口**——
-                    // Blend 会把市场那份相同的隐含概率混回来，正好把模型算出的方向差抹平。
-                    if (halfDraw is not null && (pt.OptionCode == "3-1" || pt.OptionCode == "0-1"))
+                    // 2026-12-27：遵照 HalfDrawModel 自身结论「负平(0-1)系统性高估，永不购买」，不再绕过 Blend 推荐 0-1。
+                    if (halfDraw is not null && pt.OptionCode == "0-1") continue;
+                    if (halfDraw is not null && pt.OptionCode == "3-1")
                     {
-                        var refinedPct = pt.OptionCode == "3-1"
-                            ? halfDraw.ProbWinDraw
-                            : halfDraw.ProbLoseDraw;
+                        var refinedPct = halfDraw.ProbWinDraw;
                         if (refinedPct <= 0) continue;
                         bqPick.HalfDrawRefined = true;
                         matchPicks.Add(WithProbability(bqPick, refinedPct / 100m));
@@ -1822,13 +1819,9 @@ public static class MilkPickEngine
                     }
 
                     if (p <= 0) continue;
-                    // 市场一致性闸（2026-11-07）：混合概率超过市场隐含 1.6 倍即判「模型跑飞了」（BqModelOverMarketMax = 1.6m）。
-                    // 半全场的联合概率会把 λ 的偏差放大，不设这道闸，模型估偏的场次会靠虚高 EV 霸榜。
-                    // 注：此处按 blended 判定（w=0.5 时等价允许纯模型约 ≤ 2.2 倍市场）。
-                    // 注意量纲：Blend 返回 0~1 的小数（ModelProbability 落库时才 ×100），
-                    // 市场隐含也必须是小数，写成 100/odds/over 会恒假（当日已栽过一次）。
-                    var blended = Blend((decimal)p, pt.Odds, bqOver, pt.PlayType, bqNorm);
-                    if (bqOver > 0 && blended > 1m / pt.Odds / bqOver * BqModelOverMarketMax) continue;
+                    // 市场一致性闸（2026-12-27 修复口径）：按纯模型值 pure 判定 <= 市场隐含 × BqModelOverMarketMax (1.6m)，
+                    // 避免此前拿 blended 判导致 w=0.5 时实际放行 pure 2.2 倍市场。
+                    if (bqOver > 0 && (decimal)p > 1m / pt.Odds / bqOver * BqModelOverMarketMax) continue;
                     // 模型纯值 ÷ 市场隐含（2026-11-08 加，落库 FbMilkPick.ModelVsMarketRatio）。
                     //
                     // 这是全榜唯一一个「模型自己怎么看这注」的数字。落库的 ModelProbability 是

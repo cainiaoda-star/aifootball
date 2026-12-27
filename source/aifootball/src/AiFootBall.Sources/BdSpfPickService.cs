@@ -293,6 +293,7 @@ public sealed class BdSpfPickService
         pick.Confidence = (int)Math.Round(drawProb);
         var hcp = r.Handicap is decimal h ? $"{h:0.##}" : "?";
         pick.Reason = $"让{hcp} 让平；赢球不赢盘（大热+深盘，只赢1球概率高）" +
+                      (reversed ? "；主胜假热门反向，不进串关" : "") +
                       (r.RatioHome is decimal rh ? $"；主胜必发 {rh:0.#}%" : "") +
                       (drawOdds is decimal o ? $"；SP {o:0.00}" : "");
         return pick;
@@ -319,8 +320,8 @@ public sealed class BdSpfPickService
             HandicapSide = hside,
             HandicapSideName = hsideName,
             HandicapProbability = r.HandicapProbability,
-            // 模型 vs 市场双留（2026-11-11）：方向是按市场概率选的，所以 HandicapProbability 就是市场值。
-            // 不把模型自己的概率也存下来，就永远无法回答「这套推荐到底比盘口准不准」。
+            // 模型 vs 市场双留（2026-11-11）：ApplyBdHandicap 写入的 HandicapProbability 为模型反推值，
+            // 与市场去水 HandicapMarketProb 配对才能回答「谁更准」。
             HandicapModelProb = r.HandicapModelProbability,
             HandicapMarketProb = r.HandicapMarketProbability,
             HandicapOdds = r.HandicapOdds,

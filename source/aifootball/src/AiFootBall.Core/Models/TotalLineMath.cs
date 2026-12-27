@@ -131,7 +131,9 @@ public static class TotalLineMath
         rec.OuNote = null;
         if (rec.TotalLine is not decimal line) return;
 
-        var team = scores?.ExpectedGoals(rec.LeagueName, rec.HomeTeam, rec.AwayTeam, line);
+        // 2026-12-27 修复：必须用未经大小球盘口缩放的纯模型期望；
+        // 若先将 λ_total 缩放到 line 再比较 Over/Under，泊松右偏会导致 OU=2.5 机械性永远喊「小 54.4%」。
+        var team = scores?.ExpectedGoalsRaw(rec.LeagueName, rec.HomeTeam, rec.AwayTeam);
         // 2026-12-26 修复 P2-8：无球队样本时不靠「盘口对半拆的对称泊松」硬选大/小。
         if (team is null)
         {

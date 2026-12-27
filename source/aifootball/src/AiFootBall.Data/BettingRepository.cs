@@ -527,7 +527,11 @@ public sealed class BettingRepository
     private static string FreshFilter(double? hours, string column = "CapturedAt")
         => hours is > 0 ? $" AND {column} >= DATEADD(MINUTE, -{(int)(hours.Value * 60)}, SYSDATETIME())" : "";
 
-    /// <summary>按 fid 批量取欧赔主胜/平局 初盘→终盘变化（平均值 CompanyId=0）</summary>
+    private static string FreshCond(double? hours, string column = "CapturedAt")
+        => hours is > 0 ? $" AND {column} >= DATEADD(MINUTE, -{(int)(hours.Value * 60)}, SYSDATETIME())" : "";
+
+    /// <summary>按 fid 批量取欧赔主胜/平局 初盘→终盘变化（平均值 CompanyId=0）。
+    /// 2026-12-27 修复：FreshFilter 仅作用于终盘 IsOpening=0，避免初盘行超 8h 被误删导致 Delta 变 null。</summary>
     public async Task<Dictionary<long, (decimal? Home, decimal? Draw)>> GetEuOddsDeltaAsync(
         IEnumerable<long> matchIds, CancellationToken ct = default, double? freshHours = null)
     {
@@ -536,16 +540,17 @@ public sealed class BettingRepository
 
         await using var conn = await _factory.OpenAsync(ct);
         var result = new Dictionary<long, (decimal?, decimal?)>();
+        var freshClose = FreshCond(freshHours);
         foreach (var chunk in Chunk(ids))
         {
             var rows = await conn.QueryAsync<EuDeltaRow>(new CommandDefinition(
                 $@"SELECT MatchId,
-                         MAX(CASE WHEN IsOpening = 0 THEN HomeWin END)
+                         MAX(CASE WHEN IsOpening = 0{freshClose} THEN HomeWin END)
                        - MAX(CASE WHEN IsOpening = 1 THEN HomeWin END) AS HomeDelta,
-                         MAX(CASE WHEN IsOpening = 0 THEN Draw END)
+                         MAX(CASE WHEN IsOpening = 0{freshClose} THEN Draw END)
                        - MAX(CASE WHEN IsOpening = 1 THEN Draw END) AS DrawDelta
                   FROM dbo.FbOdds
-                  WHERE MatchId IN @ids AND OddsType = 'EU' AND CompanyId = 0{FreshFilter(freshHours)}
+                  WHERE MatchId IN @ids AND OddsType = 'EU' AND CompanyId = 0
                   GROUP BY MatchId",
                 new { ids = chunk }, cancellationToken: ct));
             foreach (var row in rows)
@@ -676,7 +681,8 @@ public sealed class BettingRepository
         return result;
     }
 
-    /// <summary>亚盘初盘和终盘。终盘比初盘更小表示更看好主队。</summary>
+    /// <summary>亚盘初盘和终盘。终盘比初盘更小表示更看好主队。
+    /// 2026-12-27 修复：FreshFilter 仅作用于终盘 IsOpening=0，保留早于 8h 的初盘。</summary>
     public async Task<Dictionary<long, (decimal? Open, decimal? Close)>> GetAsianMoveAsync(
         IEnumerable<long> matchIds, CancellationToken ct = default, double? freshHours = null)
     {
@@ -685,14 +691,15 @@ public sealed class BettingRepository
 
         await using var conn = await _factory.OpenAsync(ct);
         var result = new Dictionary<long, (decimal?, decimal?)>();
+        var freshClose = FreshCond(freshHours);
         foreach (var chunk in Chunk(ids))
         {
             var rows = await conn.QueryAsync<AsianMoveRow>(new CommandDefinition(
                 $@"SELECT MatchId,
                          MAX(CASE WHEN IsOpening = 1 THEN Handicap END) AS OpenHcp,
-                         MAX(CASE WHEN IsOpening = 0 THEN Handicap END) AS CloseHcp
+                         MAX(CASE WHEN IsOpening = 0{freshClose} THEN Handicap END) AS CloseHcp
                   FROM dbo.FbOdds
-                  WHERE MatchId IN @ids AND OddsType = 'AH' AND CompanyId = 0{FreshFilter(freshHours)}
+                  WHERE MatchId IN @ids AND OddsType = 'AH' AND CompanyId = 0
                   GROUP BY MatchId",
                 new { ids = chunk }, cancellationToken: ct));
             foreach (var row in rows)
@@ -701,7 +708,8 @@ public sealed class BettingRepository
         return result;
     }
 
-    /// <summary>完场且有终盘欧赔的样本，供命中率模型按时间切分。</summary>
+    /// <summary>完场且有严格赛前终盘欧赔的样本，供命中率模型按时间切分。
+    /// 2026-12-27 修复 P0-4 未来泄漏：EU / AH / FbExchange 全部强制 CapturedAt <= MatchTime。</summary>
     public async Task<List<HitTrainingRow>> GetHitTrainingRowsAsync(CancellationToken ct = default)
     {
         await using var conn = await _factory.OpenAsync(ct);
@@ -713,29 +721,33 @@ public sealed class BettingRepository
                      ex.RatioHome, ex.RatioDraw, ex.RatioAway
               FROM dbo.FbMatch f
               JOIN (
-                  SELECT MatchId,
-                         MAX(CASE WHEN IsOpening = 1 THEN HomeWin END) AS HomeOpen,
-                         MAX(CASE WHEN IsOpening = 0 THEN HomeWin END) AS HomeWin,
-                         MAX(CASE WHEN IsOpening = 0 THEN Draw END) AS Draw,
-                         MAX(CASE WHEN IsOpening = 0 THEN AwayWin END) AS AwayWin
-                  FROM dbo.FbOdds
-                  WHERE OddsType = 'EU' AND CompanyId = 0
-                  GROUP BY MatchId
+                  SELECT o.MatchId,
+                         MAX(CASE WHEN o.IsOpening = 1 THEN o.HomeWin END) AS HomeOpen,
+                         MAX(CASE WHEN o.IsOpening = 0 THEN o.HomeWin END) AS HomeWin,
+                         MAX(CASE WHEN o.IsOpening = 0 THEN o.Draw END) AS Draw,
+                         MAX(CASE WHEN o.IsOpening = 0 THEN o.AwayWin END) AS AwayWin
+                  FROM dbo.FbOdds o
+                  JOIN dbo.FbMatch m ON m.MatchId = o.MatchId
+                  WHERE o.OddsType = 'EU' AND o.CompanyId = 0 AND o.CapturedAt <= m.MatchTime
+                  GROUP BY o.MatchId
               ) eu ON eu.MatchId = f.MatchId
               LEFT JOIN (
-                  SELECT MatchId,
-                         MAX(CASE WHEN IsOpening = 1 THEN Handicap END) AS OpenHcp,
-                         MAX(CASE WHEN IsOpening = 0 THEN Handicap END) AS CloseHcp
-                  FROM dbo.FbOdds
-                  WHERE OddsType = 'AH' AND CompanyId = 0
-                  GROUP BY MatchId
+                  SELECT o.MatchId,
+                         MAX(CASE WHEN o.IsOpening = 1 THEN o.Handicap END) AS OpenHcp,
+                         MAX(CASE WHEN o.IsOpening = 0 THEN o.Handicap END) AS CloseHcp
+                  FROM dbo.FbOdds o
+                  JOIN dbo.FbMatch m ON m.MatchId = o.MatchId
+                  WHERE o.OddsType = 'AH' AND o.CompanyId = 0 AND o.CapturedAt <= m.MatchTime
+                  GROUP BY o.MatchId
               ) ah ON ah.MatchId = f.MatchId
               LEFT JOIN (
                   SELECT MatchId, RatioHome, RatioDraw, RatioAway
                   FROM (
-                      SELECT MatchId, RatioHome, RatioDraw, RatioAway,
-                             ROW_NUMBER() OVER (PARTITION BY MatchId ORDER BY CapturedAt DESC) AS rn
-                      FROM dbo.FbExchange
+                      SELECT e.MatchId, e.RatioHome, e.RatioDraw, e.RatioAway,
+                             ROW_NUMBER() OVER (PARTITION BY e.MatchId ORDER BY e.CapturedAt DESC) AS rn
+                      FROM dbo.FbExchange e
+                      JOIN dbo.FbMatch m ON m.MatchId = e.MatchId
+                      WHERE e.CapturedAt <= m.MatchTime
                   ) t
                   WHERE rn = 1
               ) ex ON ex.MatchId = f.MatchId
@@ -926,17 +938,18 @@ public sealed class BettingRepository
         return result;
     }
 
-    /// <summary>已结算推荐按方向和水位段汇总，用来把单场概率往真实命中收缩。</summary>
+    /// <summary>已结算推荐按方向和水位段汇总。
+    /// 2026-12-27 修复 P0-4：优先使用 PickOdds（仅在缺失时回退严格赛前 FbOdds），移除硬编码 Confidence>=60 选择偏差。</summary>
     public async Task<List<HitRateMath.HitBucketCount>> GetHitBucketsAsync(CancellationToken ct = default)
     {
         await using var conn = await _factory.OpenAsync(ct);
         var rows = await conn.QueryAsync<HitRateMath.HitBucketCount>(new CommandDefinition(
             @"SELECT r.RecResult AS Side,
                      CASE
-                         WHEN picked < 1.40 THEN 'lt14'
-                         WHEN picked < 2 THEN '14to2'
-                         WHEN picked < 3 THEN '2to3'
-                         WHEN picked < 5 THEN '3to5'
+                         WHEN p.picked < 1.40 THEN 'lt14'
+                         WHEN p.picked < 2 THEN '14to2'
+                         WHEN p.picked < 3 THEN '2to3'
+                         WHEN p.picked < 5 THEN '3to5'
                          ELSE 'ge5'
                      END AS Band,
                      COUNT(*) AS Total,
@@ -947,32 +960,33 @@ public sealed class BettingRepository
                   FROM dbo.Recommendation
                   WHERE MatchId IS NOT NULL
               ) r
-              JOIN (
-                  SELECT MatchId,
-                         MAX(CASE WHEN IsOpening = 0 THEN HomeWin END) AS HomeWin,
-                         MAX(CASE WHEN IsOpening = 0 THEN Draw END) AS Draw,
-                         MAX(CASE WHEN IsOpening = 0 THEN AwayWin END) AS AwayWin
-                  FROM dbo.FbOdds
-                  WHERE OddsType = 'EU' AND CompanyId = 0
-                  GROUP BY MatchId
+              LEFT JOIN (
+                  SELECT o.MatchId,
+                         MAX(CASE WHEN o.IsOpening = 0 THEN o.HomeWin END) AS HomeWin,
+                         MAX(CASE WHEN o.IsOpening = 0 THEN o.Draw END) AS Draw,
+                         MAX(CASE WHEN o.IsOpening = 0 THEN o.AwayWin END) AS AwayWin
+                  FROM dbo.FbOdds o
+                  JOIN dbo.FbMatch m ON m.MatchId = o.MatchId
+                  WHERE o.OddsType = 'EU' AND o.CompanyId = 0 AND o.CapturedAt <= m.MatchTime
+                  GROUP BY o.MatchId
               ) eu ON eu.MatchId = r.MatchId
-              CROSS APPLY (SELECT CASE r.RecResult
+              CROSS APPLY (SELECT COALESCE(NULLIF(r.PickOdds, 0),
+                               CASE r.RecResult
                                WHEN '3' THEN eu.HomeWin
                                WHEN '1' THEN eu.Draw
-                               ELSE eu.AwayWin END AS picked) p
+                               ELSE eu.AwayWin END) AS picked) p
               WHERE r.rn = 1
                 AND r.IsCoverAll = 0
                 AND r.RecResult IN ('3','1','0')
                 AND r.Hit IS NOT NULL
-                AND r.Confidence >= 60
                 AND r.Board IN ('jc','bd')
                 AND p.picked > 1
               GROUP BY r.RecResult,
                        CASE
-                           WHEN picked < 1.40 THEN 'lt14'
-                           WHEN picked < 2 THEN '14to2'
-                           WHEN picked < 3 THEN '2to3'
-                           WHEN picked < 5 THEN '3to5'
+                           WHEN p.picked < 1.40 THEN 'lt14'
+                           WHEN p.picked < 2 THEN '14to2'
+                           WHEN p.picked < 3 THEN '2to3'
+                           WHEN p.picked < 5 THEN '3to5'
                            ELSE 'ge5'
                        END",
             cancellationToken: ct));

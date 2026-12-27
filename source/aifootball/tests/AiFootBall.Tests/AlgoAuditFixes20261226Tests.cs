@@ -316,4 +316,33 @@ public sealed class AlgoAuditFixes20261226Tests
         Assert.Equal(JcPlayTypes.Bf, res.Shown[0].PlayType);
         Assert.Equal(JcPlayTypes.Jq, res.Shown[1].PlayType);
     }
+
+    [Fact]
+    public void Batch1_BoardCurated_BdTierPrefersPositiveEdge_AndDriftIgnoresFavorableDrop()
+    {
+        Assert.Equal(0, BoardCuratedDisplay.BdModelMarketPreferTier(2.0m));
+        Assert.Equal(1, BoardCuratedDisplay.BdModelMarketPreferTier(8.0m));
+        Assert.Equal(2, BoardCuratedDisplay.BdModelMarketPreferTier(-2.0m));
+
+        var drop = new MilkCuratedInput(
+            JcPlayTypes.Jq, "英超", false, 3.3m, 4.65m, 3.3m, 23m, true, false, true, 0.74m, 0.76m, 1);
+        var rise = new MilkCuratedInput(
+            JcPlayTypes.Jq, "英超", false, 4.5m, 4.0m, 4.5m, 23m, true, false, true, 0.74m, 0.76m, 2);
+        Assert.False(BoardCuratedDisplay.IsOddsDriftFirstVsLatest(drop));
+        Assert.True(BoardCuratedDisplay.IsOddsDriftFirstVsLatest(rise));
+    }
+
+    [Fact]
+    public void Batch1_TotalLineMath_UsesUnscaledExpectedGoals()
+    {
+        var samples = new List<ScoreSample>();
+        for (var i = 0; i < 30; i++)
+            samples.Add(new ScoreSample { LeagueName = "德甲", HomeTeam = "强攻A", AwayTeam = "弱守B", HomeScore = 3, AwayScore = 1 });
+        var model = ScorelineModel.Fit(samples);
+        var raw = model.ExpectedGoalsRaw("德甲", "强攻A", "弱守B");
+        var scaled = model.ExpectedGoals("德甲", "强攻A", "弱守B", 2.0m);
+        Assert.NotNull(raw);
+        Assert.NotNull(scaled);
+        Assert.True(raw!.Value.Home + raw.Value.Away > scaled!.Value.Home + scaled.Value.Away + 0.5);
+    }
 }

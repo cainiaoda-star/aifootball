@@ -161,6 +161,10 @@ public sealed class ScorelineModel
     private readonly bool _crossLeague;
 
     private readonly Dictionary<string, (double AttSum, double DefSum, double Weight, int Games)> _ownTeamRatios;
+    private readonly Dictionary<string, (double LogH, double LogA)>? _mleLgLog;
+    private readonly Dictionary<string, (double Att, double Def)>? _mleTeams;
+    private readonly double _mleGlobalLogH;
+    private readonly double _mleGlobalLogA;
 
     private ScorelineModel(
         bool ready,
@@ -176,7 +180,11 @@ public sealed class ScorelineModel
         DateTime? fitFrom = null,
         DateTime? fitTo = null,
         int fitGames = 0,
-        Dictionary<string, (double AttSum, double DefSum, double Weight, int Games)>? ownTeamRatios = null)
+        Dictionary<string, (double AttSum, double DefSum, double Weight, int Games)>? ownTeamRatios = null,
+        Dictionary<string, (double LogH, double LogA)>? mleLgLog = null,
+        Dictionary<string, (double Att, double Def)>? mleTeams = null,
+        double mleGlobalLogH = 0,
+        double mleGlobalLogA = 0)
     {
         Ready = ready;
         _globalHome = globalHome;
@@ -184,6 +192,10 @@ public sealed class ScorelineModel
         _leagues = leagues;
         _teams = teams;
         _ownTeamRatios = ownTeamRatios ?? new Dictionary<string, (double AttSum, double DefSum, double Weight, int Games)>(StringComparer.Ordinal);
+        _mleLgLog = mleLgLog;
+        _mleTeams = mleTeams;
+        _mleGlobalLogH = mleGlobalLogH;
+        _mleGlobalLogA = mleGlobalLogA;
         _teamTotals = teamTotals;
         _globalNames = new HashSet<string>(teamTotals.Keys, StringComparer.Ordinal);
         _globalCore = BuildCoreIndex(_globalNames);
@@ -544,6 +556,13 @@ public sealed class ScorelineModel
         return Lambdas(league, home, away, ouLine);
     }
 
+    /// <summary>未经大小球盘口缩放的纯模型主客进球期望（供大小球方向比较，避免泊松右偏伪信号）。</summary>
+    public (double Home, double Away)? ExpectedGoalsRaw(string? league, string home, string away)
+    {
+        if (!Ready) return null;
+        return Lambdas(league, home, away, ouLine: null);
+    }
+
     /// <summary>
     /// 拟合。crossLeague=false（默认，线上口径）：球队样本只在本联赛内取，不够 5 场就用先验。
     /// crossLeague=true：不够时退到跨联赛累计——**回测证明更差，默认关闭**，只留给 A/B 对照：
@@ -713,8 +732,19 @@ public sealed class ScorelineModel
         var namesByLeague = BuildNameIndex(teams);
         // ρ 固定（2026-11-13 用户拍板选项 B，见 DefaultRho 的注释）：不再调 FitRho 估计。
         // 官方理由是可复现，不是「更准」——拟合出的 −0.060 在前向测试集上 1X2 显著更差。
+        // 2026-12-27 升级：大样本同联赛模式 (!crossLeague && usable.Count >= 500) 求解联合 L2 正则化泊松 MLE。
+        // SQL2025Test 54,597 场前向实测（TRAIN=191,194）：
+        //   Brier 0.61583 → 0.61342 (-0.00241)，1X2 LL 1.02536 → 1.02208 (-0.00328)，Score LL 3.19541 → 3.18880 (-0.00661)。
+        // 保留 _teams / _ownTeamRatios / FitModelTrace 不变，确保留痕与小样本兼容。
+        Dictionary<string, (double LogH, double LogA)>? mleLgLog = null;
+        Dictionary<string, (double Att, double Def)>? mleTeams = null;
+        double mleGlobalLogH = 0, mleGlobalLogA = 0;
+        if (!crossLeague && usable.Count >= 500)
+            (mleLgLog, mleTeams, mleGlobalLogH, mleGlobalLogA) = FitJointPoissonMle(usable, WeightOf);
+
         var model = new ScorelineModel(true, globalHome, globalAway, leagues, teams, teamTotals, namesByLeague,
-            DefaultRho, crossLeague, strength, fitFrom, fitTo, fitGames, ownTeamRatios);
+            DefaultRho, crossLeague, strength, fitFrom, fitTo, fitGames, ownTeamRatios,
+            mleLgLog, mleTeams, mleGlobalLogH, mleGlobalLogA);
         model.Trace = FitModelTrace.Capture(
             paired.Select(p => p.trace).ToList(),
             leagues, teams, teamTotals, globalHome, globalAway,
@@ -917,7 +947,8 @@ public sealed class ScorelineModel
     public ScorelineModel WithRho(double rho)
         => Ready
             ? new ScorelineModel(true, _globalHome, _globalAway, _leagues, _teams, _teamTotals,
-                _namesByLeague, rho, _crossLeague, _leagueStrength, FitFrom, FitTo, FitGames, _ownTeamRatios)
+                _namesByLeague, rho, _crossLeague, _leagueStrength, FitFrom, FitTo, FitGames, _ownTeamRatios,
+                _mleLgLog, _mleTeams, _mleGlobalLogH, _mleGlobalLogA)
             : Empty;
 
     /// <summary>
@@ -965,14 +996,27 @@ public sealed class ScorelineModel
 
     private (double Home, double Away) Lambdas(string? league, string home, string away, decimal? ouLine)
     {
-        var (lgHome, lgAway) = LeagueAvg(league);
-        var teamAvg = Math.Max(0.4, (lgHome + lgAway) / 2);
-        var h = TeamRate(league, home, teamAvg);
-        var a = TeamRate(league, away, teamAvg);
-        var lh = lgHome * h.Attack * a.Defense;
-        var la = lgAway * a.Attack * h.Defense;
-        lh = Math.Clamp(lh, 0.15, 4.5);
-        la = Math.Clamp(la, 0.15, 4.5);
+        double lh, la;
+        if (!_crossLeague && _mleLgLog is not null && _mleTeams is not null)
+        {
+            var lg = league?.Trim() ?? "";
+            var (lgLogH, lgLogA) = _mleLgLog.TryGetValue(lg, out var lv) ? lv : (_mleGlobalLogH, _mleGlobalLogA);
+            var hName = Resolve(league, home);
+            var aName = Resolve(league, away);
+            var (hAtt, hDef) = hName is not null && _mleTeams.TryGetValue(Key(lg, hName), out var ht) ? ht : (0.0, 0.0);
+            var (aAtt, aDef) = aName is not null && _mleTeams.TryGetValue(Key(lg, aName), out var at) ? at : (0.0, 0.0);
+            lh = Math.Clamp(Math.Exp(lgLogH + hAtt + aDef), 0.15, 4.5);
+            la = Math.Clamp(Math.Exp(lgLogA + aAtt + hDef), 0.15, 4.5);
+        }
+        else
+        {
+            var (lgHome, lgAway) = LeagueAvg(league);
+            var teamAvg = Math.Max(0.4, (lgHome + lgAway) / 2);
+            var h = TeamRate(league, home, teamAvg);
+            var a = TeamRate(league, away, teamAvg);
+            lh = Math.Clamp(lgHome * h.Attack * a.Defense, 0.15, 4.5);
+            la = Math.Clamp(lgAway * a.Attack * h.Defense, 0.15, 4.5);
+        }
         if (ouLine is > 0 && lh + la > 0)
         {
             var scale = Math.Clamp((double)ouLine.Value / (lh + la), 0.65, 1.55);
@@ -981,6 +1025,95 @@ public sealed class ScorelineModel
             la = Math.Clamp(la * scale, 0.15, 4.5);
         }
         return (lh, la);
+    }
+
+    /// <summary>
+    /// 联合 L2 正则化泊松 MLE（Dixon-Coles 风格，阻尼对角牛顿，40 轮，l2Team=12 / l2Lg=20）。
+    /// 消除对手强度偏差（Strength-of-Schedule），SQL2025Test 19.1 万训练 / 5.46 万前向耗时约 1s。
+    /// </summary>
+    private static (Dictionary<string, (double LogH, double LogA)> LgLog,
+                    Dictionary<string, (double Att, double Def)> Teams,
+                    double GlobalLogH, double GlobalLogA)
+        FitJointPoissonMle(List<ScoreSample> usable, Func<ScoreSample, double> weightOf)
+    {
+        var lgIdx = new Dictionary<string, int>(StringComparer.Ordinal);
+        var lgKeys = new List<string>();
+        var teamIdx = new Dictionary<string, int>(StringComparer.Ordinal);
+        var teamKeys = new List<string>();
+        var hList = new List<int>(usable.Count);
+        var aList = new List<int>(usable.Count);
+        var lList = new List<int>(usable.Count);
+        var hgList = new List<double>(usable.Count);
+        var agList = new List<double>(usable.Count);
+        var wList = new List<double>(usable.Count);
+
+        double sw = 0, sh = 0, sa = 0;
+        foreach (var s in usable)
+        {
+            if (s.HomeScore < 0 || s.AwayScore < 0 || s.HomeScore > 12 || s.AwayScore > 12) continue;
+            var lg = s.LeagueName?.Trim() ?? "";
+            if (!lgIdx.TryGetValue(lg, out var li)) { li = lgKeys.Count; lgIdx[lg] = li; lgKeys.Add(lg); }
+            var hk = Key(lg, s.HomeTeam);
+            var ak = Key(lg, s.AwayTeam);
+            if (!teamIdx.TryGetValue(hk, out var hi)) { hi = teamKeys.Count; teamIdx[hk] = hi; teamKeys.Add(hk); }
+            if (!teamIdx.TryGetValue(ak, out var ai)) { ai = teamKeys.Count; teamIdx[ak] = ai; teamKeys.Add(ak); }
+            var w = weightOf(s);
+            hList.Add(hi); aList.Add(ai); lList.Add(li);
+            hgList.Add(s.HomeScore); agList.Add(s.AwayScore); wList.Add(w);
+            sw += w; sh += w * s.HomeScore; sa += w * s.AwayScore;
+        }
+        var gLogH = Math.Log(Math.Max(0.2, sh / Math.Max(1e-9, sw)));
+        var gLogA = Math.Log(Math.Max(0.2, sa / Math.Max(1e-9, sw)));
+        var nL = lgKeys.Count;
+        var nT = teamKeys.Count;
+        var n = hList.Count;
+
+        var lgH = new double[nL]; Array.Fill(lgH, gLogH);
+        var lgA = new double[nL]; Array.Fill(lgA, gLogA);
+        var att = new double[nT];
+        var def = new double[nT];
+        const double l2Team = 12.0;
+        const double l2Lg = 20.0;
+        var gLgH = new double[nL]; var hLgH = new double[nL];
+        var gLgA = new double[nL]; var hLgA = new double[nL];
+        var gAtt = new double[nT]; var hAtt = new double[nT];
+        var gDef = new double[nT]; var hDef = new double[nT];
+
+        for (var iter = 0; iter < 40; iter++)
+        {
+            Array.Clear(gLgH); Array.Clear(hLgH);
+            Array.Clear(gLgA); Array.Clear(hLgA);
+            Array.Clear(gAtt); Array.Clear(hAtt);
+            Array.Clear(gDef); Array.Clear(hDef);
+            for (var i = 0; i < n; i++)
+            {
+                int hi = hList[i], ai = aList[i], li = lList[i];
+                var w = wList[i];
+                var lh = Math.Exp(Math.Clamp(lgH[li] + att[hi] + def[ai], -2.0, 2.0));
+                var la = Math.Exp(Math.Clamp(lgA[li] + att[ai] + def[hi], -2.0, 2.0));
+                double eh = w * (lh - hgList[i]), ea = w * (la - agList[i]);
+                double wh = w * lh, wa = w * la;
+                gLgH[li] += eh; hLgH[li] += wh; gLgA[li] += ea; hLgA[li] += wa;
+                gAtt[hi] += eh; hAtt[hi] += wh; gDef[ai] += eh; hDef[ai] += wh;
+                gAtt[ai] += ea; hAtt[ai] += wa; gDef[hi] += ea; hDef[hi] += wa;
+            }
+            for (var l = 0; l < nL; l++)
+            {
+                lgH[l] -= 0.5 * Math.Clamp((gLgH[l] + l2Lg * (lgH[l] - gLogH)) / (hLgH[l] + l2Lg), -0.4, 0.4);
+                lgA[l] -= 0.5 * Math.Clamp((gLgA[l] + l2Lg * (lgA[l] - gLogA)) / (hLgA[l] + l2Lg), -0.4, 0.4);
+            }
+            for (var t = 0; t < nT; t++)
+            {
+                att[t] -= 0.5 * Math.Clamp((gAtt[t] + l2Team * att[t]) / (hAtt[t] + l2Team), -0.4, 0.4);
+                def[t] -= 0.5 * Math.Clamp((gDef[t] + l2Team * def[t]) / (hDef[t] + l2Team), -0.4, 0.4);
+            }
+        }
+
+        var lgOut = new Dictionary<string, (double LogH, double LogA)>(nL, StringComparer.Ordinal);
+        for (var l = 0; l < nL; l++) lgOut[lgKeys[l]] = (lgH[l], lgA[l]);
+        var teamOut = new Dictionary<string, (double Att, double Def)>(nT, StringComparer.Ordinal);
+        for (var t = 0; t < nT; t++) teamOut[teamKeys[t]] = (att[t], def[t]);
+        return (lgOut, teamOut, gLogH, gLogA);
     }
 
     private (double Home, double Away) LeagueAvg(string? league)

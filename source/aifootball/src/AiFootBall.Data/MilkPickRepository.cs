@@ -1174,19 +1174,20 @@ public sealed class MilkPickRepository
                 ? SqlJingcaiBoard.ParseNote(row.DivergenceNote).Handicap
                 : null;
 
-        // 当前挂单价（2026-11-08 加）：出榜价和现价的差，决定了「榜上写的赔率还能不能买到」。
-        //
-        // 性能是这里的主要约束：FbJcOddsHistory 505 万行，按 MatchNo 粗筛会把当天 8 场
-        // 的**全部 54 个档位**都拉进来（约 44 万行），第一版实测稳定 1.2~1.4 秒/次，
-        // 页面每次刷新都要等这么久。现在改成逐注三元组精确过滤（每注只留自己那一个档位，
-        // 约 1 万行）+ 窗口函数取最新，实测降到百毫秒级。
+        // 当前挂单价（2026-11-08 加，2026-12-27 修复跨周串场 P0-1）：
+        // FbJcOddsHistory 超 2500 万行且 MatchNo 每周重复。原按 MatchNo 分区无日期过滤，
+        // 导致首轮价抓到几周前另一场同名比赛，制造大量假 odds-drift。
+        // 现改用 MatchId + PlayType + OptionCode（命中覆盖索引 IX_JcOddsHistory_Move），
+        // 并限定 CapturedAt <= COALESCE(MatchTime, 当前时刻)。
         if (rows.Count > 0)
         {
             var keys = rows
-                .Where(r => !string.IsNullOrWhiteSpace(r.MatchNo) && !string.IsNullOrWhiteSpace(r.PlayType)
+                .Where(r => r.MatchId > 0
+                            && !string.IsNullOrWhiteSpace(r.PlayType)
                             && !string.IsNullOrWhiteSpace(r.OptionCode))
-                .Select(r => (r.MatchNo, r.PlayType, r.OptionCode))
-                .Distinct()
+                .Select(r => (r.MatchId, r.PlayType, r.OptionCode, Cutoff: r.MatchTime))
+                .GroupBy(x => (x.MatchId, x.PlayType, x.OptionCode))
+                .Select(g => (g.Key.MatchId, g.Key.PlayType, g.Key.OptionCode, Cutoff: g.Max(x => x.Cutoff)))
                 .ToList();
 
             var historyReady = await conn.ExecuteScalarAsync<int>(new CommandDefinition(
@@ -1198,33 +1199,42 @@ public sealed class MilkPickRepository
                 var ors = new List<string>(keys.Count);
                 for (var i = 0; i < keys.Count; i++)
                 {
-                    dp.Add($"n{i}", keys[i].MatchNo);
+                    dp.Add($"m{i}", keys[i].MatchId);
                     dp.Add($"p{i}", keys[i].PlayType);
                     dp.Add($"c{i}", keys[i].OptionCode);
-                    ors.Add($"(h.MatchNo=@n{i} AND h.PlayType=@p{i} AND h.OptionCode=@c{i})");
+                    if (keys[i].Cutoff is DateTime mt)
+                    {
+                        dp.Add($"t{i}", mt);
+                        ors.Add($"(h.MatchId=@m{i} AND h.PlayType=@p{i} AND h.OptionCode=@c{i} AND h.CapturedAt<=@t{i})");
+                    }
+                    else
+                    {
+                        ors.Add($"(h.MatchId=@m{i} AND h.PlayType=@p{i} AND h.OptionCode=@c{i})");
+                    }
                 }
 
                 var snaps = (await conn.QueryAsync<OddsSnapRow>(new CommandDefinition(
                     $@"WITH src AS (
-                           SELECT h.MatchNo, h.PlayType, h.OptionCode, h.Odds, h.CapturedAt,
-                                  ROW_NUMBER() OVER (PARTITION BY h.MatchNo, h.PlayType, h.OptionCode
+                           SELECT h.MatchId, h.MatchNo, h.PlayType, h.OptionCode, h.Odds, h.CapturedAt,
+                                  ROW_NUMBER() OVER (PARTITION BY h.MatchId, h.PlayType, h.OptionCode
                                                      ORDER BY h.CapturedAt ASC) AS rn_first,
-                                  ROW_NUMBER() OVER (PARTITION BY h.MatchNo, h.PlayType, h.OptionCode
+                                  ROW_NUMBER() OVER (PARTITION BY h.MatchId, h.PlayType, h.OptionCode
                                                      ORDER BY h.CapturedAt DESC) AS rn_last
                            FROM dbo.FbJcOddsHistory h
                            WHERE {string.Join(" OR ", ors)}
                        )
-                       SELECT MatchNo, PlayType, OptionCode, Odds, rn_first, rn_last FROM src
+                       SELECT MatchId, MatchNo, PlayType, OptionCode, Odds, rn_first, rn_last FROM src
                        WHERE rn_first = 1 OR rn_last = 1",
                     dp, cancellationToken: ct))).ToList();
 
                 var first = snaps.Where(x => x.rn_first == 1)
-                    .ToDictionary(x => (x.MatchNo, x.PlayType, x.OptionCode), x => x.Odds);
+                    .ToDictionary(x => (x.MatchId, x.PlayType, x.OptionCode), x => x.Odds);
                 var last = snaps.Where(x => x.rn_last == 1)
-                    .ToDictionary(x => (x.MatchNo, x.PlayType, x.OptionCode), x => x.Odds);
+                    .ToDictionary(x => (x.MatchId, x.PlayType, x.OptionCode), x => x.Odds);
                 foreach (var r in rows)
                 {
-                    var key = (r.MatchNo, r.PlayType, r.OptionCode);
+                    if (r.MatchId <= 0) continue;
+                    var key = (r.MatchId, r.PlayType, r.OptionCode);
                     if (first.TryGetValue(key, out var open)) r.OpeningOdds = open;
                     if (last.TryGetValue(key, out var now)) r.CurrentOdds = now;
                 }
@@ -2153,6 +2163,7 @@ public sealed class TurnAlertSaveResult
 /// <summary>某场某玩法某档当前最新快照价（2026-11-08，GetDayAsync 内部用）。</summary>
 public sealed class OddsSnapRow
 {
+    public long MatchId { get; set; }
     public string MatchNo { get; set; } = "";
     public string PlayType { get; set; } = "";
     public string OptionCode { get; set; } = "";
