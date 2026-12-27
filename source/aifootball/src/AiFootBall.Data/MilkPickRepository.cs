@@ -1215,7 +1215,7 @@ public sealed class MilkPickRepository
 
                 var snaps = (await conn.QueryAsync<OddsSnapRow>(new CommandDefinition(
                     $@"WITH src AS (
-                           SELECT h.MatchId, h.MatchNo, h.PlayType, h.OptionCode, h.Odds, h.CapturedAt,
+                           SELECT h.MatchId, h.PlayType, h.OptionCode, h.Odds, h.CapturedAt,
                                   ROW_NUMBER() OVER (PARTITION BY h.MatchId, h.PlayType, h.OptionCode
                                                      ORDER BY h.CapturedAt ASC) AS rn_first,
                                   ROW_NUMBER() OVER (PARTITION BY h.MatchId, h.PlayType, h.OptionCode
@@ -1223,7 +1223,7 @@ public sealed class MilkPickRepository
                            FROM dbo.FbJcOddsHistory h
                            WHERE {string.Join(" OR ", ors)}
                        )
-                       SELECT MatchId, MatchNo, PlayType, OptionCode, Odds, rn_first, rn_last FROM src
+                       SELECT MatchId, PlayType, OptionCode, Odds, rn_first, rn_last FROM src
                        WHERE rn_first = 1 OR rn_last = 1",
                     dp, cancellationToken: ct))).ToList();
 

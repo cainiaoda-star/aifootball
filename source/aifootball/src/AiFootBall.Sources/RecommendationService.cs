@@ -536,7 +536,6 @@ public sealed class RecommendationService
             if (c.MatchId is long euId && closingEu.TryGetValue(euId, out var euClose))
                 rec.HomeWinEuClose = euClose.Home;
 
-            var sideBeforeStamp = rec.RecResult;
             var tagsBeforeStamp = rec.Tags;
             var changed = HitProbabilityService.Stamp(rec, hitSnap, spfHome, spfDraw, spfAway, ah.Open, ah.Close);
             if (changed)

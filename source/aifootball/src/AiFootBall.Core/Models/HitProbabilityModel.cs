@@ -208,7 +208,7 @@ public sealed class HitProbabilityModel
         var ra = row.RatioAway is decimal rad
             ? Math.Clamp((double)rad / 100.0 - (double)price.Away, -0.5, 0.5)
             : 0.0;
-        var missAh = row.AhClose is null ? 1.0 : 0.0;
+        var missAh = row.AhOpen is null || row.AhClose is null ? 1.0 : 0.0;
         var missEu = row.HomeOddsOpen is null or <= 1m ? 1.0 : 0.0;
         return new[] { dEu, mAh, rh, ra, missAh, missEu };
     }
