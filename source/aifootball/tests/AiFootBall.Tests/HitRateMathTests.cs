@@ -97,31 +97,50 @@ public class HitRateMathTests
         var start = new DateTime(2024, 1, 1);
         for (var i = 0; i < 500; i++)
         {
-            var drop = i % 2 == 0;
-            var delta = drop ? -0.28m : 0.28m;
-            var close = 2.40m;
+            var strongHome = i % 2 == 0;
             rows.Add(new HitTrainingRow
             {
                 MatchId = i + 1,
                 MatchTime = start.AddHours(i),
-                Result = drop ? "3" : "0",
-                HomeOdds = close,
-                HomeOddsOpen = close - delta,
+                Result = strongHome ? "3" : "0",
+                HomeOdds = 2.40m,
                 DrawOdds = 3.30m,
                 AwayOdds = 2.90m,
-                AhOpen = 0m,
-                AhClose = 0m,
-                RatioHome = 45,
-                RatioAway = 30,
+                AhHomeWater = strongHome ? 0.80m : 1.05m,
+                AhAwayWater = strongHome ? 1.05m : 0.80m,
+                OuLine = 2.5m,
+                OuOverWater = 0.90m,
+                OuUnderWater = 0.95m,
+                HomeRankPre = strongHome ? 2 : 16,
+                AwayRankPre = strongHome ? 15 : 3,
+                HomePtsPre = strongHome ? 30 : 10,
+                AwayPtsPre = strongHome ? 12 : 28,
+                HomeGdPre = strongHome ? 15 : -10,
+                AwayGdPre = strongHome ? -8 : 12,
+                HomePlayedPre = 12,
+                AwayPlayedPre = 12,
+                TeamCount = 20,
                 LeagueName = "混合"
             });
         }
 
         var model = HitProbabilityModel.Fit(rows);
         Assert.True(model.UsesLogistic);
-        var down = model.Predict(2.40m, 3.30m, 2.90m, 0m, 0m, 45m, 30m, null, "混合", -0.28m);
-        var up = model.Predict(2.40m, 3.30m, 2.90m, 0m, 0m, 45m, 30m, null, "混合", 0.28m);
-        Assert.True(down.Home > up.Home + 0.08m);
+        var fav = model.PredictWithContext(new HitTrainingRow
+        {
+            HomeOdds = 2.40m, DrawOdds = 3.30m, AwayOdds = 2.90m,
+            AhHomeWater = 0.80m, AhAwayWater = 1.05m, OuLine = 2.5m, OuOverWater = 0.90m, OuUnderWater = 0.95m,
+            HomeRankPre = 2, AwayRankPre = 15, HomePtsPre = 30, AwayPtsPre = 12, HomeGdPre = 15, AwayGdPre = -8,
+            HomePlayedPre = 12, AwayPlayedPre = 12, TeamCount = 20
+        });
+        var weak = model.PredictWithContext(new HitTrainingRow
+        {
+            HomeOdds = 2.40m, DrawOdds = 3.30m, AwayOdds = 2.90m,
+            AhHomeWater = 1.05m, AhAwayWater = 0.80m, OuLine = 2.5m, OuOverWater = 0.90m, OuUnderWater = 0.95m,
+            HomeRankPre = 16, AwayRankPre = 3, HomePtsPre = 10, AwayPtsPre = 28, HomeGdPre = -10, AwayGdPre = 12,
+            HomePlayedPre = 12, AwayPlayedPre = 12, TeamCount = 20
+        });
+        Assert.True(fav.Home > weak.Home + 0.08m);
     }
 
     [Fact]
@@ -188,21 +207,29 @@ public class HitRateMathTests
         var start = new DateTime(2024, 1, 1);
         for (var i = 0; i < 500; i++)
         {
-            var drop = i % 2 == 0;
-            var delta = drop ? -0.35m : 0.35m;
+            var strongHome = i % 2 == 0;
             rows.Add(new HitTrainingRow
             {
                 MatchId = i + 1,
                 MatchTime = start.AddHours(i),
-                Result = drop ? "3" : "0",
+                Result = strongHome ? "3" : "0",
                 HomeOdds = 2.40m,
-                HomeOddsOpen = 2.40m - delta,
                 DrawOdds = 3.30m,
                 AwayOdds = 2.90m,
-                AhOpen = 0m,
-                AhClose = 0m,
-                RatioHome = 45,
-                RatioAway = 30
+                AhHomeWater = strongHome ? 0.80m : 1.05m,
+                AhAwayWater = strongHome ? 1.05m : 0.80m,
+                OuLine = 2.5m,
+                OuOverWater = 0.90m,
+                OuUnderWater = 0.95m,
+                HomeRankPre = strongHome ? 2 : 16,
+                AwayRankPre = strongHome ? 15 : 3,
+                HomePtsPre = strongHome ? 30 : 10,
+                AwayPtsPre = strongHome ? 12 : 28,
+                HomeGdPre = strongHome ? 15 : -10,
+                AwayGdPre = strongHome ? -8 : 12,
+                HomePlayedPre = 12,
+                AwayPlayedPre = 12,
+                TeamCount = 20
             });
         }
         var model = HitProbabilityModel.Fit(rows);
@@ -215,10 +242,18 @@ public class HitRateMathTests
             2.40m, 3.30m, 2.90m);
         Assert.Null(rec.RecResult);
 
+        var ctx = new HitTrainingRow
+        {
+            HomeOdds = 2.40m, DrawOdds = 3.30m, AwayOdds = 2.90m,
+            AhHomeWater = 0.80m, AhAwayWater = 1.05m, OuLine = 2.5m, OuOverWater = 0.90m, OuUnderWater = 0.95m,
+            HomeRankPre = 2, AwayRankPre = 15, HomePtsPre = 30, AwayPtsPre = 12, HomeGdPre = 15, AwayGdPre = -8,
+            HomePlayedPre = 12, AwayPlayedPre = 12, TeamCount = 20
+        };
         var changed = HitProbabilityService.Stamp(
             rec,
             new HitProbabilityService.Snapshot(model, new(), true),
-            2.40m, 3.30m, 2.90m, 0m, 0m);
+            2.40m, 3.30m, 2.90m, 0m, 0m,
+            allowSideChange: true, context: ctx);
         Assert.True(changed);
         Assert.Equal('3', rec.RecResult);
         Assert.Contains("模型改看主胜", rec.SignalDesc);

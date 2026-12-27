@@ -205,6 +205,25 @@ public sealed class StandingRepository
         return rows.AsList();
     }
 
+    /// <summary>按联赛列表取最新一期现役积分榜（供 Route-A 实时赛前排名特征）。</summary>
+    public async Task<Dictionary<(string League, string Team), StandingRow>> GetLatestForLeaguesAsync(
+        IEnumerable<string?> leagues, CancellationToken ct = default)
+    {
+        var lgs = leagues.Where(l => !string.IsNullOrWhiteSpace(l)).Select(l => l!.Trim()).Distinct(StringComparer.Ordinal).ToArray();
+        var map = new Dictionary<(string, string), StandingRow>();
+        if (lgs.Length == 0) return map;
+        await using var conn = await _factory.OpenAsync(ct);
+        var rows = await conn.QueryAsync<StandingRow>(new CommandDefinition(
+            @"SELECT AsOfDate, LeagueName, SeasonStart, TeamName, Rank, Played, Points, GoalsFor, GoalsAgainst, TeamCount
+              FROM dbo.FbTeamStanding
+              WHERE AsOfDate = (SELECT MAX(AsOfDate) FROM dbo.FbTeamStanding)
+                AND LeagueName IN @lgs",
+            new { lgs }, cancellationToken: ct));
+        foreach (var r in rows)
+            map[(r.LeagueName.Trim(), r.TeamName.Trim())] = r;
+        return map;
+    }
+
     /// <summary>取某天保存的当期积分榜。</summary>
     public async Task<List<StandingRow>> GetSnapshotAsync(DateTime asOfDate, string? leagueName = null, CancellationToken ct = default)
     {

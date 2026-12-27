@@ -708,8 +708,47 @@ public sealed class BettingRepository
         return result;
     }
 
+    /// <summary>批量取亚盘终盘水位 + 大小球盘口线与水位（供 Route-A 残差 Softmax 实时预测）。</summary>
+    public async Task<Dictionary<long, (decimal? AhHomeWater, decimal? AhAwayWater, decimal? OuLine, decimal? OuOverWater, decimal? OuUnderWater)>> GetAhOuWaterAsync(
+        IEnumerable<long> matchIds, CancellationToken ct = default, double? freshHours = null)
+    {
+        var ids = matchIds.Distinct().ToArray();
+        if (ids.Length == 0) return new();
+
+        await using var conn = await _factory.OpenAsync(ct);
+        var result = new Dictionary<long, (decimal?, decimal?, decimal?, decimal?, decimal?)>();
+        var freshClose = FreshCond(freshHours);
+        foreach (var chunk in Chunk(ids))
+        {
+            var rows = await conn.QueryAsync<AhOuWaterRow>(new CommandDefinition(
+                $@"SELECT MatchId,
+                         MAX(CASE WHEN OddsType = 'AH' AND IsOpening = 0{freshClose} THEN HomeWater END) AS AhHomeWater,
+                         MAX(CASE WHEN OddsType = 'AH' AND IsOpening = 0{freshClose} THEN AwayWater END) AS AhAwayWater,
+                         MAX(CASE WHEN OddsType = 'OU' AND IsOpening = 0{freshClose} THEN TotalLine END) AS OuLine,
+                         MAX(CASE WHEN OddsType = 'OU' AND IsOpening = 0{freshClose} THEN OverWater END) AS OuOverWater,
+                         MAX(CASE WHEN OddsType = 'OU' AND IsOpening = 0{freshClose} THEN UnderWater END) AS OuUnderWater
+                  FROM dbo.FbOdds
+                  WHERE MatchId IN @ids AND CompanyId = 0 AND OddsType IN ('AH','OU')
+                  GROUP BY MatchId",
+                new { ids = chunk }, cancellationToken: ct));
+            foreach (var row in rows)
+                result[row.MatchId] = (row.AhHomeWater, row.AhAwayWater, row.OuLine, row.OuOverWater, row.OuUnderWater);
+        }
+        return result;
+    }
+
+    private sealed class AhOuWaterRow
+    {
+        public long MatchId { get; set; }
+        public decimal? AhHomeWater { get; set; }
+        public decimal? AhAwayWater { get; set; }
+        public decimal? OuLine { get; set; }
+        public decimal? OuOverWater { get; set; }
+        public decimal? OuUnderWater { get; set; }
+    }
+
     /// <summary>完场且有严格赛前终盘欧赔的样本，供命中率模型按时间切分。
-    /// 2026-12-27 修复 P0-4 未来泄漏：EU / AH / FbExchange 全部强制 CapturedAt <= MatchTime。</summary>
+    /// 2026-12-27 修复 P0-4 + Route-A：EU / AH / OU 全部强制 CapturedAt &lt;= MatchTime，并 LEFT JOIN 赛前排名 FbMatchRank。</summary>
     public async Task<List<HitTrainingRow>> GetHitTrainingRowsAsync(CancellationToken ct = default)
     {
         await using var conn = await _factory.OpenAsync(ct);
@@ -718,7 +757,10 @@ public sealed class BettingRepository
                      eu.HomeWin AS HomeOdds, eu.HomeOpen AS HomeOddsOpen,
                      eu.Draw AS DrawOdds, eu.AwayWin AS AwayOdds,
                      ah.OpenHcp AS AhOpen, ah.CloseHcp AS AhClose,
-                     ex.RatioHome, ex.RatioDraw, ex.RatioAway
+                     ah.HomeWater AS AhHomeWater, ah.AwayWater AS AhAwayWater,
+                     ou.TotalLine AS OuLine, ou.OverWater AS OuOverWater, ou.UnderWater AS OuUnderWater,
+                     rk.HomeRankPre, rk.AwayRankPre, rk.HomePtsPre, rk.AwayPtsPre,
+                     rk.HomeGdPre, rk.AwayGdPre, rk.HomePlayedPre, rk.AwayPlayedPre, rk.TeamCount
               FROM dbo.FbMatch f
               JOIN (
                   SELECT o.MatchId,
@@ -734,23 +776,25 @@ public sealed class BettingRepository
               LEFT JOIN (
                   SELECT o.MatchId,
                          MAX(CASE WHEN o.IsOpening = 1 THEN o.Handicap END) AS OpenHcp,
-                         MAX(CASE WHEN o.IsOpening = 0 THEN o.Handicap END) AS CloseHcp
+                         MAX(CASE WHEN o.IsOpening = 0 THEN o.Handicap END) AS CloseHcp,
+                         MAX(CASE WHEN o.IsOpening = 0 THEN o.HomeWater END) AS HomeWater,
+                         MAX(CASE WHEN o.IsOpening = 0 THEN o.AwayWater END) AS AwayWater
                   FROM dbo.FbOdds o
                   JOIN dbo.FbMatch m ON m.MatchId = o.MatchId
                   WHERE o.OddsType = 'AH' AND o.CompanyId = 0 AND o.CapturedAt <= m.MatchTime
                   GROUP BY o.MatchId
               ) ah ON ah.MatchId = f.MatchId
               LEFT JOIN (
-                  SELECT MatchId, RatioHome, RatioDraw, RatioAway
-                  FROM (
-                      SELECT e.MatchId, e.RatioHome, e.RatioDraw, e.RatioAway,
-                             ROW_NUMBER() OVER (PARTITION BY e.MatchId ORDER BY e.CapturedAt DESC) AS rn
-                      FROM dbo.FbExchange e
-                      JOIN dbo.FbMatch m ON m.MatchId = e.MatchId
-                      WHERE e.CapturedAt <= m.MatchTime
-                  ) t
-                  WHERE rn = 1
-              ) ex ON ex.MatchId = f.MatchId
+                  SELECT o.MatchId,
+                         MAX(CASE WHEN o.IsOpening = 0 THEN o.TotalLine END) AS TotalLine,
+                         MAX(CASE WHEN o.IsOpening = 0 THEN o.OverWater END) AS OverWater,
+                         MAX(CASE WHEN o.IsOpening = 0 THEN o.UnderWater END) AS UnderWater
+                  FROM dbo.FbOdds o
+                  JOIN dbo.FbMatch m ON m.MatchId = o.MatchId
+                  WHERE o.OddsType = 'OU' AND o.CompanyId = 0 AND o.CapturedAt <= m.MatchTime
+                  GROUP BY o.MatchId
+              ) ou ON ou.MatchId = f.MatchId
+              LEFT JOIN dbo.FbMatchRank rk ON rk.MatchId = f.MatchId
               WHERE f.Status = 3
                 AND f.ResultSpf IN ('3','1','0')
                 AND eu.HomeWin > 1 AND eu.Draw > 1 AND eu.AwayWin > 1",

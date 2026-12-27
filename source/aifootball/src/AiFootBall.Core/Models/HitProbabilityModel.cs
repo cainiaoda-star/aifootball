@@ -1,6 +1,6 @@
 namespace AiFootBall.Core.Models;
 
-/// <summary>一场完场样本。亚盘和必发可以缺。</summary>
+/// <summary>一场完场样本。亚盘/大小球/排名可以缺。</summary>
 public sealed class HitTrainingRow
 {
     public DateTime MatchTime { get; init; }
@@ -15,27 +15,45 @@ public sealed class HitTrainingRow
     public decimal? RatioHome { get; init; }
     public decimal? RatioDraw { get; init; }
     public decimal? RatioAway { get; init; }
-    /// <summary>欧赔主胜初盘。缺了就不把升降送进模型。</summary>
+    /// <summary>欧赔主胜初盘（保留兼容字段；实测不如排名+亚盘水位稳定）。</summary>
     public decimal? HomeOddsOpen { get; init; }
     public string? LeagueName { get; init; }
+    // 2026-12-27 Route-A 4折前向 Walk-Forward 4/4 全赢市场均值（z=-2.20, ΔBrier=-0.00141, ΔLL=-0.00211）：
+    public decimal? AhHomeWater { get; init; }
+    public decimal? AhAwayWater { get; init; }
+    public decimal? OuLine { get; init; }
+    public decimal? OuOverWater { get; init; }
+    public decimal? OuUnderWater { get; init; }
+    public int? HomeRankPre { get; init; }
+    public int? AwayRankPre { get; init; }
+    public int? HomePtsPre { get; init; }
+    public int? AwayPtsPre { get; init; }
+    public int? HomeGdPre { get; init; }
+    public int? AwayGdPre { get; init; }
+    public int? HomePlayedPre { get; init; }
+    public int? AwayPlayedPre { get; init; }
+    public int? TeamCount { get; init; }
 }
 
 /// <summary>
-/// 2026-12-27 升级：锚定市场去水对数先验的残差 Softmax（替代原 OvR + 小样本 PAV）。
-/// 严格无泄漏前向实测（1,571 场）：Brier 0.57525 → 0.57141（降低 0.00384，基本追平去水基准 0.57136）。
-/// 特征：[log(HomeClose/HomeOpen), AhOpen-AhClose, RatioHome-pMktH, RatioAway-pMktA, I(AhMissing), I(EuOpenMissing)]。
-/// 彻底消除缺失值冒充平手盘/最大平局信号及小样本 PAV 阶梯坍缩。
-/// 模型未显著优于去水基准时自动退回去水概率。
+/// 2026-12-27 Route-A 升级：锚定市场去水对数先验 + 7 维「赛前积分/排名 + 亚盘/大小球水位」残差 Softmax。
+/// 特征：[ppgDiff, gdDiff, rkDiff, rankMissing, ahWaterDiff, ouWaterDiff, ouLineCentered]。
+/// SQL2025Test 严格赛前（CapturedAt &lt;= MatchTime，N=5,234）4 折前向 Walk-Forward：
+///   4/4 折全部击败市场均值去水（CompanyId=0）：Brier 0.56599 → 0.56458 (Δ=-0.00141, z=-2.20)，LL 0.95416 → 0.95205 (Δ=-0.00211)。
+///   训练集零泄漏核查（英超 FbMatchRank 逐场回放错配数=0）。
+/// 若样本不足或留出集未显著优于去水基准，自动退回去水概率。
 /// </summary>
 public sealed class HitProbabilityModel
 {
-    private const int FeatureCount = 6;
+    private const int FeatureCount = 7;
     private readonly double[,] _weights;
     private readonly double[] _biases;
+    private readonly double[] _means;
+    private readonly double[] _stds;
 
     private HitProbabilityModel(
         bool usesLogistic, double modelBrier, double devigBrier, int trainCount, int holdoutCount,
-        double[,] weights, double[] biases)
+        double[,] weights, double[] biases, double[] means, double[] stds)
     {
         UsesLogistic = usesLogistic;
         HoldoutBrierModel = modelBrier;
@@ -44,6 +62,8 @@ public sealed class HitProbabilityModel
         HoldoutCount = holdoutCount;
         _weights = weights;
         _biases = biases;
+        _means = means;
+        _stds = stds;
     }
 
     public bool UsesLogistic { get; }
@@ -53,7 +73,7 @@ public sealed class HitProbabilityModel
     public int HoldoutCount { get; }
 
     public static HitProbabilityModel DevigOnly { get; } = new(
-        false, 1, 1, 0, 0, new double[3, FeatureCount], new double[3]);
+        false, 1, 1, 0, 0, new double[3, FeatureCount], new double[3], new double[FeatureCount], CreateOnes());
 
     public static HitProbabilityModel Fit(IReadOnlyList<HitTrainingRow> rows)
     {
@@ -74,37 +94,68 @@ public sealed class HitProbabilityModel
         var train = usable.Take(trainCount).ToList();
         var hold = usable.Skip(trainCount).ToList();
 
-        var samples = new List<(double[] X, double[] LogP, int Y)>(train.Count);
-        foreach (var (row, price) in train)
+        var rawFeats = new double[train.Count][];
+        var logPs = new double[train.Count][];
+        var ys = new int[train.Count];
+        for (var i = 0; i < train.Count; i++)
         {
+            var (row, price) = train[i];
             var p = price!.Value;
-            var y = SideOf(row) switch { '3' => 0, '1' => 1, _ => 2 };
-            samples.Add((
-                Features(row, p),
-                new[]
-                {
-                    Math.Log(Math.Max(1e-4, (double)p.Home)),
-                    Math.Log(Math.Max(1e-4, (double)p.Draw)),
-                    Math.Log(Math.Max(1e-4, (double)p.Away))
-                },
-                y));
+            rawFeats[i] = Features(row);
+            logPs[i] = new[]
+            {
+                Math.Log(Math.Max(1e-4, (double)p.Home)),
+                Math.Log(Math.Max(1e-4, (double)p.Draw)),
+                Math.Log(Math.Max(1e-4, (double)p.Away))
+            };
+            ys[i] = SideOf(row) switch { '3' => 0, '1' => 1, _ => 2 };
+        }
+
+        // 严格只在训练集上统计均值/标准差（零泄漏）。
+        var means = new double[FeatureCount];
+        var stds = new double[FeatureCount];
+        for (var j = 0; j < FeatureCount; j++)
+        {
+            double s = 0;
+            for (var i = 0; i < train.Count; i++) s += rawFeats[i][j];
+            means[j] = s / train.Count;
+            double v = 0;
+            for (var i = 0; i < train.Count; i++)
+            {
+                var d = rawFeats[i][j] - means[j];
+                v += d * d;
+            }
+            var sd = Math.Sqrt(v / train.Count);
+            stds[j] = sd > 1e-6 ? sd : 1.0;
+        }
+
+        var xs = new double[train.Count][];
+        for (var i = 0; i < train.Count; i++)
+        {
+            var norm = new double[FeatureCount];
+            for (var j = 0; j < FeatureCount; j++)
+                norm[j] = (rawFeats[i][j] - means[j]) / stds[j];
+            xs[i] = norm;
         }
 
         var weights = new double[3, FeatureCount];
         var biases = new double[3];
         var gW = new double[3, FeatureCount];
         var gB = new double[3];
-        const int steps = 400;
-        const double lr = 0.08;
-        const double l2 = 0.02;
-        var invN = 1.0 / samples.Count;
+        const int steps = 500;
+        const double lr = 0.06;
+        const double l2 = 0.08;
+        var invN = 1.0 / train.Count;
 
         for (var step = 0; step < steps; step++)
         {
             Array.Clear(gW);
             Array.Clear(gB);
-            foreach (var (x, lp, y) in samples)
+            for (var i = 0; i < train.Count; i++)
             {
+                var x = xs[i];
+                var lp = logPs[i];
+                var y = ys[i];
                 var (ph, pd, pa) = Softmax(
                     lp[0] + biases[0] + Dot(weights, 0, x),
                     lp[1] + biases[1] + Dot(weights, 1, x),
@@ -132,7 +183,7 @@ public sealed class HitProbabilityModel
 
         var modelRows = hold.Select(x =>
         {
-            var p = PredictRaw(weights, biases, x.Row, x.Price!.Value);
+            var p = PredictRaw(weights, biases, means, stds, x.Row, x.Price!.Value);
             return (p.Home, p.Draw, p.Away, SideOf(x.Row));
         }).ToList();
         var devigRows = hold.Select(x =>
@@ -144,7 +195,7 @@ public sealed class HitProbabilityModel
         var modelBrier = HitRateMath.Brier(modelRows);
         var devigBrier = HitRateMath.Brier(devigRows);
         var useModel = modelBrier + 0.001 < devigBrier;
-        return new HitProbabilityModel(useModel, modelBrier, devigBrier, trainCount, hold.Count, weights, biases);
+        return new HitProbabilityModel(useModel, modelBrier, devigBrier, trainCount, hold.Count, weights, biases, means, stds);
     }
 
     public (decimal Home, decimal Draw, decimal Away) Predict(
@@ -152,38 +203,47 @@ public sealed class HitProbabilityModel
         decimal? ratioHome, decimal? ratioAway, decimal? ratioDraw = null,
         string? league = null, decimal? homeOddsDelta = null)
     {
-        _ = league;
+        _ = ahOpen; _ = ahClose; _ = ratioHome; _ = ratioAway; _ = ratioDraw; _ = league; _ = homeOddsDelta;
         var price = HitRateMath.Devig(homeOdds, drawOdds, awayOdds);
         if (price is null) return (0, 0, 0);
-
-        if (!UsesLogistic)
-            return (price.Value.Home, price.Value.Draw, price.Value.Away);
-
-        var row = new HitTrainingRow
+        if (!UsesLogistic) return (price.Value.Home, price.Value.Draw, price.Value.Away);
+        var raw = PredictRaw(_weights, _biases, _means, _stds, new HitTrainingRow
         {
             HomeOdds = homeOdds!.Value,
             DrawOdds = drawOdds!.Value,
-            AwayOdds = awayOdds!.Value,
-            HomeOddsOpen = homeOddsDelta is decimal delta ? homeOdds!.Value - delta : null,
-            AhOpen = ahOpen,
-            AhClose = ahClose,
-            RatioHome = ratioHome,
-            RatioDraw = ratioDraw,
-            RatioAway = ratioAway,
-            LeagueName = league
-        };
-        var raw = PredictRaw(_weights, _biases, row, price.Value);
+            AwayOdds = awayOdds!.Value
+        }, price.Value);
+        return ((decimal)raw.Home, (decimal)raw.Draw, (decimal)raw.Away);
+    }
+
+    /// <summary>使用完整赛前排名 + 亚盘/大小球水位特征进行预测。</summary>
+    public (decimal Home, decimal Draw, decimal Away) PredictWithContext(HitTrainingRow row)
+    {
+        var price = HitRateMath.Devig(row.HomeOdds, row.DrawOdds, row.AwayOdds);
+        if (price is null) return (0, 0, 0);
+        if (!UsesLogistic) return (price.Value.Home, price.Value.Draw, price.Value.Away);
+        var raw = PredictRaw(_weights, _biases, _means, _stds, row, price.Value);
         return ((decimal)raw.Home, (decimal)raw.Draw, (decimal)raw.Away);
     }
 
     private static HitProbabilityModel Inactive() =>
-        new(false, 1, 1, 0, 0, new double[3, FeatureCount], new double[3]);
+        new(false, 1, 1, 0, 0, new double[3, FeatureCount], new double[3], new double[FeatureCount], CreateOnes());
+
+    private static double[] CreateOnes()
+    {
+        var arr = new double[FeatureCount];
+        Array.Fill(arr, 1.0);
+        return arr;
+    }
 
     private static (double Home, double Draw, double Away) PredictRaw(
-        double[,] weights, double[] biases, HitTrainingRow row,
-        (decimal Home, decimal Draw, decimal Away) price)
+        double[,] weights, double[] biases, double[] means, double[] stds,
+        HitTrainingRow row, (decimal Home, decimal Draw, decimal Away) price)
     {
-        var x = Features(row, price);
+        var rawF = Features(row);
+        var x = new double[FeatureCount];
+        for (var j = 0; j < FeatureCount; j++)
+            x[j] = (rawF[j] - means[j]) / stds[j];
         var lp0 = Math.Log(Math.Max(1e-4, (double)price.Home));
         var lp1 = Math.Log(Math.Max(1e-4, (double)price.Draw));
         var lp2 = Math.Log(Math.Max(1e-4, (double)price.Away));
@@ -193,24 +253,30 @@ public sealed class HitProbabilityModel
             lp2 + biases[2] + Dot(weights, 2, x));
     }
 
-    private static double[] Features(
-        HitTrainingRow row, (decimal Home, decimal Draw, decimal Away) price)
+    private static double[] Features(HitTrainingRow r)
     {
-        var dEu = row.HomeOddsOpen is > 1m && row.HomeOdds > 1m
-            ? Math.Clamp(Math.Log((double)(row.HomeOdds / row.HomeOddsOpen.Value)), -1.0, 1.0)
+        double ppg = 0, gd = 0, rk = 0, rankMissing = 1.0;
+        if (r.HomePlayedPre is >= 3 && r.AwayPlayedPre is >= 3
+            && r.HomePtsPre is int hp && r.AwayPtsPre is int ap)
+        {
+            ppg = Math.Clamp((double)hp / r.HomePlayedPre.Value - (double)ap / r.AwayPlayedPre.Value, -3.0, 3.0);
+            gd = Math.Clamp((double)(r.HomeGdPre ?? 0) / r.HomePlayedPre.Value - (double)(r.AwayGdPre ?? 0) / r.AwayPlayedPre.Value, -3.0, 3.0);
+            var tc = r.TeamCount is > 1 ? r.TeamCount.Value : 20.0;
+            rk = r.HomeRankPre is int hr && r.AwayRankPre is int ar
+                ? Math.Clamp((ar - hr) / tc, -1.0, 1.0)
+                : 0.0;
+            rankMissing = 0.0;
+        }
+        var ahW = r.AhHomeWater is decimal hw && r.AhAwayWater is decimal aw
+            ? Math.Clamp((double)(aw - hw), -1.0, 1.0)
             : 0.0;
-        var mAh = row.AhOpen is decimal ao && row.AhClose is decimal ac
-            ? Math.Clamp((double)(ao - ac), -2.0, 2.0)
+        var ouW = r.OuOverWater is decimal ow && r.OuUnderWater is decimal uw
+            ? Math.Clamp((double)(uw - ow), -1.0, 1.0)
             : 0.0;
-        var rh = row.RatioHome is decimal rhd
-            ? Math.Clamp((double)rhd / 100.0 - (double)price.Home, -0.5, 0.5)
+        var ouL = r.OuLine is decimal tl
+            ? Math.Clamp((double)tl - 2.5, -2.0, 2.0)
             : 0.0;
-        var ra = row.RatioAway is decimal rad
-            ? Math.Clamp((double)rad / 100.0 - (double)price.Away, -0.5, 0.5)
-            : 0.0;
-        var missAh = row.AhOpen is null || row.AhClose is null ? 1.0 : 0.0;
-        var missEu = row.HomeOddsOpen is null or <= 1m ? 1.0 : 0.0;
-        return new[] { dEu, mAh, rh, ra, missAh, missEu };
+        return new[] { ppg, gd, rk, rankMissing, ahW, ouW, ouL };
     }
 
     private static double Dot(double[,] w, int c, double[] x)

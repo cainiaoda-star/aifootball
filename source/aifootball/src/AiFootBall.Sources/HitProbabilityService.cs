@@ -187,14 +187,17 @@ public sealed class HitProbabilityService
         MatchRecommendation rec, Snapshot snapshot,
         decimal? home, decimal? draw, decimal? away,
         decimal? ahOpen, decimal? ahClose,
-        bool allowSideChange = true)
+        bool allowSideChange = true,
+        HitTrainingRow? context = null)
     {
         var price = HitRateMath.Devig(home, draw, away);
         if (price is null) return false;
 
-        var modelPrice = snapshot.Model.Predict(
-            home, draw, away, ahOpen, ahClose, rec.RatioHome, rec.RatioAway, rec.RatioDraw,
-            rec.LeagueName, rec.HomeOddsDelta);
+        var modelPrice = context is not null
+            ? snapshot.Model.PredictWithContext(context)
+            : snapshot.Model.Predict(
+                home, draw, away, ahOpen, ahClose, rec.RatioHome, rec.RatioAway, rec.RatioDraw,
+                rec.LeagueName, rec.HomeOddsDelta);
         if (modelPrice.Home <= 0 && modelPrice.Draw <= 0 && modelPrice.Away <= 0)
             modelPrice = price.Value;
 

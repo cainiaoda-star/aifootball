@@ -416,6 +416,10 @@ public sealed class RecommendationService
         var totalLines = fids.Count > 0 ? await _repo.GetTotalLineAsync(fids, ct) : new();
         var closingEu = fids.Count > 0 ? await _repo.GetClosingEuAsync(fids, ct, fresh) : new();
         var asian = fids.Count > 0 ? await _repo.GetAsianMoveAsync(fids, ct, fresh) : new();
+        var ahOuWater = fids.Count > 0 ? await _repo.GetAhOuWaterAsync(fids, ct, fresh) : new();
+        var standingMap = _standings is not null
+            ? await _standings.GetLatestForLeaguesAsync(cards.Select(c => c.LeagueName), ct)
+            : new Dictionary<(string League, string Team), StandingRow>();
         var lateSteam = fids.Count > 0 ? await _repo.GetLateHomeSteamAsync(fids, ct, fresh) : new();
         var teamForm = fids.Count > 0 ? await _repo.GetTeamFormPointsAsync(fids, ct) : new();
         var hitSnap = HitProbabilityService.Snapshot.Empty;
@@ -536,8 +540,39 @@ public sealed class RecommendationService
             if (c.MatchId is long euId && closingEu.TryGetValue(euId, out var euClose))
                 rec.HomeWinEuClose = euClose.Home;
 
+            HitTrainingRow? hitCtx = null;
+            if (spfHome is > 1m && spfDraw is > 1m && spfAway is > 1m)
+            {
+                (decimal? AhHomeWater, decimal? AhAwayWater, decimal? OuLine, decimal? OuOverWater, decimal? OuUnderWater) w = default;
+                if (c.MatchId is long wid) ahOuWater.TryGetValue(wid, out w);
+                var lgKey = c.LeagueName?.Trim() ?? "";
+                standingMap.TryGetValue((lgKey, (c.HomeTeam ?? "").Trim()), out var hs);
+                standingMap.TryGetValue((lgKey, (c.AwayTeam ?? "").Trim()), out var as_);
+                hitCtx = new HitTrainingRow
+                {
+                    HomeOdds = spfHome.Value,
+                    DrawOdds = spfDraw.Value,
+                    AwayOdds = spfAway.Value,
+                    AhHomeWater = w.AhHomeWater,
+                    AhAwayWater = w.AhAwayWater,
+                    OuLine = w.OuLine,
+                    OuOverWater = w.OuOverWater,
+                    OuUnderWater = w.OuUnderWater,
+                    HomeRankPre = hs?.Rank,
+                    AwayRankPre = as_?.Rank,
+                    HomePtsPre = hs?.Points,
+                    AwayPtsPre = as_?.Points,
+                    HomeGdPre = hs is null ? null : hs.GoalsFor - hs.GoalsAgainst,
+                    AwayGdPre = as_ is null ? null : as_.GoalsFor - as_.GoalsAgainst,
+                    HomePlayedPre = hs?.Played,
+                    AwayPlayedPre = as_?.Played,
+                    TeamCount = hs?.TeamCount ?? as_?.TeamCount
+                };
+            }
+
             var tagsBeforeStamp = rec.Tags;
-            var changed = HitProbabilityService.Stamp(rec, hitSnap, spfHome, spfDraw, spfAway, ah.Open, ah.Close);
+            var changed = HitProbabilityService.Stamp(rec, hitSnap, spfHome, spfDraw, spfAway, ah.Open, ah.Close,
+                allowSideChange: true, context: hitCtx);
             if (changed)
             {
                 var sideAfterStamp = rec.RecResult;
@@ -558,7 +593,7 @@ public sealed class RecommendationService
                     rec.ModelTag = null;
                     if (rec.RecResult is '3' or '1' or '0')
                         HitProbabilityService.Stamp(rec, hitSnap, spfHome, spfDraw, spfAway, ah.Open, ah.Close,
-                            allowSideChange: false);
+                            allowSideChange: false, context: hitCtx);
                 }
             }
             RecommendationEngine.ApplyScoreline(rec, hitSnap.Scores, spfHome, spfAway);
