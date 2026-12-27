@@ -51,14 +51,28 @@ public sealed class AlgoAuditFixes20261226Tests
     public void P0_5_SpfAndNspf_ParticipateInDirectionChecks()
     {
         var spfHome = new MilkPick { PlayType = JcPlayTypes.Spf, OptionCode = "3" };
-        var nspfHome = new MilkPick { PlayType = JcPlayTypes.Nspf, OptionCode = "3" };
+        var nspfHomeM1 = new MilkPick { PlayType = JcPlayTypes.Nspf, OptionCode = "3", DivergenceNote = "k=-1;k-source=captured-at" };
+        var nspfAwayM2 = new MilkPick { PlayType = JcPlayTypes.Nspf, OptionCode = "0", DivergenceNote = "k=-2;k-source=captured-at" };
+        var nspfHomeP1 = new MilkPick { PlayType = JcPlayTypes.Nspf, OptionCode = "3", DivergenceNote = "k=+1;k-source=captured-at" };
+        var bf10 = new MilkPick { PlayType = JcPlayTypes.Bf, OptionCode = "1:0" };
+        var bf00 = new MilkPick { PlayType = JcPlayTypes.Bf, OptionCode = "0:0" };
         var bqAway = new MilkPick { PlayType = JcPlayTypes.Bq, OptionCode = "0-0" };
 
         Assert.False(MilkPickEngine.Compatible(spfHome, bqAway));
-        Assert.False(MilkPickEngine.Compatible(nspfHome, bqAway));
+        Assert.False(MilkPickEngine.Compatible(nspfHomeM1, bqAway));
+        // P1-C：k=-2 让负(1:0仍命中) 与 1:0 兼容；k=+1 让胜(0:0仍命中) 与 0:0 兼容。
+        Assert.True(MilkPickEngine.Compatible(bf10, nspfAwayM2));
+        Assert.True(MilkPickEngine.Compatible(bf00, nspfHomeP1));
+
         Assert.Equal('3', TurnGuard.PickDirection(JcPlayTypes.Spf, "3"));
-        Assert.Equal('0', TurnGuard.PickDirection(JcPlayTypes.Nspf, "0"));
-        Assert.Null(TurnGuard.PickDirection(JcPlayTypes.Nspf, "1"));
+        Assert.Equal('3', TurnGuard.PickDirection(JcPlayTypes.Nspf, "3", -1m));
+        Assert.Equal('0', TurnGuard.PickDirection(JcPlayTypes.Nspf, "0", 0m));
+        Assert.Null(TurnGuard.PickDirection(JcPlayTypes.Nspf, "0", -2m));
+        Assert.Null(TurnGuard.PickDirection(JcPlayTypes.Nspf, "3", 1m));
+        Assert.Null(TurnGuard.PickDirection(JcPlayTypes.Nspf, "0"));
+        Assert.Null(TurnGuard.PickDirection(JcPlayTypes.Nspf, "1", -1m));
+        // P2-E：TurnGuard 兼容简体「其他」。
+        Assert.Equal('3', TurnGuard.PickDirection(JcPlayTypes.Bf, "胜其他"));
     }
 
     [Fact]
@@ -171,5 +185,115 @@ public sealed class AlgoAuditFixes20261226Tests
         Assert.False(MilkPickEngine.Compatible(bq01, jq3));
         Assert.True(MilkPickEngine.Compatible(bq31, jq2));
         Assert.False(MilkPickEngine.Compatible(bfOtherAlt, jq2));
+    }
+
+    [Fact]
+    public void P1_A_StampWithAllowSideChangeFalse_DoesNotFlipGuardSideBack()
+    {
+        var rows = new List<HitTrainingRow>();
+        var start = new DateTime(2026, 1, 1);
+        for (var i = 0; i < 400; i++)
+        {
+            var drop = i % 2 == 0;
+            var delta = drop ? -0.35m : 0.35m;
+            rows.Add(new HitTrainingRow
+            {
+                MatchId = i + 1,
+                MatchTime = start.AddHours(i),
+                Result = drop ? "3" : "0",
+                HomeOdds = 2.40m,
+                HomeOddsOpen = 2.40m - delta,
+                DrawOdds = 3.30m,
+                AwayOdds = 2.90m,
+                AhOpen = 0m,
+                AhClose = 0m,
+                RatioHome = 45,
+                RatioAway = 30
+            });
+        }
+        var model = HitProbabilityModel.Fit(rows);
+        Assert.True(model.UsesLogistic);
+
+        var snap = new HitProbabilityService.Snapshot(model, new(), true);
+        var rec = new MatchRecommendation
+        {
+            RecResult = '0', SignalLevel = 2, Confidence = 65m,
+            HomeOddsDelta = -0.35m, RatioHome = 40m, RatioAway = 30m,
+            SignalDesc = "守卫已定方向"
+        };
+
+        // allowSideChange: false 时即使模型强看主胜，也不得再把方向翻回 '3' 或追加「模型改看」
+        var changed = HitProbabilityService.Stamp(
+            rec, snap, home: 2.40m, draw: 3.30m, away: 2.90m, ahOpen: 0m, ahClose: 0m,
+            allowSideChange: false);
+
+        Assert.False(changed);
+        Assert.Equal('0', rec.RecResult);
+        Assert.Equal(2.90m, rec.PickOdds);
+        Assert.DoesNotContain("模型改看", rec.SignalDesc);
+    }
+
+    [Fact]
+    public void P1_B_BdBuildDrawPick_Reversed_UsesDrawOddsAndClearsMismatchedProbs()
+    {
+        var rec = new MatchRecommendation
+        {
+            MatchId = 1001, MatchNo = "1", LeagueName = "英冠",
+            HomeTeam = "主", AwayTeam = "客",
+            Handicap = -1m, RecHandicap = '3',
+            HandicapOdds = 1.70m, HandicapProbability = 55m,
+            HandicapModelProbability = 56m, HandicapMarketProbability = 54m,
+            HandicapDrawProbability = 26m, HandicapDrawOdds = null,
+            RatioHome = 72m, PnlIdxAway = -70m
+        };
+
+        var pick = BdSpfPickService.BuildDrawPick(rec, 26m, rec.HandicapDrawOdds, reversed: true);
+        Assert.Equal("reverse", pick.Kind);
+        Assert.Equal('1', pick.HandicapSide);
+        Assert.Null(pick.Odds);
+        Assert.Null(pick.HandicapOdds);
+        Assert.Null(pick.HandicapModelProb);
+        Assert.Null(pick.HandicapMarketProb);
+        Assert.Equal(26m, pick.HandicapProbability);
+        Assert.Equal(26, pick.Confidence);
+    }
+
+    [Fact]
+    public void P1_D_EstimateLeagueStrength_DoesNotSquareMultiplier()
+    {
+        var samples = new List<ScoreSample>();
+        for (var i = 0; i < 100; i++)
+        {
+            samples.Add(new ScoreSample { LeagueName = "强联赛", HomeTeam = "S1", AwayTeam = "S2", HomeScore = 1, AwayScore = 1 });
+            samples.Add(new ScoreSample { LeagueName = "弱联赛", HomeTeam = "W1", AwayTeam = "W2", HomeScore = 1, AwayScore = 1 });
+        }
+        for (var i = 0; i < 40; i++)
+        {
+            // 跨联赛恒定净胜：主强 2:0 弱（ln(2.5/0.5)≈1.609），主弱 0:2 强（ln(0.5/2.5)≈-1.609）
+            samples.Add(new ScoreSample { LeagueName = "欧冠", HomeTeam = "S1", AwayTeam = "W1", HomeScore = 2, AwayScore = 0 });
+            samples.Add(new ScoreSample { LeagueName = "欧冠", HomeTeam = "W1", AwayTeam = "S1", HomeScore = 0, AwayScore = 2 });
+        }
+
+        var strength = ScorelineModel.EstimateLeagueStrength(samples, minGames: 20);
+        var ratio = strength["强联赛"] / strength["弱联赛"];
+        // Fit 里攻乘 r、防除 r ⇒ 中立比分比为 ratio^2；
+        // ln(2.5/0.5)≈1.609，若除 2 则理论单侧比 sqrt(5)≈2.236（受 200 轮 GD 略低）；若漏除 2 则飙到钳位上限 4.0（平方后 16 倍）。
+        Assert.True(ratio > 1.8 && ratio < 2.5, $"单侧强度比应接近 sqrt(5)≈2.24，不应被平方放大到 4.0，实际 {ratio:F3}");
+    }
+
+    [Fact]
+    public void P2_F_ApplyBdHandicap_SanitizesOddsBeforeDevig()
+    {
+        var rec = new MatchRecommendation
+        {
+            RecResult = '3', Handicap = -1m,
+            HomeTeam = "主", AwayTeam = "客"
+        };
+        RecommendationSelection.ApplyBdHandicap(
+            rec, spfHome: 1.80m, spfDraw: 3.50m, spfAway: 4.20m, totalLine: 2.5m,
+            spWin: 3.20m, spDraw: 36.47m, spLoss: 2.10m);
+
+        Assert.Null(rec.HandicapDrawOdds);
+        Assert.Null(rec.HandicapMarketProbability);
     }
 }

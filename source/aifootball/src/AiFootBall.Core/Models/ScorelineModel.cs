@@ -825,11 +825,12 @@ public sealed class ScorelineModel
                 sArr[i] -= lr * gS[i] / usableCross.Count;
         }
 
-        // 对数强度 → 进球强度倍率。中心化到 1.0（乘性基准），并夹到合理区间防爆。
+        // 对数强度 → 进球强度倍率。因 Fit 中进攻乘 r、失球除 r，期望比分比 E[H]/E[A] ∝ (r_A/r_B)^2，
+        // 故拟合 ln((h+0.5)/(a+0.5)) 得到的 s[i] 为 2*ln(r_i)，转回单侧倍率必须先除以 2。
         var mean = sArr.Average();
         var result = new Dictionary<string, double>(StringComparer.Ordinal);
         for (var i = 0; i < ids.Count; i++)
-            result[ids[i]] = Math.Clamp(Math.Exp(sArr[i] - mean), 0.5, 2.0);
+            result[ids[i]] = Math.Clamp(Math.Exp((sArr[i] - mean) / 2.0), 0.5, 2.0);
         return result;
     }
 

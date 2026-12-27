@@ -186,7 +186,8 @@ public sealed class HitProbabilityService
     public static bool Stamp(
         MatchRecommendation rec, Snapshot snapshot,
         decimal? home, decimal? draw, decimal? away,
-        decimal? ahOpen, decimal? ahClose)
+        decimal? ahOpen, decimal? ahClose,
+        bool allowSideChange = true)
     {
         var price = HitRateMath.Devig(home, draw, away);
         if (price is null) return false;
@@ -197,7 +198,8 @@ public sealed class HitProbabilityService
         if (modelPrice.Home <= 0 && modelPrice.Draw <= 0 && modelPrice.Away <= 0)
             modelPrice = price.Value;
 
-        var changed = snapshot.Model.UsesLogistic
+        var changed = allowSideChange
+                      && snapshot.Model.UsesLogistic
                       && TryApplyModelSide(rec, modelPrice, home, draw, away);
 
         if (rec.RecResult is not char side || side is not ('3' or '1' or '0')) return changed;

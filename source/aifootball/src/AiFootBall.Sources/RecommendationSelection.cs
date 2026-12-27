@@ -172,7 +172,10 @@ public static class RecommendationSelection
         var p = HandicapMath.FromOdds(spfHome, spfDraw, spfAway, totalLine, hcp);
         if (p is null) return;
 
-        var options = new[] { ('3', p.Value.Win, spWin), ('1', p.Value.Draw, spDraw), ('0', p.Value.Loss, spLoss) };
+        var safeWin = SanitizeHandicapOdds(spWin);
+        var safeDraw = SanitizeHandicapOdds(spDraw);
+        var safeLoss = SanitizeHandicapOdds(spLoss);
+        var options = new[] { ('3', p.Value.Win, safeWin), ('1', p.Value.Draw, safeDraw), ('0', p.Value.Loss, safeLoss) };
         var best = options.OrderByDescending(o => o.Item2).First();
         rec.RecHandicap = best.Item1;
         rec.HandicapProbability = Math.Round(best.Item2 * 100m, 1);
@@ -183,7 +186,7 @@ public static class RecommendationSelection
         // 模型系统性保守 2.9 个点，p×SP 期望因此只有 0.983（微亏）。
         // 只有把两边都存下来，才谈得上「只出模型比市场乐观的注」。
         rec.HandicapModelProbability = Math.Round(best.Item2 * 100m, 1);
-        if (HitRateMath.Devig(spWin, spDraw, spLoss) is { } mkt)
+        if (HitRateMath.Devig(safeWin, safeDraw, safeLoss) is { } mkt)
         {
             var mp = best.Item1 switch
             {
@@ -193,10 +196,10 @@ public static class RecommendationSelection
             };
             rec.HandicapMarketProbability = Math.Round(mp * 100m, 1);
         }
-        rec.HandicapOdds = SanitizeHandicapOdds(best.Item3);
+        rec.HandicapOdds = best.Item3;
         // 让平档单留一份：BdSpfPick 的「赢球不赢盘→让平优先」规则要用（教训 1e/1l）。
         rec.HandicapDrawProbability = Math.Round(p.Value.Draw * 100m, 1);
-        rec.HandicapDrawOdds = SanitizeHandicapOdds(spDraw);
+        rec.HandicapDrawOdds = safeDraw;
 
         var hcpText = hcp > 0 ? $"+{hcp:0.##}" : $"{hcp:0.##}";
         var sp = rec.HandicapOdds is decimal o ? $"，北单 SP {o:0.00}（开奖前会变）" : "";

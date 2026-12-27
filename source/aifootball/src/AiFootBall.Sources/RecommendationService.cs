@@ -552,7 +552,8 @@ public sealed class RecommendationService
                     rec.HitProbabilityNote = null;
                     rec.ModelTag = null;
                     if (rec.RecResult is '3' or '1' or '0')
-                        HitProbabilityService.Stamp(rec, hitSnap, spfHome, spfDraw, spfAway, ah.Open, ah.Close);
+                        HitProbabilityService.Stamp(rec, hitSnap, spfHome, spfDraw, spfAway, ah.Open, ah.Close,
+                            allowSideChange: false);
                 }
             }
             RecommendationEngine.ApplyScoreline(rec, hitSnap.Scores, spfHome, spfAway);

@@ -1191,7 +1191,7 @@ public static class MilkPickEngine
             return pick.OptionCode == "3";
 
         if (pick.PlayType == JcPlayTypes.Nspf)
-            return pick.OptionCode == "3";
+            return pick.OptionCode == "3" && ParseNspfHandicap(pick) is <= 0m;
 
         return false;
     }
@@ -2872,8 +2872,14 @@ public static class MilkPickEngine
                 return pick.OptionCode switch { "3" => '3', "1" => '1', "0" => '0', _ => null };
 
             case JcPlayTypes.Nspf:
-                // 让球胜负('3'/'0')接入方向闭环；让平('1')表示净胜恰卡盘口而非全场平局，不强行等同于'1'。
-                return pick.OptionCode switch { "3" => '3', "0" => '0', _ => null };
+            {
+                // 2026-12-27 修复 P1-C：仅当盘口 k 明确保证方向严格等价全场胜/负时才映射：
+                // k <= 0 的让胜('3')必为全场主胜；k >= 0 的让负('0')必为全场客胜；其余（如 k=-2 让负、k=+1/+2 让胜、让平、缺盘口）返回 null。
+                var k = ParseNspfHandicap(pick);
+                if (pick.OptionCode == "3" && k is <= 0m) return '3';
+                if (pick.OptionCode == "0" && k is >= 0m) return '0';
+                return null;
+            }
 
             default:
                 return null;
@@ -3125,6 +3131,22 @@ public static class MilkPickEngine
             && (existingNote ?? "").Contains("k=", StringComparison.Ordinal))
             return existingNote!;
         return divergenceNote;
+    }
+
+    internal static decimal? ParseNspfHandicap(MilkPick pick)
+    {
+        var note = pick.DivergenceNote;
+        if (string.IsNullOrEmpty(note)) return null;
+        var idx = note.IndexOf("k=", StringComparison.Ordinal);
+        if (idx < 0) return null;
+        var start = idx + 2;
+        var end = note.IndexOf(';', start);
+        var token = (end >= 0 ? note[start..end] : note[start..]).Trim();
+        return decimal.TryParse(
+            token,
+            System.Globalization.NumberStyles.AllowLeadingSign | System.Globalization.NumberStyles.AllowDecimalPoint,
+            System.Globalization.CultureInfo.InvariantCulture,
+            out var k) ? k : null;
     }
 
     private static void StampNspfHandicap(MilkPick pick, decimal? handicap)

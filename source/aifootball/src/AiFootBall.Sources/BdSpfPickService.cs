@@ -132,10 +132,12 @@ public sealed class BdSpfPickService
                 && r.HandicapDrawProbability is decimal dp
                 && dp >= SerialDrawOverrideMinProb)
             {
-                if (IsReverseSignal(r, '1'))
-                    reverse.Add(BuildPick(r, '1', reversed: true));
+                var isDrawRev = IsReverseSignal(r, '1');
+                var drawPick = BuildDrawPick(r, dp, r.HandicapDrawOdds, reversed: isDrawRev);
+                if (isDrawRev)
+                    reverse.Add(drawPick);
                 else
-                    steady.Add(BuildDrawPick(r, dp, r.HandicapDrawOdds));
+                    steady.Add(drawPick);
                 continue;
             }
 
@@ -277,9 +279,9 @@ public sealed class BdSpfPickService
     /// 强队最可能「只赢 1 球」——让平（北单 SP 通常 3.4~3.6）才是高概率落点，
     /// 让胜（需净胜≥2）是资金追热买出来的负期望陷阱。
     /// </summary>
-    private static BdSpfPick BuildDrawPick(MatchRecommendation r, decimal drawProb, decimal? drawOdds)
+    internal static BdSpfPick BuildDrawPick(MatchRecommendation r, decimal drawProb, decimal? drawOdds, bool reversed = false)
     {
-        var pick = BuildPick(r, '1', reversed: false);
+        var pick = BuildPick(r, '1', reversed: reversed);
         pick.HandicapProbability = Math.Round(drawProb, 1);
         pick.HandicapOdds = drawOdds;
         pick.Odds = drawOdds;

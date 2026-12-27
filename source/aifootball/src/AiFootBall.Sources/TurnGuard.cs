@@ -303,6 +303,9 @@ public static partial class TurnGuard
 
     /// <summary>从一条大奶注反推它指向的胜负方向（与 MilkPickEngine.FullTimeDirection 同口径）。</summary>
     public static char? PickDirection(string playType, string optionCode)
+        => PickDirection(playType, optionCode, handicap: null);
+
+    public static char? PickDirection(string playType, string optionCode, decimal? handicap)
     {
         switch (playType)
         {
@@ -311,7 +314,8 @@ public static partial class TurnGuard
 
             case JcPlayTypes.Bf:
             {
-                if (optionCode.EndsWith("其它", StringComparison.Ordinal))
+                if (optionCode.EndsWith("其它", StringComparison.Ordinal)
+                    || optionCode.EndsWith("其他", StringComparison.Ordinal))
                     return optionCode[0] switch { '胜' => '3', '平' => '1', '负' => '0', _ => null };
                 var s = SplitScore(optionCode);
                 if (s is null) return null;
@@ -322,7 +326,9 @@ public static partial class TurnGuard
                 return optionCode switch { "3" => '3', "1" => '1', "0" => '0', _ => null };
 
             case JcPlayTypes.Nspf:
-                return optionCode switch { "3" => '3', "0" => '0', _ => null };
+                if (optionCode == "3" && handicap is <= 0m) return '3';
+                if (optionCode == "0" && handicap is >= 0m) return '0';
+                return null;
 
             default:
                 return null;
