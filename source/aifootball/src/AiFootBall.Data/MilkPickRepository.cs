@@ -1200,7 +1200,8 @@ public sealed class MilkPickRepository
                 for (var i = 0; i < keys.Count; i++)
                 {
                     dp.Add($"m{i}", keys[i].MatchId);
-                    dp.Add($"p{i}", keys[i].PlayType);
+                    // PlayType 为 varchar，显式传 AnsiString 消除 CONVERT_IMPLICIT，直接命中 IX_JcOddsHistory_Move。
+                    dp.Add($"p{i}", new DbString { Value = keys[i].PlayType, IsAnsi = true, Length = 16 });
                     dp.Add($"c{i}", keys[i].OptionCode);
                     if (keys[i].Cutoff is DateTime mt)
                     {

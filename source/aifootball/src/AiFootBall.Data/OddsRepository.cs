@@ -161,8 +161,11 @@ FROM dbo.FbMatch m JOIN #OddsMark k ON k.MatchId = m.MatchId;";
 
         foreach (var r in rows)
         {
+            // 防护：网页偶现异常超长/掩码公司名（>40 字符）曾导致整批 odds-backfill SqlBulkCopy 失败。
+            var company = r.Company ?? "";
+            if (company.Length > 40) company = company[..40];
             dt.Rows.Add(
-                r.MatchId, r.CompanyId, r.Company, r.OddsType, r.IsOpening,
+                r.MatchId, r.CompanyId, company, r.OddsType, r.IsOpening,
                 (object?)r.HomeWin ?? DBNull.Value, (object?)r.Draw ?? DBNull.Value,
                 (object?)r.AwayWin ?? DBNull.Value, (object?)r.ReturnRate ?? DBNull.Value,
                 (object?)r.KellyWin ?? DBNull.Value, (object?)r.KellyDraw ?? DBNull.Value,
