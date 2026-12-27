@@ -296,4 +296,24 @@ public sealed class AlgoAuditFixes20261226Tests
         Assert.Null(rec.HandicapDrawOdds);
         Assert.Null(rec.HandicapMarketProbability);
     }
+
+    [Fact]
+    public void P2_B_FilterMilk_HigherModelEvBf_IsNotStarvedByLowerBaselineEvJq()
+    {
+        var jqLow = new MilkCuratedInput(
+            JcPlayTypes.Jq, "英超", ModelOverconfident: false, BoardOdds: 2.0m,
+            FirstSnapshotOdds: 2.0m, LatestSnapshotOdds: 2.0m, ModelProbability: 25m,
+            JcSpfBooked: true, Voided: false, MarketPriced: true,
+            BaselineEv: 0.65m, ModelEv: 0.65m, MatchId: 1);
+        var bfHigh = new MilkCuratedInput(
+            JcPlayTypes.Bf, "英超", ModelOverconfident: true, BoardOdds: 7.5m,
+            FirstSnapshotOdds: 7.5m, LatestSnapshotOdds: 7.5m, ModelProbability: 12m,
+            JcSpfBooked: true, Voided: false, MarketPriced: true,
+            BaselineEv: null, ModelEv: 0.85m, MatchId: 2);
+
+        var res = BoardCuratedDisplay.FilterMilk(new[] { jqLow, bfHigh });
+        Assert.Equal(2, res.Shown.Count);
+        Assert.Equal(JcPlayTypes.Bf, res.Shown[0].PlayType);
+        Assert.Equal(JcPlayTypes.Jq, res.Shown[1].PlayType);
+    }
 }

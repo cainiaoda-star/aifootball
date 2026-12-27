@@ -150,15 +150,16 @@ public static class BoardCuratedDisplay
             if (IsOddsDriftFirstVsLatest(item))
             { excluded.Add((i, "odds-drift", FormatOddsDriftReason(item))); continue; }
 
-            // 2026-12-26 修复 P2-2：有实证基线的注排在仅模型 EV 回退的注之前，避免跨量纲混排。
+            // 2026-12-27 调整 P2-B：不把 HasBaselineTier 作为第一主键（避免无基线的 BF/NSPF 被低分 JQ/BQ 硬压饿死），
+            // 仅在 CuratedRankScore 相同时优先实证基线注。
             var hasBaselineTier = item.BaselineEv is not null ? 0 : 1;
             candidates.Add((i, item, hasBaselineTier, CuratedRankScore(item), CuratedPlayTier(item.PlayType), item.ModelProbability));
         }
 
         var curatedMatchIds = new HashSet<long>();
         foreach (var c in candidates
-                     .OrderBy(x => x.HasBaselineTier)
-                     .ThenByDescending(x => x.Score)
+                     .OrderByDescending(x => x.Score)
+                     .ThenBy(x => x.HasBaselineTier)
                      .ThenBy(x => x.Tier)
                      .ThenByDescending(x => x.Prob)
                      .ThenBy(x => x.InputIndex))
