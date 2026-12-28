@@ -54,6 +54,23 @@ public class CollectionStatusTests
     }
 
     [Fact]
+    public void BlockedWithNoOutput_WhenZeroRowsAndVerifyBlocked_IsTrue()
+    {
+        // 2026-12-28 water-sample 真实形态：30 场、赔率行 0、验证拦截 5 次（未达中止阈值 6），不能报 SUCCESS。
+        Assert.True(CollectionResult.BlockedWithNoOutput(30, 0, 5));
+        Assert.True(CollectionResult.BlockedWithNoOutput(1, 0, 1));
+    }
+
+    [Theory]
+    [InlineData(0, 0, 5)]   // 无待采场次
+    [InlineData(30, 0, 0)]  // 无盘口正常零产出（未触发验证拦截）
+    [InlineData(30, 12, 5)] // 有真实产出但偶发验证拦截
+    public void BlockedWithNoOutput_FalseCases(int done, int produced, long verifyDelta)
+    {
+        Assert.False(CollectionResult.BlockedWithNoOutput(done, produced, verifyDelta));
+    }
+
+    [Fact]
     public void Fail_KeepsRows()
     {
         // 「部分批次写进去了才被打断」：结论是失败，但行数不能抹成 0。
