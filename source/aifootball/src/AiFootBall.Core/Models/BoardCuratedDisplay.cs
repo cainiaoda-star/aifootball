@@ -12,10 +12,14 @@ public static class BoardCuratedDisplay
     /// </summary>
     public const decimal CuratedMinSpfNspfModelPct = 55m;
 
+    // 2026-12-28 实证调整（SQL2025TEST 去重：JQ 31.5%/ROI 1.206 vs BQ 13.6%/0.719 vs BF 6.3%/0.516）：
+    // 同分时优先高命中率玩法 JQ，BQ 置末位。
     private static readonly string[] MilkCuratedPlayPriority =
     {
-        JcPlayTypes.Bq, JcPlayTypes.Nspf, JcPlayTypes.Jq, JcPlayTypes.Bf, JcPlayTypes.Spf
+        JcPlayTypes.Jq, JcPlayTypes.Nspf, JcPlayTypes.Spf, JcPlayTypes.Bf, JcPlayTypes.Bq
     };
+
+    private static readonly HashSet<string> ExtremeBqReversalCodes = new(StringComparer.Ordinal) { "3-0", "0-3" };
 
     private static readonly HashSet<decimal> AllowedBdHandicaps = new() { 0m, -1m, 1m };
 
@@ -150,6 +154,11 @@ public static class BoardCuratedDisplay
             { excluded.Add((i, "league", "league-blocked")); continue; }
             if (IsOddsDriftFirstVsLatest(item))
             { excluded.Add((i, "odds-drift", FormatOddsDriftReason(item))); continue; }
+            // 2026-12-28 实证止血：半全场极端大逆转（胜负 3-0 / 负胜 0-3）在生产近 30 天与 SQL2025TEST 合计 0/14，
+            // 从精选剔除（display=all 仍保留供复盘追踪）。
+            if (string.Equals(item.PlayType, JcPlayTypes.Bq, StringComparison.OrdinalIgnoreCase)
+                && ExtremeBqReversalCodes.Contains(item.OptionCode))
+            { excluded.Add((i, "bq-extreme-reversal", $"bq-extreme-reversal:{item.OptionCode}")); continue; }
 
             // 2026-12-27 调整 P2-B：不把 HasBaselineTier 作为第一主键（避免无基线的 BF/NSPF 被低分 JQ/BQ 硬压饿死），
             // 仅在 CuratedRankScore 相同时优先实证基线注。
@@ -250,7 +259,8 @@ public static class BoardCuratedDisplay
         MarketPriced: p.MarketPriced,
         BaselineEv: p.BaselineEv,
         ModelEv: p.Ev,
-        MatchId: p.MatchId);
+        MatchId: p.MatchId,
+        OptionCode: p.OptionCode);
 
     private static CuratedExcluded<T> Exclude<T>(T item, string code, string reason) => new(item, code, reason);
 }
@@ -268,7 +278,8 @@ public readonly record struct MilkCuratedInput(
     bool MarketPriced = true,
     decimal? BaselineEv = null,
     decimal ModelEv = 0m,
-    long? MatchId = null);
+    long? MatchId = null,
+    string OptionCode = "");
 
 public sealed class CuratedFilterResult<T>
 {

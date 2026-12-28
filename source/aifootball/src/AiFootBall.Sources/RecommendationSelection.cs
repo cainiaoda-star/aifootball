@@ -165,6 +165,7 @@ public static class RecommendationSelection
         rec.HandicapProbability = null;
         rec.HandicapOdds = null;
         rec.HandicapDrawProbability = null;
+        rec.HandicapDrawMarketProbability = null;
         rec.HandicapDrawOdds = null;
         rec.HandicapModelProbability = null;
         rec.HandicapMarketProbability = null;
@@ -195,6 +196,7 @@ public static class RecommendationSelection
                 _ => mkt.Away
             };
             rec.HandicapMarketProbability = Math.Round(mp * 100m, 1);
+            rec.HandicapDrawMarketProbability = Math.Round(mkt.Draw * 100m, 1);
         }
         rec.HandicapOdds = best.Item3;
         // 让平档单留一份：BdSpfPick 的「赢球不赢盘→让平优先」规则要用（教训 1e/1l）。

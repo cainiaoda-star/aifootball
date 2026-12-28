@@ -252,10 +252,17 @@ public sealed class AlgoAuditFixes20261226Tests
         Assert.Equal('1', pick.HandicapSide);
         Assert.Null(pick.Odds);
         Assert.Null(pick.HandicapOdds);
-        Assert.Null(pick.HandicapModelProb);
+        // 2026-12-28：不再混用原方向 56/54；改为让平自身模型概率 26m 与让平市场概率（此处未设故为 null）。
+        Assert.Equal(26m, pick.HandicapModelProb);
         Assert.Null(pick.HandicapMarketProb);
         Assert.Equal(26m, pick.HandicapProbability);
         Assert.Equal(26, pick.Confidence);
+
+        // 有让平市场去水概率时，应准确填入而不是盲空。
+        rec.HandicapDrawMarketProbability = 22.4m;
+        var pickWithMkt = BdSpfPickService.BuildDrawPick(rec, 26m, 4.10m, reversed: false);
+        Assert.Equal(26m, pickWithMkt.HandicapModelProb);
+        Assert.Equal(22.4m, pickWithMkt.HandicapMarketProb);
     }
 
     [Fact]

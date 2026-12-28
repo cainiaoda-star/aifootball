@@ -748,21 +748,32 @@ public sealed class BettingRepository
     }
 
     /// <summary>完场且有严格赛前终盘欧赔的样本，供命中率模型按时间切分。
-    /// 2026-12-27 修复 P0-4 + Route-A：EU / AH / OU 全部强制 CapturedAt &lt;= MatchTime，并 LEFT JOIN 赛前排名 FbMatchRank。</summary>
+    /// 2026-12-27 修复 P0-4 + Route-A：EU / AH / OU 全部强制 CapturedAt &lt;= MatchTime，并 LEFT JOIN 赛前排名 FbMatchRank。
+    /// 2026-12-28 补充：EU 终盘缺赛前 FbOdds 时，回退取 FbOddsHistory 赛前最后一条（SQL2025TEST 干净样本 5,234 → 5,757，+10%）。</summary>
     public async Task<List<HitTrainingRow>> GetHitTrainingRowsAsync(CancellationToken ct = default)
     {
         await using var conn = await _factory.OpenAsync(ct);
         var rows = await conn.QueryAsync<HitTrainingRow>(new CommandDefinition(
-            @"SELECT f.MatchId, f.MatchTime, f.LeagueName, f.ResultSpf AS Result,
-                     eu.HomeWin AS HomeOdds, eu.HomeOpen AS HomeOddsOpen,
-                     eu.Draw AS DrawOdds, eu.AwayWin AS AwayOdds,
+            @"WITH eh_ranked AS (
+                  SELECT h.MatchId, h.HomeWin, h.Draw, h.AwayWin,
+                         ROW_NUMBER() OVER (PARTITION BY h.MatchId ORDER BY h.CapturedAt DESC) AS rn
+                  FROM dbo.FbOddsHistory h
+                  JOIN dbo.FbMatch m ON m.MatchId = h.MatchId
+                  WHERE h.OddsType = 'EU' AND h.CompanyId = 0
+                    AND m.Status = 3 AND m.ResultSpf IN ('3','1','0')
+                    AND h.CapturedAt <= m.MatchTime
+                    AND h.HomeWin > 1 AND h.Draw > 1 AND h.AwayWin > 1
+              )
+              SELECT f.MatchId, f.MatchTime, f.LeagueName, f.ResultSpf AS Result,
+                     COALESCE(eu.HomeWin, eh.HomeWin) AS HomeOdds, eu.HomeOpen AS HomeOddsOpen,
+                     COALESCE(eu.Draw, eh.Draw) AS DrawOdds, COALESCE(eu.AwayWin, eh.AwayWin) AS AwayOdds,
                      ah.OpenHcp AS AhOpen, ah.CloseHcp AS AhClose,
                      ah.HomeWater AS AhHomeWater, ah.AwayWater AS AhAwayWater,
                      ou.TotalLine AS OuLine, ou.OverWater AS OuOverWater, ou.UnderWater AS OuUnderWater,
                      rk.HomeRankPre, rk.AwayRankPre, rk.HomePtsPre, rk.AwayPtsPre,
                      rk.HomeGdPre, rk.AwayGdPre, rk.HomePlayedPre, rk.AwayPlayedPre, rk.TeamCount
               FROM dbo.FbMatch f
-              JOIN (
+              LEFT JOIN (
                   SELECT o.MatchId,
                          MAX(CASE WHEN o.IsOpening = 1 THEN o.HomeWin END) AS HomeOpen,
                          MAX(CASE WHEN o.IsOpening = 0 THEN o.HomeWin END) AS HomeWin,
@@ -773,6 +784,7 @@ public sealed class BettingRepository
                   WHERE o.OddsType = 'EU' AND o.CompanyId = 0 AND o.CapturedAt <= m.MatchTime
                   GROUP BY o.MatchId
               ) eu ON eu.MatchId = f.MatchId
+              LEFT JOIN eh_ranked eh ON eh.MatchId = f.MatchId AND eh.rn = 1
               LEFT JOIN (
                   SELECT o.MatchId,
                          MAX(CASE WHEN o.IsOpening = 1 THEN o.Handicap END) AS OpenHcp,
@@ -797,7 +809,9 @@ public sealed class BettingRepository
               LEFT JOIN dbo.FbMatchRank rk ON rk.MatchId = f.MatchId
               WHERE f.Status = 3
                 AND f.ResultSpf IN ('3','1','0')
-                AND eu.HomeWin > 1 AND eu.Draw > 1 AND eu.AwayWin > 1",
+                AND COALESCE(eu.HomeWin, eh.HomeWin) > 1
+                AND COALESCE(eu.Draw, eh.Draw) > 1
+                AND COALESCE(eu.AwayWin, eh.AwayWin) > 1",
             cancellationToken: ct));
         return rows.ToList();
     }

@@ -285,11 +285,10 @@ public sealed class BdSpfPickService
         pick.HandicapProbability = Math.Round(drawProb, 1);
         pick.HandicapOdds = drawOdds;
         pick.Odds = drawOdds;
-        // 方向已被改成「让平」，而 r 里的这两个值存的是原方向（让胜）的概率。
-        // 直接留着就是错配数据 —— 实测今日 19 号场（谢周三 让-1 让平）就出现了
-        // MarketProb=34.0%（让胜的市场概率）挂在让平这一注上。两个都置空。
-        pick.HandicapModelProb = null;
-        pick.HandicapMarketProb = null;
+        // 方向已被改成「让平」：用让平自己的模型概率与市场去水概率配对（不再拿原方向错配，也不盲空）。
+        // 缺让球三项去水时 HandicapMarketProb 仍为 null。
+        pick.HandicapModelProb = Math.Round(drawProb, 1);
+        pick.HandicapMarketProb = r.HandicapDrawMarketProbability;
         pick.Confidence = (int)Math.Round(drawProb);
         var hcp = r.Handicap is decimal h ? $"{h:0.##}" : "?";
         pick.Reason = $"让{hcp} 让平；赢球不赢盘（大热+深盘，只赢1球概率高）" +

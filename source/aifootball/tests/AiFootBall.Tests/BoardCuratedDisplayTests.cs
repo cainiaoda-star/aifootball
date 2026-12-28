@@ -237,6 +237,42 @@ public sealed class BoardCuratedDisplayTests
         Assert.Equal("\u8ba9\u80dc", BoardCuratedDisplay.BdHandicapSideLabel(null, '3', "\u8ba9\u80dc"));
     }
 
+    [Theory]
+    [InlineData("3-0")]
+    [InlineData("0-3")]
+    public void FilterMilk_BlocksExtremeBqReversals(string optionCode)
+    {
+        var ext = new MilkCuratedInput(JcPlayTypes.Bq, "\u82f1\u8d85", false, 30m, null, null, 15m, true, false, true, 0.90m, 4.5m, OptionCode: optionCode);
+        var normal = new MilkCuratedInput(JcPlayTypes.Bq, "\u82f1\u8d85", false, 5.5m, null, null, 18m, true, false, true, 0.85m, 0.99m, OptionCode: "1-1");
+        var result = BoardCuratedDisplay.FilterMilk(new[] { ext, normal });
+        Assert.Single(result.Shown);
+        Assert.Equal("1-1", result.Shown[0].OptionCode);
+        Assert.Contains(result.Excluded, e => e.ReasonCode == "bq-extreme-reversal");
+    }
+
+    [Fact]
+    public void FilterMilk_TieBreaksJqBeforeBq()
+    {
+        var bq = new MilkCuratedInput(JcPlayTypes.Bq, "\u82f1\u8d85", false, 6m, null, null, 20m, true, false, true, 0.85m, 1.2m, OptionCode: "1-1");
+        var jq = new MilkCuratedInput(JcPlayTypes.Jq, "\u82f1\u8d85", false, 3.4m, null, null, 20m, true, false, true, 0.85m, 0.68m, OptionCode: "2");
+        var result = BoardCuratedDisplay.FilterMilk(new[] { bq, jq });
+        Assert.Equal(2, result.Shown.Count);
+        Assert.Equal(JcPlayTypes.Jq, result.Shown[0].PlayType);
+        Assert.Equal(JcPlayTypes.Bq, result.Shown[1].PlayType);
+    }
+
+    [Fact]
+    public void SuggestJqAdjacent_CoversBoundariesAndBias()
+    {
+        Assert.Null(MilkPickMath.SuggestJqAdjacent(JcPlayTypes.Bf, "1:0"));
+        Assert.Null(MilkPickMath.SuggestJqAdjacent(JcPlayTypes.Jq, "7"));
+        Assert.Equal("1", MilkPickMath.SuggestJqAdjacent(JcPlayTypes.Jq, "0")!.Value.BackupCode);
+        Assert.Equal("3", MilkPickMath.SuggestJqAdjacent(JcPlayTypes.Jq, "2")!.Value.BackupCode);
+        Assert.Equal("1", MilkPickMath.SuggestJqAdjacent(JcPlayTypes.Jq, "2", probMinus1: 23m, probPlus1: 19m)!.Value.BackupCode);
+        Assert.Equal("5", MilkPickMath.SuggestJqAdjacent(JcPlayTypes.Jq, "6")!.Value.BackupCode);
+        Assert.Equal("7", MilkPickMath.SuggestJqAdjacent(JcPlayTypes.Jq, "6", probMinus1: 5m, probPlus1: 9m)!.Value.BackupCode);
+    }
+
     private static BdSpfPick BdPick(decimal handicap, string league, decimal model, decimal market, decimal prob, string no = "1") => new()
     {
         MatchNo = no,

@@ -2284,7 +2284,15 @@ app.MapGet("/api/milk/picks", async (MilkPickRepository repo, HttpRequest reques
     list = list.Where(r => !RecommendationLeagueScope.IsBlockedForRecommendation(r.LeagueName)).ToList();
     // 玩法级 EV 天花板（2026-11-08 加）：不是 DB 列，按 PlayType 现算。
     // 前端拿它判「模型高估」并与 ev 并排展示，页面不再自己拍一个倍数。
-    foreach (var r in list) r.EvCap = MilkPickEngine.EvCapFor(r.PlayType);
+    foreach (var r in list)
+    {
+        r.EvCap = MilkPickEngine.EvCapFor(r.PlayType);
+        if (MilkPickMath.SuggestJqAdjacent(r.PlayType, r.OptionCode) is { } adj)
+        {
+            r.JqBackupCode = adj.BackupCode;
+            r.JqBackupHint = adj.Hint;
+        }
+    }
     // ★ 榜单对外只报实证 EV（2026-11-08 用户拍板）。
     // 起因是江原FC vs 全北现代：模型 EV 报 1.240、按同类场次实测只有 0.762，
     // 用户是看着 1.24 下的注。模型 EV 是「模型概率 × 赔率」，模型越乐观数字越漂亮，

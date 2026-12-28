@@ -2329,6 +2329,11 @@ public sealed class MilkPickRow
     /// 页面里再硬编码一份「半全场 0.837 / 比分 0.745」，两处迟早对不上。
     /// </summary>
     public decimal EvCap { get; set; }
+    /// <summary>总进球 ±1 邻档防一手代码与说明（非 DB 列，仅 API 响应现算展示）。</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? JqBackupCode { get; set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? JqBackupHint { get; set; }
     public string? ActualScore { get; set; }
     public string? ActualHalfScore { get; set; }
     public int? ActualGoals { get; set; }

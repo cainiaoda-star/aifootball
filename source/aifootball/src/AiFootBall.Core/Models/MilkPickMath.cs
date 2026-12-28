@@ -113,6 +113,32 @@ public static class MilkPickMath
         _ => code
     };
 
+    /// <summary>
+    /// 总进球 ±1 邻档防一手建议（纯展示提示，不改原单选推荐）。
+    /// SQL2025TEST 去重 54 注 JQ 实证：单选精确 17/54 (31.5%)；仅差 +1 球 11 次 vs 仅差 -1 球 6 次；
+    /// [k, k+1] 双选覆盖 28/54 (51.9%)。传邻档概率时优先选概率更高一侧，否则 0..5 默认 +1、6 默认 5。
+    /// 双选提高命中率但成本翻倍，长期 ROI 仍受玩法返奖率 79.7% 上限约束。
+    /// </summary>
+    public static (string BackupCode, string Hint)? SuggestJqAdjacent(
+        string? playType, string? optionCode, decimal? probMinus1 = null, decimal? probPlus1 = null)
+    {
+        if (!string.Equals(playType, JcPlayTypes.Jq, StringComparison.OrdinalIgnoreCase)) return null;
+        if (!int.TryParse(optionCode, out var k) || k < 0 || k >= 7) return null;
+
+        string backup;
+        if (k == 0) backup = "1";
+        else if (k == 6) backup = (probPlus1 is decimal p7 && probMinus1 is decimal p5 && p7 > p5) ? "7" : "5";
+        else if (probMinus1 is decimal pm && probPlus1 is decimal pp && pm != pp)
+            backup = pm > pp ? (k - 1).ToString() : (k + 1).ToString();
+        else
+            backup = (k + 1).ToString();
+
+        var backupLabel = backup == "7" ? "7+球" : $"{backup}球";
+        var mainLabel = $"{k}球";
+        var pair = string.CompareOrdinal(backup, optionCode) < 0 ? $"{backupLabel}/{mainLabel}" : $"{mainLabel}/{backupLabel}";
+        return (backup, $"把握不大可防 {backupLabel}（双选 {pair} 提高命中率；成本翻倍，不改变 79.7% 返奖率上限）");
+    }
+
     /// <summary>胜平负三档名（不让球：3=主胜、1=平、0=客胜）。</summary>
     public static string PlainName(string code) => code switch
     {
