@@ -59,19 +59,19 @@ public sealed class MixedPlayCuratedTests
     }
 
     [Fact]
-    public void CaseE_CapFour_AndExistingExclusions()
+    public void CaseE_NoCap_AndExistingExclusions()
     {
         var many = Enumerable.Range(1, 6)
-            .Select(i => In(JcPlayTypes.Jq, prob: 10m + i, baselineEv: 0.8m + i * 0.01m))
+            .Select(i => In(JcPlayTypes.Jq, prob: 10m + i, baselineEv: 0.8m + i * 0.01m, matchId: i))
             .ToList();
-        many.Add(In(JcPlayTypes.Jq, league: "\u6fb3\u8d85", prob: 99m, baselineEv: 2m));
-        many.Add(In(JcPlayTypes.Jq, oc: true, prob: 98m, baselineEv: 2m));
-        var drift = In(JcPlayTypes.Jq, prob: 97m, baselineEv: 2m) with { FirstSnapshotOdds = 4m, LatestSnapshotOdds = 5m };
+        many.Add(In(JcPlayTypes.Jq, league: "\u6fb3\u8d85", prob: 99m, baselineEv: 2m, matchId: 90));
+        many.Add(In(JcPlayTypes.Jq, oc: true, prob: 98m, baselineEv: 2m, matchId: 91));
+        var drift = In(JcPlayTypes.Jq, prob: 97m, baselineEv: 2m, matchId: 92) with { FirstSnapshotOdds = 4m, LatestSnapshotOdds = 5m };
         many.Add(drift);
 
         var result = BoardCuratedDisplay.FilterMilk(many);
-        Assert.Equal(4, result.Shown.Count);
-        Assert.Contains(result.Excluded, e => e.ReasonCode == "cap");
+        Assert.Equal(7, result.Shown.Count);
+        Assert.DoesNotContain(result.Excluded, e => e.ReasonCode == "cap");
         Assert.Contains(result.Excluded, e => e.ReasonCode == "league");
         // 2026-12-26 P0-1 / A1：overconfident 不再硬挡精选。
         Assert.DoesNotContain(result.Excluded, e => e.ReasonCode == "overconfident");

@@ -87,13 +87,13 @@ public sealed class SpfJqCapDecoupleTests
     }
 
     [Fact]
-    public void CaseC_CuratedCapFour_OddsDrift_StillApplies()
+    public void CaseC_CuratedNoCap_OddsDrift_StillApplies()
     {
         var withSpf = Enumerable.Range(1, 5).Select(i =>
             new MilkCuratedInput(JcPlayTypes.Jq, "\u82f1\u8d85", false, 4m, null, null, i * 10m, true, false)).ToList();
         var result = BoardCuratedDisplay.FilterMilk(withSpf);
-        Assert.Equal(4, result.Shown.Count);
-        Assert.Single(result.Excluded, e => e.ReasonCode == "cap");
+        Assert.Equal(5, result.Shown.Count);
+        Assert.DoesNotContain(result.Excluded, e => e.ReasonCode == "cap");
 
         var drift = new MilkCuratedInput(JcPlayTypes.Jq, "\u82f1\u8d85", false, 4m, 4m, 5m, 99m, true, false);
         var drifted = BoardCuratedDisplay.FilterMilk(new[] { drift });

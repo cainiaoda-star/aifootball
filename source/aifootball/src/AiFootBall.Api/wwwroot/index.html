@@ -919,7 +919,7 @@
         <span class="date" id="dateLabel"></span>
         <button class="refresh" id="refreshBtn">刷新推荐</button>
         <label class="filter" title="猜胜平负/让球：只留预计命中率 ≥60% 的场；大奶榜：只留模型概率 ≥12% 的注。原来的文字写「EV≥1」，但代码一直是按概率筛的，而且 EV 在竞彩里永远到不了 1（天花板=返奖率），已改成与实际一致的说明。"><input id="strongOnly" type="checkbox" /> 只看高命中率（≥60% / 大奶 ≥12%）</label>
-        <label class="filter" title="默认展示精选：竞彩大奶仅 JQ 最多 4 注；北单串关正路浅盘最多 4 场。勾选后读 API 全量榜（库内数据不变）。"><input id="showAllPicks" type="checkbox" /> 查看全部（含已过滤项）</label>
+        <label class="filter" title="默认展示精选：竞彩/北单通过质量门槛的场次全部展示（不限场数）。勾选后读 API 全量榜（库内数据不变）。"><input id="showAllPicks" type="checkbox" /> 查看全部（含已过滤项）</label>
         <span class="date" id="refreshStatus"></span>
       </div>
       <div id="boardStatusBanner" class="board-status-banner" style="display:none" aria-live="polite"></div>
@@ -2094,7 +2094,7 @@ async function loadBdSpfPicks(){
     }
     const meta = data.steadyMeta;
     const curatedNote = (!_showAllDisplay && meta && meta.mode === 'curated')
-      ? `<div class="dim" style="margin:4px 2px 8px">展示精选：让球仅 0/±1、挡深盘与模型-市场差过大，最多 <b>${meta.maxPicks || 4}</b> 场（全库 ${meta.totalBefore}→${meta.shown}）。</div>`
+      ? `<div class="dim" style="margin:4px 2px 8px">展示精选：让球仅 0/±1、挡深盘与模型-市场差过大，<b>${curatedMaxPicksLabel(meta.maxPicks, '场')}</b>（全库 ${meta.totalBefore}→${meta.shown}）。</div>`
       : '';
     box.innerHTML = curatedNote
       + renderBdSpfGroup('今日北单推荐 · 串关正路（10串1/9串1/8串1）', steady, 'steady')
@@ -3379,7 +3379,7 @@ function renderMilkBoard(b, strongOnly){
 
   if(b.milkDisplay && b.milkDisplay.mode === 'curated' && !_showAllDisplay){
     const md = b.milkDisplay;
-    html += `<div class="dim" style="margin:6px 14px 0">展示精选：仅总进球 JQ、挡 OC/赔率异动与日韩澳等联赛，最多 <b>${md.maxPicks || 4}</b> 注（引擎共 ${md.totalBefore} 注）。勾选上方「查看全部」可见完整榜；落库 FbMilkPick 不变。</div>`;
+    html += `<div class="dim" style="margin:6px 14px 0">展示精选：JQ/BF/BQ 玩法拦截、挡 OC/赔率异动与日韩澳等联赛，<b>${curatedMaxPicksLabel(md.maxPicks, '注')}</b>（引擎共 ${md.totalBefore} 注）。勾选上方「查看全部」可见完整榜；落库 FbMilkPick 不变。</div>`;
   }
 
   html += `<div class="mk-bar" id="milkPickBar">
@@ -5659,6 +5659,11 @@ async function savePurchase(){
 
 function esc(s){
   return String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+}
+/** API meta.maxPicks：0 或 null 表示不限；勿用 || 回退旧默认 4。 */
+function curatedMaxPicksLabel(maxPicks, unit){
+  if(maxPicks == null || maxPicks === 0) return unit === '注' ? '不限注数，满足条件即展示' : '不限场数，满足条件即展示';
+  return '最多 ' + maxPicks + ' ' + unit;
 }
 function fmtYuan(n){
   const x = Number(n);

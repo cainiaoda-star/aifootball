@@ -2,7 +2,8 @@ namespace AiFootBall.Core.Models;
 
 public static class BoardCuratedDisplay
 {
-    public const int MaxCuratedPicks = 4;
+    /// <summary>精选展示场次上限；0 表示不限（2026-12-29 Skye 确认取消 4 场上限）。API <c>meta.maxPicks</c> 同步为 0。</summary>
+    public const int MaxCuratedPicks = 0;
     public const decimal OddsDriftRelativeThreshold = 0.10m;
     public const decimal BdModelMarketHardBlockPp = 15m;
     public const decimal BdModelMarketPreferMaxPp = 5m;
@@ -185,7 +186,6 @@ public static class BoardCuratedDisplay
                      .ThenByDescending(x => x.Prob)
                      .ThenBy(x => x.InputIndex))
         {
-            if (shown.Count >= MaxCuratedPicks) { excluded.Add((c.InputIndex, "cap", "cap")); continue; }
             if (c.Item.MatchId is long mid && mid > 0)
             {
                 if (!curatedMatchIds.Add(mid))
@@ -248,7 +248,6 @@ public static class BoardCuratedDisplay
         var usedMatches = new HashSet<long>();
         foreach (var c in candidates.OrderBy(x => x.Tier).ThenByDescending(x => x.Prob).ThenBy(x => x.InputIndex))
         {
-            if (shown.Count >= MaxCuratedPicks) { excluded.Add(Exclude(c.Item, "cap", "cap")); continue; }
             if (c.Item.MatchId > 0 && !usedMatches.Add(c.Item.MatchId))
             { excluded.Add(Exclude(c.Item, "same-match", "same-match-curated")); continue; }
             shown.Add(c.Item);

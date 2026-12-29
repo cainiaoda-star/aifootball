@@ -72,13 +72,13 @@ public sealed class JqCuratedNoSpfTests
     }
 
     [Fact]
-    public void CaseE_BookedJq_CapFourAndOddsDrift_Unchanged()
+    public void CaseE_BookedJq_NoCapAndOddsDrift_Unchanged()
     {
         var withSpf = Enumerable.Range(1, 5).Select(i =>
             new MilkCuratedInput(JcPlayTypes.Jq, "\u82f1\u8d85", false, 4m, null, null, i * 10m, true, false)).ToList();
         var cap = BoardCuratedDisplay.FilterMilk(withSpf);
-        Assert.Equal(4, cap.Shown.Count);
-        Assert.Single(cap.Excluded, e => e.ReasonCode == "cap");
+        Assert.Equal(5, cap.Shown.Count);
+        Assert.DoesNotContain(cap.Excluded, e => e.ReasonCode == "cap");
 
         var drift = new MilkCuratedInput(JcPlayTypes.Jq, "\u82f1\u8d85", false, 4m, 4m, 5m, 99m, true, false);
         var drifted = BoardCuratedDisplay.FilterMilk(new[] { drift });

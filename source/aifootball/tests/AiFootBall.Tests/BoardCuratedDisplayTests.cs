@@ -37,13 +37,37 @@ public sealed class BoardCuratedDisplayTests
     }
 
     [Fact]
-    public void FilterMilk_CapsAtFour_ByCuratedScore()
+    public void FilterMilk_AllQualifiedShown_NoCap()
     {
         var source = Enumerable.Range(0, 7).Select(i => Jq(prob: 10m + i, baselineEv: 0.7m + i * 0.02m)).ToList();
         var result = BoardCuratedDisplay.FilterMilk(source);
-        Assert.Equal(4, result.Shown.Count);
-        Assert.Equal(new[] { 16m, 15m, 14m, 13m }, result.Shown.Select(s => s.ModelProbability).ToArray());
-        Assert.Equal(3, result.Excluded.Count(e => e.ReasonCode == "cap"));
+        Assert.Equal(7, result.Shown.Count);
+        Assert.Equal(new[] { 16m, 15m, 14m, 13m, 12m, 11m, 10m }, result.Shown.Select(s => s.ModelProbability).ToArray());
+        Assert.DoesNotContain(result.Excluded, e => e.ReasonCode == "cap");
+    }
+
+    [Fact]
+    public void FilterMilk_SixQualified_AllReturned_NoCapExclusion()
+    {
+        var source = Enumerable.Range(0, 6)
+            .Select(i => Jq(prob: 20m + i, baselineEv: 0.8m + i * 0.01m) with { MatchId = 1000L + i })
+            .ToList();
+        var result = BoardCuratedDisplay.FilterMilk(source);
+        Assert.Equal(6, result.Shown.Count);
+        Assert.DoesNotContain(result.Excluded, e => e.ReasonCode == "cap");
+    }
+
+    [Fact]
+    public void FilterBd_SixQualified_AllReturned_NoCapExclusion()
+    {
+        var picks = Enumerable.Range(0, 6)
+            .Select(i => BdPick(i % 2 == 0 ? -1m : 1m, "\u82f1\u8d85", model: 50m, market: 48m, prob: 56m + i, no: $"m{i}"))
+            .ToList();
+        for (var i = 0; i < picks.Count; i++) picks[i].MatchId = 2000 + i;
+
+        var result = BoardCuratedDisplay.FilterBdSteady(picks);
+        Assert.Equal(6, result.Shown.Count);
+        Assert.DoesNotContain(result.Excluded, e => e.ReasonCode == "cap");
     }
 
     [Fact]
@@ -215,19 +239,23 @@ public sealed class BoardCuratedDisplayTests
     }
 
     [Fact]
-    public void FilterBd_StrictTier_KeepsFourWithin5pp_WhenHighProbGap8ppWouldOutrank()
+    public void FilterBd_StrictTier_OrdersWithin5ppBeforeHighProbGap8pp_AllShown()
     {
         var gap8High = BdPick(0, "\u6cd5\u7532", model: 72, market: 64, prob: 64, no: "gap8");
+        gap8High.MatchId = 88;
         var within1 = BdPick(-1, "\u82f1\u8d85", model: 60, market: 58, prob: 58, no: "w1");
+        within1.MatchId = 1;
         var within2 = BdPick(1, "\u6cd5\u7532", model: 59, market: 55, prob: 55, no: "w2");
+        within2.MatchId = 2;
         var within3 = BdPick(-1, "\u897f\u7532", model: 54, market: 52, prob: 52, no: "w3");
+        within3.MatchId = 3;
         var within4 = BdPick(0, "\u610f\u7532", model: 50, market: 48, prob: 48, no: "w4");
+        within4.MatchId = 4;
 
         var result = BoardCuratedDisplay.FilterBdSteady(new[] { gap8High, within1, within2, within3, within4 });
-        Assert.Equal(4, result.Shown.Count);
-        Assert.All(result.Shown, p => Assert.True(p.HandicapProbability is 58 or 55 or 52 or 48));
-        Assert.DoesNotContain(result.Shown, p => p.MatchNo == "gap8");
-        Assert.Contains(result.Excluded, e => e.Item.MatchNo == "gap8" && e.ReasonCode == "cap");
+        Assert.Equal(5, result.Shown.Count);
+        Assert.Equal(new[] { "w1", "w2", "w3", "w4", "gap8" }, result.Shown.Select(p => p.MatchNo).ToArray());
+        Assert.DoesNotContain(result.Excluded, e => e.ReasonCode == "cap");
     }
 
     [Theory]
