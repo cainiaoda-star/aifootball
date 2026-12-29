@@ -22,7 +22,7 @@ public static class TeamNames
             changed = false;
             foreach (var suffix in suffixes)
             {
-                if (s.Length > suffix.Length && s.EndsWith(suffix, StringComparison.Ordinal))
+                if (s.Length - suffix.Length >= 2 && s.EndsWith(suffix, StringComparison.Ordinal))
                 {
                     s = s[..^suffix.Length];
                     changed = true;
