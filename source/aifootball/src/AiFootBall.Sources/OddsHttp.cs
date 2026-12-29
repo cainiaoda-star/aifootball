@@ -2,6 +2,18 @@ using System.Net;
 
 namespace AiFootBall.Sources;
 
+/// <summary>OddsHttp 进程期计数器只读快照，供采集作业在开始/结束时计算本轮非负增量。</summary>
+public readonly record struct OddsHttpStats(long Ok, long Http428, long Http429, long Challenge, long Verify)
+{
+    /// <summary>计算 after - before 的非负增量；若中途进程计数被重置（after &lt; before），该项归 0。</summary>
+    public static OddsHttpStats Delta(OddsHttpStats before, OddsHttpStats after) => new(
+        Ok: Math.Max(0, after.Ok - before.Ok),
+        Http428: Math.Max(0, after.Http428 - before.Http428),
+        Http429: Math.Max(0, after.Http429 - before.Http429),
+        Challenge: Math.Max(0, after.Challenge - before.Challenge),
+        Verify: Math.Max(0, after.Verify - before.Verify));
+}
+
 /// <summary>
 /// odds.500.com 的统一 HTTP 通道：共享节流、反爬挑战处理、429/428 自适应退避。
 /// 赔率采集与必发采集共用同一个节流器，避免两条流水线互相把访问额度耗尽。
@@ -35,6 +47,14 @@ public static class OddsHttp
 
     /// <summary>节流上限。</summary>
     public static int ThrottleMaxMs => Throttle.MaxIntervalMs;
+
+    /// <summary>线程安全地读取当前运行期计数器只读快照。</summary>
+    public static OddsHttpStats SnapshotStats() => new(
+        Ok: Interlocked.Read(ref StatOk),
+        Http428: Interlocked.Read(ref Stat428),
+        Http429: Interlocked.Read(ref Stat429),
+        Challenge: Interlocked.Read(ref StatChallenge),
+        Verify: Interlocked.Read(ref StatVerify));
 
     public static void ResetStats()
     {

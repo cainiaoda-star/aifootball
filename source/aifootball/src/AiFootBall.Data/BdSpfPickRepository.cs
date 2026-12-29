@@ -246,6 +246,8 @@ public sealed class BdSpfPickRepository
         var record = new BdSpfRecord { Days = n };
         foreach (var r in rows)
         {
+            var roiBoard = FinalPriceMath.Roi(r.Settled, r.HitOddsSum);
+            var roiFinal = FinalPriceMath.Roi(r.Settled, r.FinalOddsSum);
             var g = new BdSpfRecordGroup
             {
                 Kind = r.Kind,
@@ -254,9 +256,10 @@ public sealed class BdSpfPickRepository
                 Pending = r.Pending,
                 AvgOdds = r.AvgOdds,
                 HitPct = r.Settled > 0 ? Math.Round(r.Hits * 100m / r.Settled, 1) : 0m,
-                Roi = FinalPriceMath.Roi(r.Settled, r.HitOddsSum),
-                RoiBoard = FinalPriceMath.Roi(r.Settled, r.HitOddsSum),
-                RoiFinal = FinalPriceMath.Roi(r.Settled, r.FinalOddsSum),
+                Roi = roiBoard,
+                RoiBoard = roiBoard,
+                RoiFinal = roiFinal,
+                RoiFinalNet65 = FinalPriceMath.BdNet65(roiFinal),
                 FinalHits = r.FinalHits,
                 FinalCoverage = FinalPriceMath.HitCoverage(r.Hits, r.FinalHits)
             };
@@ -281,33 +284,74 @@ public sealed class BdSpfPickRepository
         sum.Roi = FinalPriceMath.Roi(sum.Settled, oddsSum);
         sum.RoiBoard = sum.Roi;
         sum.RoiFinal = FinalPriceMath.Roi(sum.Settled, finalOddsSum);
+        sum.RoiFinalNet65 = FinalPriceMath.BdNet65(sum.RoiFinal);
         sum.FinalCoverage = FinalPriceMath.HitCoverage(sum.Hits, sum.FinalHits);
         sum.AvgOdds = sum.Settled > 0
             ? Math.Round(rows.Where(r => r.AvgOdds is not null)
                              .Select(r => r.AvgOdds!.Value * r.Settled).Sum() / sum.Settled, 2)
             : null;
         record.Total = sum;
-        record.Rows = (await conn.QueryAsync<BdSpfPickRecordItem>(new CommandDefinition(
+        var rawItems = (await conn.QueryAsync<RecordItemRow>(new CommandDefinition(
             @"SELECT PickDate, Kind, MatchNo, LeagueName, HomeTeam, AwayTeam, MatchTime,
-                     Handicap, SideName, Odds, FinalOdds, ActualScore, Hit
+                     Handicap, HandicapSide, Side, SideName, Odds, FinalOdds, ActualScore, Hit
               FROM dbo.FbBdSpfPick
               WHERE PickDate >= DATEADD(day, -@n, CAST(SYSDATETIME() AS DATE))
               ORDER BY PickDate DESC, MatchTime DESC",
             new { n }, cancellationToken: ct))).ToList();
-        foreach (var item in record.Rows)
-        {
-            if (item.Handicap is decimal hh && Math.Round(hh, 0, MidpointRounding.AwayFromZero) == 0m)
-            {
-                item.SideName = item.SideName switch
-                {
-                    "让胜" => "胜",
-                    "让平" => "平局",
-                    "让负" => "负",
-                    _ => item.SideName
-                };
-            }
-        }
+        record.Rows = rawItems.Select(MapRecordItem).ToList();
         return record;
+    }
+
+    private static BdSpfPickRecordItem MapRecordItem(RecordItemRow r)
+    {
+        var rawSide = !string.IsNullOrEmpty(r.HandicapSide) ? r.HandicapSide : r.Side;
+        char? sideChar = !string.IsNullOrEmpty(rawSide) ? rawSide![0] : null;
+        var sideName = BoardCuratedDisplay.BdHandicapSideLabel(r.Handicap, sideChar, r.SideName);
+        if (r.Handicap is decimal hh && Math.Round(hh, 0, MidpointRounding.AwayFromZero) == 0m)
+        {
+            sideName = sideName switch
+            {
+                "让胜" => "胜",
+                "让平" => "平局",
+                "让负" => "负",
+                _ => sideName
+            };
+        }
+        return new BdSpfPickRecordItem
+        {
+            PickDate = r.PickDate,
+            Kind = r.Kind,
+            MatchNo = r.MatchNo,
+            LeagueName = r.LeagueName,
+            HomeTeam = r.HomeTeam,
+            AwayTeam = r.AwayTeam,
+            MatchTime = r.MatchTime,
+            Handicap = r.Handicap,
+            SideName = sideName,
+            Odds = r.Odds,
+            FinalOdds = r.FinalOdds,
+            ActualScore = r.ActualScore,
+            Hit = r.Hit
+        };
+    }
+
+    private sealed class RecordItemRow
+    {
+        public DateTime PickDate { get; set; }
+        public string Kind { get; set; } = "steady";
+        public string MatchNo { get; set; } = "";
+        public string? LeagueName { get; set; }
+        public string? HomeTeam { get; set; }
+        public string? AwayTeam { get; set; }
+        public DateTime? MatchTime { get; set; }
+        public decimal? Handicap { get; set; }
+        public string? HandicapSide { get; set; }
+        public string? Side { get; set; }
+        public string? SideName { get; set; }
+        public decimal? Odds { get; set; }
+        public decimal? FinalOdds { get; set; }
+        public string? ActualScore { get; set; }
+        public bool? Hit { get; set; }
     }
 
     private sealed class PendingRow

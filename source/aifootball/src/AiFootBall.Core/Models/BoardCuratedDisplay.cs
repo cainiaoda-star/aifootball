@@ -21,8 +21,8 @@ public static class BoardCuratedDisplay
 
     private static readonly HashSet<string> ExtremeBqReversalCodes = new(StringComparer.Ordinal) { "3-0", "0-3", "3-1", "0-1" };
 
-    // 2026-12-29 Cursor 大考复核：补上 12-23~12-28 生产数据后，BQ 1-0（平负）全量去重跌至 25 中 2 / ROI 0.580，
-    // 从默认精选移出止血（display=all 仍保留观察）。
+    // 2026-12-29 Cursor 大考复核：补上 12-23~12-28 生产数据后，BQ 1-0（平负）录得 8 中 0，
+    // 全量去重跌至 25 中 2 / ROI 0.580，从默认精选移出止血（display=all 仍保留观察）。
     private static readonly HashSet<string> CuratedBlockedBqCodes = new(StringComparer.Ordinal) { "1-0" };
 
     private static readonly HashSet<decimal> AllowedBdHandicaps = new() { 0m, -1m, 1m };
@@ -166,7 +166,7 @@ public static class BoardCuratedDisplay
             if (string.Equals(item.PlayType, JcPlayTypes.Bq, StringComparison.OrdinalIgnoreCase)
                 && CuratedBlockedBqCodes.Contains(item.OptionCode))
             { excluded.Add((i, "bq-blocked-curated", $"bq-blocked-curated:{item.OptionCode}")); continue; }
-            // 2026-12-29 实证止血：BF（比分）返奖率仅 0.71，生产全量去重 89 中 7 / ROI 0.677
+            // 2026-12-29 实证止血：BF（比分）理论返奖率 0.710 最低，截至 2026-12-28 生产全量去重 89 中 7 / ROI 0.677
             // （主力 1:0/0:1/0:2 合计 59 中 2 / ROI 0.263），移出默认精选（display=all 仍保留观察）。
             if (string.Equals(item.PlayType, JcPlayTypes.Bf, StringComparison.OrdinalIgnoreCase))
             { excluded.Add((i, "bf-excluded-curated", "bf-excluded-curated")); continue; }

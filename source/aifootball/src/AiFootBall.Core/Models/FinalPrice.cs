@@ -62,6 +62,13 @@ public static class FinalPriceMath
     public static decimal Roi(int settled, decimal finalHitOddsSum)
         => settled <= 0 ? 0m : Math.Round(finalHitOddsSum / settled, 3);
 
+    /// <summary>北单实付派奖系数（开奖 SP × 0.65）。</summary>
+    public const decimal BdPayoutFactor = 0.65m;
+
+    /// <summary>按北单 0.65 系数折算后的实付回报估算。</summary>
+    public static decimal BdNet65(decimal roiFinal)
+        => roiFinal <= 0m ? 0m : Math.Round(roiFinal * BdPayoutFactor, 3);
+
     /// <summary>这个回报能不能当账本引用（覆盖率够 + 有命中注）。</summary>
     public static bool Trustworthy(int hits, int finalHits)
         => hits > 0 && HitCoverage(hits, finalHits) >= MinHitCoverage;

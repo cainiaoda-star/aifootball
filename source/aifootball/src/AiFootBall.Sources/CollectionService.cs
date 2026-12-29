@@ -333,10 +333,7 @@ public sealed class CollectionService
         var batchSize = Math.Max(concurrency, _opt.OddsBatchSize);
 
         int rows = 0, done = 0, withOdds = 0, noData = 0, failed = 0;
-        var http428Before = OddsHttp.Stat428;
-        var http429Before = OddsHttp.Stat429;
-        var challengeBefore = OddsHttp.StatChallenge;
-        var verifyBefore = OddsHttp.StatVerify;
+        var statsBefore = OddsHttp.SnapshotStats();
         var abortedByVerify = false;
 
         for (var offset = 0; offset < matches.Count; offset += batchSize)
@@ -389,26 +386,24 @@ public sealed class CollectionService
 
             // token 被打回验证状态时，继续跑只是空转：每场白等 30 秒冷却，还会把场次标成"无数据"。
             // 连续 6 次拦截即中止本轮回补，交给 TokenHealthService 续期后由下一轮继续。
-            if (OddsHttp.StatVerify - verifyBefore >= 6)
+            if (OddsHttpStats.Delta(statsBefore, OddsHttp.SnapshotStats()).Verify >= 6)
             {
+                var abortVerify = OddsHttpStats.Delta(statsBefore, OddsHttp.SnapshotStats()).Verify;
                 abortedByVerify = true;
-                log?.Report($"  ! 已连续被人机验证拦截 {OddsHttp.StatVerify - verifyBefore} 次，中止本轮剩余 {matches.Count - done} 场，需人工更新 secrets/500-cookie.txt（支持热重载）");
+                log?.Report($"  ! 已连续被人机验证拦截 {abortVerify} 次，中止本轮剩余 {matches.Count - done} 场，需人工更新 secrets/500-cookie.txt（支持热重载）");
                 break;
             }
         }
 
-        var verify = OddsHttp.StatVerify;
-        var verifyDelta = verify - verifyBefore;
-        var d428 = OddsHttp.Stat428 - http428Before;
-        var d429 = OddsHttp.Stat429 - http429Before;
-        var dChal = OddsHttp.StatChallenge - challengeBefore;
+        var delta = OddsHttpStats.Delta(statsBefore, OddsHttp.SnapshotStats());
+        var verifyDelta = delta.Verify;
         var message = $"赔率采集完成：{done} 场（有赔率 {withOdds} / 无数据 {noData} / 失败 {failed}），写入 {rows} 行"
-                      + $"；本轮 428 +{d428} / 429 +{d429} / 挑战 +{dChal} / 验证 +{verifyDelta}"
                       + (abortedByVerify
                           ? $"；token 失效已提前中止（本轮拦截 {verifyDelta} 次），需人工更新 secrets/500-cookie.txt（支持热重载）"
                           : verifyDelta > 0
                               ? $"；验证拦截 {verifyDelta} 次，需检查 secrets/500-cookie.txt"
-                              : "");
+                              : "")
+                      + $"；限流增量 428={delta.Http428}/429={delta.Http429}/challenge={delta.Challenge}/verify={delta.Verify}";
         // 与 SampleOddsAsync 同一条口径：全部失败或零写入且被验证拦截时，不能写绿灯 SUCCESS。
         var allFailed = CollectionResult.AllFailed(done, failed)
                         || CollectionResult.BlockedWithNoOutput(done, rows, verifyDelta);

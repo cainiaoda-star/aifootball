@@ -157,7 +157,7 @@ public static class DailyReview
         sb.AppendLine();
         sb.AppendLine("> **2026-11-04 起，胜平负 / 让球 / 大小球 / 胜负彩 / 北单全部停止对外发布，只发竞彩大奶。**");
         sb.AppendLine("> 下面的「页面会发布」是当天按旧口径算出来的方向，只作校准样本，不代表那天真的发了；");
-        sb.AppendLine("> 那天真正发出去的只有大奶，见「大奶」一节和票面台账。");
+        sb.AppendLine("> 那天真正发出去的只有大奶，见各场标题中的 🍓大奶 标注和票面台账。");
         sb.AppendLine();
         sb.AppendLine("这一篇不改 55% 门槛，不改必发 75% 不追热，不够不凑。单日样本不拿来调规则，近 60 日完场优先。");
         sb.AppendLine();

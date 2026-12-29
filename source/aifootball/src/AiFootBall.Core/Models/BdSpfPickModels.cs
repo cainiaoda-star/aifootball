@@ -97,6 +97,9 @@ public sealed class BdSpfRecordGroup
     /// </summary>
     public decimal RoiFinal { get; set; }
 
+    /// <summary>开奖 SP 口径平注回报 × 0.65（北单实付派奖系数估算）。</summary>
+    public decimal RoiFinalNet65 { get; set; }
+
     /// <summary>命中注里拿得到开奖 SP 的注数。</summary>
     public int FinalHits { get; set; }
 
@@ -121,7 +124,8 @@ public sealed class BdSpfRecord
     public List<BdSpfPickRecordItem> Rows { get; set; } = new();
     public string Note { get; set; } =
         "Roi / RoiBoard = 推荐时点 SP 口径（未乘北单 0.65 实付系数），" +
-        "RoiFinal = 开奖 SP 口径（同样未乘 0.65 实付系数，估算实际派奖请乘 0.65）。" +
+        "RoiFinal = 原始开奖 SP 口径（未乘 0.65），" +
+        "RoiFinalNet65 = RoiFinal × 0.65（实付派奖估算）。" +
         "开奖 SP 只有命中的注才有（未开出的选项没有 SP），所以覆盖率按命中注算。";
 }
 
