@@ -87,6 +87,8 @@ public sealed class BdSpfRecordGroup
 
     /// <summary>推荐价口径的平注回报（= 命中注推荐价比合计 ÷ 注数）。历史口径，保留。</summary>
     public decimal Roi { get; set; }
+    /// <summary>推荐时点 SP 口径平注回报（与 <see cref="Roi"/> 同值，便于和 <see cref="RoiFinal"/> 并列阅读）。</summary>
+    public decimal RoiBoard { get; set; }
     public decimal? AvgOdds { get; set; }
 
     /// <summary>
@@ -118,7 +120,8 @@ public sealed class BdSpfRecord
     public BdSpfRecordGroup? Reverse { get; set; }
     public List<BdSpfPickRecordItem> Rows { get; set; } = new();
     public string Note { get; set; } =
-        "Roi = 推荐时点 SP 口径，RoiFinal = 开奖 SP 口径（真实赔付）。跟单看 RoiFinal；" +
+        "Roi / RoiBoard = 推荐时点 SP 口径（未乘北单 0.65 实付系数），" +
+        "RoiFinal = 开奖 SP 口径（同样未乘 0.65 实付系数，估算实际派奖请乘 0.65）。" +
         "开奖 SP 只有命中的注才有（未开出的选项没有 SP），所以覆盖率按命中注算。";
 }
 

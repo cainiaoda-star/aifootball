@@ -333,6 +333,9 @@ public sealed class CollectionService
         var batchSize = Math.Max(concurrency, _opt.OddsBatchSize);
 
         int rows = 0, done = 0, withOdds = 0, noData = 0, failed = 0;
+        var http428Before = OddsHttp.Stat428;
+        var http429Before = OddsHttp.Stat429;
+        var challengeBefore = OddsHttp.StatChallenge;
         var verifyBefore = OddsHttp.StatVerify;
         var abortedByVerify = false;
 
@@ -396,7 +399,11 @@ public sealed class CollectionService
 
         var verify = OddsHttp.StatVerify;
         var verifyDelta = verify - verifyBefore;
+        var d428 = OddsHttp.Stat428 - http428Before;
+        var d429 = OddsHttp.Stat429 - http429Before;
+        var dChal = OddsHttp.StatChallenge - challengeBefore;
         var message = $"赔率采集完成：{done} 场（有赔率 {withOdds} / 无数据 {noData} / 失败 {failed}），写入 {rows} 行"
+                      + $"；本轮 428 +{d428} / 429 +{d429} / 挑战 +{dChal} / 验证 +{verifyDelta}"
                       + (abortedByVerify
                           ? $"；token 失效已提前中止（本轮拦截 {verifyDelta} 次），需人工更新 secrets/500-cookie.txt（支持热重载）"
                           : verifyDelta > 0

@@ -21,6 +21,10 @@ public static class BoardCuratedDisplay
 
     private static readonly HashSet<string> ExtremeBqReversalCodes = new(StringComparer.Ordinal) { "3-0", "0-3", "3-1", "0-1" };
 
+    // 2026-12-29 Cursor 大考复核：补上 12-23~12-28 生产数据后，BQ 1-0（平负）全量去重跌至 25 中 2 / ROI 0.580，
+    // 从默认精选移出止血（display=all 仍保留观察）。
+    private static readonly HashSet<string> CuratedBlockedBqCodes = new(StringComparer.Ordinal) { "1-0" };
+
     private static readonly HashSet<decimal> AllowedBdHandicaps = new() { 0m, -1m, 1m };
 
     public static bool IsCuratedLeagueBlocked(string? leagueName)
@@ -155,10 +159,17 @@ public static class BoardCuratedDisplay
             if (IsOddsDriftFirstVsLatest(item))
             { excluded.Add((i, "odds-drift", FormatOddsDriftReason(item))); continue; }
             // 2026-12-28~29 实证止血：半全场高赔反转/先赢后丢分档（胜负 3-0 / 负胜 0-3 / 胜平 3-1 / 负平 0-1）
-            // SQL2025TEST 去重全量合计 0/11（均赔 17~35），从精选剔除（display=all 仍保留供复盘追踪）。
+            // 生产全量去重 0/16（均赔 17~35），从精选剔除（display=all 仍保留供复盘追踪）。
             if (string.Equals(item.PlayType, JcPlayTypes.Bq, StringComparison.OrdinalIgnoreCase)
                 && ExtremeBqReversalCodes.Contains(item.OptionCode))
             { excluded.Add((i, "bq-extreme-reversal", $"bq-extreme-reversal:{item.OptionCode}")); continue; }
+            if (string.Equals(item.PlayType, JcPlayTypes.Bq, StringComparison.OrdinalIgnoreCase)
+                && CuratedBlockedBqCodes.Contains(item.OptionCode))
+            { excluded.Add((i, "bq-blocked-curated", $"bq-blocked-curated:{item.OptionCode}")); continue; }
+            // 2026-12-29 实证止血：BF（比分）返奖率仅 0.71，生产全量去重 89 中 7 / ROI 0.677
+            // （主力 1:0/0:1/0:2 合计 59 中 2 / ROI 0.263），移出默认精选（display=all 仍保留观察）。
+            if (string.Equals(item.PlayType, JcPlayTypes.Bf, StringComparison.OrdinalIgnoreCase))
+            { excluded.Add((i, "bf-excluded-curated", "bf-excluded-curated")); continue; }
 
             // 2026-12-27 调整 P2-B：不把 HasBaselineTier 作为第一主键（避免无基线的 BF/NSPF 被低分 JQ/BQ 硬压饿死），
             // 仅在 CuratedRankScore 相同时优先实证基线注。

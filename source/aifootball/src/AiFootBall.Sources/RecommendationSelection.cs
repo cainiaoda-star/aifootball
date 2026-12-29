@@ -203,13 +203,16 @@ public static class RecommendationSelection
         rec.HandicapDrawProbability = Math.Round(p.Value.Draw * 100m, 1);
         rec.HandicapDrawOdds = safeDraw;
 
-        var hcpText = hcp > 0 ? $"+{hcp:0.##}" : $"{hcp:0.##}";
+        var hcpPrefix = Math.Round(hcp, 0, MidpointRounding.AwayFromZero) == 0m
+            ? "北单不让球"
+            : $"北单让{(hcp > 0 ? $"+{hcp:0.##}" : $"{hcp:0.##}")}";
+        var sideLabel = BoardCuratedDisplay.BdHandicapSideLabel(hcp, best.Item1, HandicapOptionName(best.Item1));
         var sp = rec.HandicapOdds is decimal o ? $"，北单 SP {o:0.00}（开奖前会变）" : "";
         var plain = string.IsNullOrWhiteSpace(rec.SignalDesc) ? "" : $"；不让球参考（北单不卖）：{rec.SignalDesc}";
         var held = Math.Abs(hcp) >= 1.5m && totalLine is not > 0.5m
             ? "；让球达到 1.5 且没有大小球盘，不进精选" : "";
         if (held.Length > 0) rec.Tags |= SignalTag.NotFeatured;
-        rec.SignalDesc = $"北单让{hcpText}：{HandicapOptionName(best.Item1)} 约 {rec.HandicapProbability:0.0}%{sp}{plain}{held}";
+        rec.SignalDesc = $"{hcpPrefix}：{sideLabel} 约 {rec.HandicapProbability:0.0}%{sp}{plain}{held}";
     }
 
     /// <summary>

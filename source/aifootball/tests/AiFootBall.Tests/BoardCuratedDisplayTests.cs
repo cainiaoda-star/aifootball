@@ -19,18 +19,19 @@ public sealed class BoardCuratedDisplayTests
         new(play, league, oc, board, first, latest, prob, jcSpfBooked, voided, true, baselineEv, board * prob / 100m);
 
     [Fact]
-    public void FilterMilk_AllowsMixedPlays_WhenOnSaleAndConfident()
+    public void FilterMilk_AllowsMixedPlays_AndExcludesBfFromCurated()
     {
         var source = new[]
         {
             Jq(prob: 30, baselineEv: 0.8m),
             Jq(prob: 20, baselineEv: 0.75m),
             new MilkCuratedInput(JcPlayTypes.Bf, "\u82f1\u8d85", false, 10, null, null, 50, true, false, true, 0.9m, 5m),
-            new MilkCuratedInput(JcPlayTypes.Bq, "\u82f1\u8d85", false, 8, null, null, 40, true, false, true, 0.88m, 3.5m),
+            new MilkCuratedInput(JcPlayTypes.Bq, "\u82f1\u8d85", false, 8, null, null, 40, true, false, true, 0.88m, 3.5m, OptionCode: "1-1"),
         };
         var result = BoardCuratedDisplay.FilterMilk(source);
-        Assert.Equal(4, result.Shown.Count);
-        Assert.Contains(result.Shown, x => x.PlayType == JcPlayTypes.Bf);
+        Assert.Equal(3, result.Shown.Count);
+        Assert.DoesNotContain(result.Shown, x => x.PlayType == JcPlayTypes.Bf);
+        Assert.Contains(result.Excluded, e => e.ReasonCode == "bf-excluded-curated");
         Assert.Contains(result.Shown, x => x.PlayType == JcPlayTypes.Bq);
         Assert.DoesNotContain(result.Excluded, e => e.ReasonCode == "play-type");
     }
@@ -69,12 +70,23 @@ public sealed class BoardCuratedDisplayTests
     }
 
     [Fact]
-    public void FilterMilk_AllowsScorePlay_WhenOverconfident()
+    public void FilterMilk_ExcludesScorePlay_FromCurated()
     {
         var bf = new MilkCuratedInput(JcPlayTypes.Bf, "\u82f1\u8d85", true, 9m, null, null, 8.5m, true, false, true, 0.78m, 0.765m, MatchId: 901);
         var result = BoardCuratedDisplay.FilterMilk(new[] { bf });
+        Assert.Empty(result.Shown);
+        Assert.Contains(result.Excluded, e => e.ReasonCode == "bf-excluded-curated");
+    }
+
+    [Fact]
+    public void FilterMilk_BlocksBq10FromCurated()
+    {
+        var bq10 = new MilkCuratedInput(JcPlayTypes.Bq, "\u82f1\u8d85", false, 8.5m, null, null, 14m, true, false, true, 0.85m, 1.19m, OptionCode: "1-0");
+        var bq11 = new MilkCuratedInput(JcPlayTypes.Bq, "\u82f1\u8d85", false, 5.5m, null, null, 18m, true, false, true, 0.85m, 0.99m, OptionCode: "1-1");
+        var result = BoardCuratedDisplay.FilterMilk(new[] { bq10, bq11 });
         Assert.Single(result.Shown);
-        Assert.True(result.Shown[0].ModelOverconfident);
+        Assert.Equal("1-1", result.Shown[0].OptionCode);
+        Assert.Contains(result.Excluded, e => e.ReasonCode == "bq-blocked-curated");
     }
 
     [Fact]

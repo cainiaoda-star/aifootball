@@ -100,7 +100,7 @@ public sealed class MixedPlayCuratedTests
             In(JcPlayTypes.Bq, prob: 60m, baselineEv: 0.70m, matchId: 100),
             In(JcPlayTypes.Jq, prob: 55m, baselineEv: 0.95m, matchId: 100),
             In(JcPlayTypes.Jq, prob: 40m, baselineEv: 0.88m, matchId: 200),
-            In(JcPlayTypes.Bf, prob: 12m, baselineEv: 0.87m, matchId: 300),
+            In(JcPlayTypes.Nspf, prob: 58m, baselineEv: 0.87m, matchId: 300),
         });
 
         Assert.Equal(3, result.Shown.Count);
@@ -114,9 +114,9 @@ public sealed class MixedPlayCuratedTests
     [Fact]
     public void RankScore_UsesBaselineEv_NotRawProbability()
     {
-        var bf = In(JcPlayTypes.Bf, prob: 8m, baselineEv: 0.95m);
+        var bq = In(JcPlayTypes.Bq, prob: 14m, baselineEv: 0.95m) with { OptionCode = "1-1" };
         var spf = In(JcPlayTypes.Spf, prob: 56m, baselineEv: 0.72m);
-        var result = BoardCuratedDisplay.FilterMilk(new[] { bf, spf });
-        Assert.Equal(JcPlayTypes.Bf, result.Shown[0].PlayType);
+        var result = BoardCuratedDisplay.FilterMilk(new[] { bq, spf });
+        Assert.Equal(JcPlayTypes.Bq, result.Shown[0].PlayType);
     }
 }

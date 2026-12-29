@@ -255,6 +255,7 @@ public sealed class BdSpfPickRepository
                 AvgOdds = r.AvgOdds,
                 HitPct = r.Settled > 0 ? Math.Round(r.Hits * 100m / r.Settled, 1) : 0m,
                 Roi = FinalPriceMath.Roi(r.Settled, r.HitOddsSum),
+                RoiBoard = FinalPriceMath.Roi(r.Settled, r.HitOddsSum),
                 RoiFinal = FinalPriceMath.Roi(r.Settled, r.FinalOddsSum),
                 FinalHits = r.FinalHits,
                 FinalCoverage = FinalPriceMath.HitCoverage(r.Hits, r.FinalHits)
@@ -278,6 +279,7 @@ public sealed class BdSpfPickRepository
         var finalOddsSum = rows.Sum(r => r.FinalOddsSum);
         sum.HitPct = sum.Settled > 0 ? Math.Round(sum.Hits * 100m / sum.Settled, 1) : 0m;
         sum.Roi = FinalPriceMath.Roi(sum.Settled, oddsSum);
+        sum.RoiBoard = sum.Roi;
         sum.RoiFinal = FinalPriceMath.Roi(sum.Settled, finalOddsSum);
         sum.FinalCoverage = FinalPriceMath.HitCoverage(sum.Hits, sum.FinalHits);
         sum.AvgOdds = sum.Settled > 0
@@ -292,6 +294,19 @@ public sealed class BdSpfPickRepository
               WHERE PickDate >= DATEADD(day, -@n, CAST(SYSDATETIME() AS DATE))
               ORDER BY PickDate DESC, MatchTime DESC",
             new { n }, cancellationToken: ct))).ToList();
+        foreach (var item in record.Rows)
+        {
+            if (item.Handicap is decimal hh && Math.Round(hh, 0, MidpointRounding.AwayFromZero) == 0m)
+            {
+                item.SideName = item.SideName switch
+                {
+                    "让胜" => "胜",
+                    "让平" => "平局",
+                    "让负" => "负",
+                    _ => item.SideName
+                };
+            }
+        }
         return record;
     }
 
