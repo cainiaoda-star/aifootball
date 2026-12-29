@@ -72,25 +72,25 @@ public sealed class AuditPrompt20261229Tests
     }
 
     [Theory]
-    [InlineData(0, '3', "胜", "北单不让球：胜")]
-    [InlineData(0, '1', "平局", "北单不让球：平局")]
-    [InlineData(0, '0', "负", "北单不让球：负")]
-    [InlineData(1, '3', "让胜", "北单让+1：让胜")]
-    [InlineData(-1, '0', "让负", "北单让-1：让负")]
-    [InlineData(-2, '3', "让胜", "北单让-2：让胜")]
+    [InlineData(0, '3', "胜", "北单不让球：胜", 1.80, 3.50, 4.20, 2.5)]
+    [InlineData(0, '1', "平局", "北单不让球：平局", 3.10, 2.10, 3.10, 1.5)]
+    [InlineData(0, '0', "负", "北单不让球：负", 4.20, 3.50, 1.80, 2.5)]
+    [InlineData(1, '3', "让胜", "北单让+1：让胜", 2.00, 3.30, 3.40, 2.5)]
+    [InlineData(-1, '0', "让负", "北单让-1：让负", 2.00, 3.30, 3.40, 2.5)]
+    [InlineData(-2, '3', "让胜", "北单让-2：让胜", 1.08, 11.00, 25.00, 4.0)]
     public void Item4_BdHandicapZeroAndNonZero_LabelsConsistent(
-        int handicap, char side, string expectedSideLabel, string expectedPrefix)
+        int handicap, char side, string expectedSideLabel, string expectedPrefix,
+        double spfH, double spfD, double spfA, double totalLine)
     {
         var label = BoardCuratedDisplay.BdHandicapSideLabel(handicap, side, side == '3' ? "让胜" : side == '1' ? "让平" : "让负");
         Assert.Equal(expectedSideLabel, label);
 
-        // 构造 ApplyBdHandicap 输入验证 SignalDesc 文案
         var spWin = side == '3' ? 1.50m : 4.20m;
         var spDraw = side == '1' ? 1.50m : 4.20m;
         var spLoss = side == '0' ? 1.50m : 4.20m;
         var rec = new MatchRecommendation { RecResult = side, Handicap = handicap, HomeTeam = "主", AwayTeam = "客" };
         RecommendationSelection.ApplyBdHandicap(
-            rec, spfHome: 2.0m, spfDraw: 3.3m, spfAway: 3.4m, totalLine: 2.5m,
+            rec, spfHome: (decimal)spfH, spfDraw: (decimal)spfD, spfAway: (decimal)spfA, totalLine: (decimal)totalLine,
             spWin: spWin, spDraw: spDraw, spLoss: spLoss);
         if (handicap == 0)
         {
