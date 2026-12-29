@@ -240,6 +240,8 @@ public sealed class BoardCuratedDisplayTests
     [Theory]
     [InlineData("3-0")]
     [InlineData("0-3")]
+    [InlineData("3-1")]
+    [InlineData("0-1")]
     public void FilterMilk_BlocksExtremeBqReversals(string optionCode)
     {
         var ext = new MilkCuratedInput(JcPlayTypes.Bq, "\u82f1\u8d85", false, 30m, null, null, 15m, true, false, true, 0.90m, 4.5m, OptionCode: optionCode);
