@@ -20,6 +20,15 @@ public class TeamAliasesTests
     }
 
     [Fact]
+    public void Canonical_MergesPortsmouthAndWolves()
+    {
+        Assert.Equal("朴茨茅斯", TeamAliases.Canonical("朴次茅斯"));
+        Assert.Equal("狼队", TeamAliases.Canonical("伍尔弗汉普顿"));
+        Assert.True(TeamNames.Same("朴次茅斯", "朴茨茅斯"));
+        Assert.True(TeamNames.Same("伍尔弗汉普顿", "狼队"));
+    }
+
+    [Fact]
     public void Canonical_LeavesUnknownNamesAlone()
     {
         Assert.Equal("英超队", TeamAliases.Canonical("英超队"));
