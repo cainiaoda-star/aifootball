@@ -100,10 +100,10 @@
       },
       {
         "Name": "odds-backfill",
-        "Cron": "20 3,12 * * *",
+        "Cron": "20 12 * * *",
         "Type": "odds-backfill",
         "Enabled": true,
-        "Limit": 900
+        "Limit": 250
       },
       {
         "Name": "cards-daily",

@@ -9,7 +9,7 @@ namespace AiFootBall.Sources;
 public static class OddsHttp
 {
     /// <summary>全站共享节流器（进程内所有 odds.500.com 请求排队通过）</summary>
-    public static readonly RequestThrottle Throttle = new(baseIntervalMs: 900, maxIntervalMs: 4000);
+    public static readonly RequestThrottle Throttle = new(baseIntervalMs: 1800, maxIntervalMs: 4000);
 
     /// <summary>运行期计数器：成功 / 428 / 429 / 挑战页 / 人机验证拦截</summary>
     public static long StatOk, Stat428, Stat429, StatChallenge, StatVerify;
