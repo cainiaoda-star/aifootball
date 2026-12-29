@@ -1,36 +1,254 @@
 [
   {
-    "name": "odds-sample",
-    "cron": "5 * * * *",
-    "enabled": true,
-    "hours": 72,
-    "recheckMinutes": 55
-  },
-  {
     "name": "exchange",
     "cron": "12,42 * * * *",
-    "enabled": true,
+    "enabled": false,
     "hours": 72,
     "recheckMinutes": 15
   },
   {
+    "name": "exchange-late",
+    "cron": "*/10 * * * *",
+    "enabled": false,
+    "hours": 6,
+    "recheckMinutes": 1
+  },
+  {
     "name": "cards-daily",
     "cron": "30 8,11,16,20 * * *",
-    "enabled": true
+    "enabled": true,
+    "hours": 24,
+    "recheckMinutes": 25
+  },
+  {
+    "name": "bd-history",
+    "cron": "25 1,5,9,13,17,21 * * *",
+    "enabled": true,
+    "hours": 24,
+    "recheckMinutes": 25
+  },
+  {
+    "name": "lotto-daily",
+    "cron": "45 21 * * *",
+    "enabled": true,
+    "hours": 24,
+    "recheckMinutes": 25
+  },
+  {
+    "name": "lotto-recommend",
+    "cron": "50 21 * * *",
+    "enabled": true,
+    "hours": 24,
+    "recheckMinutes": 25
+  },
+  {
+    "name": "odds-sample",
+    "cron": "5 * * * *",
+    "enabled": false,
+    "hours": 72,
+    "recheckMinutes": 55
+  },
+  {
+    "name": "water-sample",
+    "cron": "*/10 * * * *",
+    "enabled": false,
+    "hours": 6,
+    "recheckMinutes": 1
+  },
+  {
+    "name": "inplay-sample",
+    "cron": "*/3 * * * *",
+    "enabled": false,
+    "hours": 24,
+    "recheckMinutes": 2
+  },
+  {
+    "name": "jc-odds-backfill",
+    "cron": "35 4 * * *",
+    "enabled": true,
+    "hours": 24,
+    "recheckMinutes": 25
+  },
+  {
+    "name": "odds-backfill",
+    "cron": "20 12 * * *",
+    "enabled": true,
+    "hours": 24,
+    "recheckMinutes": 25
   },
   {
     "name": "save-recommendations",
     "cron": "40 8,11,16,20 * * *",
-    "enabled": true
+    "enabled": true,
+    "hours": 24,
+    "recheckMinutes": 25
+  },
+  {
+    "name": "bd-spf-pick",
+    "cron": "40 8,11,16,20 * * *",
+    "enabled": true,
+    "hours": 24,
+    "recheckMinutes": 25
+  },
+  {
+    "name": "bd-spf-settle",
+    "cron": "10,40 * * * *",
+    "enabled": true,
+    "hours": 24,
+    "recheckMinutes": 25
+  },
+  {
+    "name": "save-steady-picks",
+    "cron": "50 8,11,16,20 * * *",
+    "enabled": true,
+    "hours": 24,
+    "recheckMinutes": 25
+  },
+  {
+    "name": "steady-settle",
+    "cron": "15 * * * *",
+    "enabled": true,
+    "hours": 24,
+    "recheckMinutes": 25
+  },
+  {
+    "name": "save-final-weekday",
+    "cron": "50 21 * * 1-5",
+    "enabled": true,
+    "hours": 24,
+    "recheckMinutes": 25
+  },
+  {
+    "name": "save-final-weekend",
+    "cron": "50 22 * * 6,0",
+    "enabled": true,
+    "hours": 24,
+    "recheckMinutes": 25
+  },
+  {
+    "name": "refresh-near-kickoff",
+    "cron": "*/10 * * * *",
+    "enabled": true,
+    "hours": 24,
+    "recheckMinutes": 25
+  },
+  {
+    "name": "turn-guard",
+    "cron": "*/10 * * * *",
+    "enabled": true,
+    "hours": 24,
+    "recheckMinutes": 25
+  },
+  {
+    "name": "settle-recommendations",
+    "cron": "0 4 * * *",
+    "enabled": true,
+    "hours": 24,
+    "recheckMinutes": 25
+  },
+  {
+    "name": "settle-hourly",
+    "cron": "0 * * * *",
+    "enabled": true,
+    "hours": 24,
+    "recheckMinutes": 25
+  },
+  {
+    "name": "settle-purchases",
+    "cron": "10 * * * *",
+    "enabled": true,
+    "hours": 24,
+    "recheckMinutes": 25
+  },
+  {
+    "name": "paper-freeze",
+    "cron": "*/10 * * * *",
+    "enabled": true,
+    "hours": 24,
+    "recheckMinutes": 25
+  },
+  {
+    "name": "paper-settle",
+    "cron": "40 * * * *",
+    "enabled": true,
+    "hours": 24,
+    "recheckMinutes": 25
   },
   {
     "name": "recommend-evidence",
     "cron": "25 9-23 * * *",
-    "enabled": true
+    "enabled": true,
+    "hours": 24,
+    "recheckMinutes": 25
+  },
+  {
+    "name": "rebuild-standings",
+    "cron": "10 8 * * *",
+    "enabled": true,
+    "hours": 24,
+    "recheckMinutes": 25
   },
   {
     "name": "daily-review",
     "cron": "20 8 * * *",
-    "enabled": true
+    "enabled": true,
+    "hours": 24,
+    "recheckMinutes": 25
+  },
+  {
+    "name": "daily-follow-build",
+    "cron": "*/30 9-23 * * *",
+    "enabled": true,
+    "hours": 24,
+    "recheckMinutes": 25
+  },
+  {
+    "name": "daily-follow-settle",
+    "cron": "*/20 * * * *",
+    "enabled": true,
+    "hours": 24,
+    "recheckMinutes": 25
+  },
+  {
+    "name": "daily-follow-skill",
+    "cron": "30 8 * * *",
+    "enabled": true,
+    "hours": 24,
+    "recheckMinutes": 25
+  },
+  {
+    "name": "finalize-prices",
+    "cron": "*/20 * * * *",
+    "enabled": true,
+    "hours": 24,
+    "recheckMinutes": 25
+  },
+  {
+    "name": "football-daily",
+    "cron": "10 8 * * *",
+    "enabled": true,
+    "hours": 24,
+    "recheckMinutes": 25
+  },
+  {
+    "name": "football-night",
+    "cron": "0 22-23,0-6 * * *",
+    "enabled": true,
+    "hours": 24,
+    "recheckMinutes": 25
+  },
+  {
+    "name": "jc-odds-sample",
+    "cron": "*/2 * * * *",
+    "enabled": true,
+    "hours": 24,
+    "recheckMinutes": 25
+  },
+  {
+    "name": "odds-sample-late",
+    "cron": "*/20 * * * *",
+    "enabled": false,
+    "hours": 24,
+    "recheckMinutes": 15
   }
 ]

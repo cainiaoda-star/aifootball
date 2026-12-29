@@ -103,7 +103,7 @@ public sealed class AuditPrompt20261229Tests
         {
             Assert.StartsWith($"北单让{(handicap > 0 ? $"+{handicap}" : $"{handicap}")}：", rec.SignalDesc);
         }
-        _ = expectedPrefix;
+        Assert.StartsWith(expectedPrefix, rec.SignalDesc);
     }
 
     [Fact]

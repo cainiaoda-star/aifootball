@@ -323,7 +323,7 @@ public sealed class CollectionService
         if (matches.Count == 0)
         {
             log?.Report("没有需要采集赔率的赛事");
-            return CollectionResult.Ok(0, "无待采集赛事");
+            return CollectionResult.Ok(0, "无待采集赛事；限流增量 428=0/429=0/challenge=0/verify=0");
         }
 
         log?.Report($"待采集 {matches.Count} 场（{from:MM-dd HH:mm} ~ {to:MM-dd HH:mm}，{(onlyMissing ? "仅缺失" : "全部刷新")}）");
@@ -386,9 +386,9 @@ public sealed class CollectionService
 
             // token 被打回验证状态时，继续跑只是空转：每场白等 30 秒冷却，还会把场次标成"无数据"。
             // 连续 6 次拦截即中止本轮回补，交给 TokenHealthService 续期后由下一轮继续。
-            if (OddsHttpStats.Delta(statsBefore, OddsHttp.SnapshotStats()).Verify >= 6)
+            var abortVerify = OddsHttpStats.Delta(statsBefore, OddsHttp.SnapshotStats()).Verify;
+            if (abortVerify >= 6)
             {
-                var abortVerify = OddsHttpStats.Delta(statsBefore, OddsHttp.SnapshotStats()).Verify;
                 abortedByVerify = true;
                 log?.Report($"  ! 已连续被人机验证拦截 {abortVerify} 次，中止本轮剩余 {matches.Count - done} 场，需人工更新 secrets/500-cookie.txt（支持热重载）");
                 break;
