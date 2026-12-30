@@ -29,6 +29,27 @@ public class TeamAliasesTests
     }
 
     [Fact]
+    public void Canonical_MergesEstorilAbbreviation()
+    {
+        Assert.Equal("埃斯托里尔", TeamAliases.Canonical("埃斯托里"));
+        Assert.True(TeamNames.Same("埃斯托里", "埃斯托里尔"));
+    }
+
+    /// <summary>
+    /// 2026-12-30 周三009：只补「埃斯托里」别名后，主队可解析，竞彩「阿尔维卡」仍无法落到「艾华卡」样本。
+    /// </summary>
+    [Fact]
+    public void Resolve_EstoriAliasDoesNotUnlockAlvercaSpelling()
+    {
+        var model = FitEstorilAndArouca();
+        Assert.Equal("埃斯托里尔", model.Resolve("葡超", "埃斯托里"));
+        Assert.True(model.KnowsTeam("葡超", "埃斯托里"));
+        Assert.Null(model.Resolve("葡超", "阿尔维卡"));
+        Assert.False(model.KnowsTeam("葡超", "阿尔维卡"));
+        Assert.True(model.KnowsTeam("葡超", "艾华卡"));
+    }
+
+    [Fact]
     public void Canonical_LeavesUnknownNamesAlone()
     {
         Assert.Equal("英超队", TeamAliases.Canonical("英超队"));
@@ -133,6 +154,30 @@ public class TeamAliasesTests
     }
 
     /// <summary>10 场写「AIK索尔纳」、10 场写「索尔纳」，外加 20 场别的队凑够 Fit 的下限。</summary>
+    private static ScorelineModel FitEstorilAndArouca()
+    {
+        var samples = new List<ScoreSample>();
+        for (var i = 0; i < 8; i++)
+            samples.Add(new ScoreSample
+            {
+                LeagueName = "葡超", HomeTeam = "埃斯托里尔", AwayTeam = "陪练主" + i % 3,
+                HomeScore = 2, AwayScore = 1
+            });
+        for (var i = 0; i < 8; i++)
+            samples.Add(new ScoreSample
+            {
+                LeagueName = "葡超", HomeTeam = "艾华卡", AwayTeam = "陪练客" + i % 3,
+                HomeScore = 1, AwayScore = 1
+            });
+        for (var i = 0; i < 20; i++)
+            samples.Add(new ScoreSample
+            {
+                LeagueName = "葡超", HomeTeam = "陪练甲", AwayTeam = "陪练乙",
+                HomeScore = 1, AwayScore = 1
+            });
+        return ScorelineModel.Fit(samples);
+    }
+
     private static ScorelineModel FitSplitTeam()
     {
         var samples = new List<ScoreSample>();

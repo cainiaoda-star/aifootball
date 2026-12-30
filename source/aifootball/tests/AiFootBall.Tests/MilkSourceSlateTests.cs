@@ -93,6 +93,46 @@ public class MilkSourceSlateTests
     }
 
     [Fact]
+    public void NameUnresolved_Wed009_1438267_StillBlocks_WhenAwayAlvercaUnresolved()
+    {
+        // 生产 2026-12-30 20:40：证据 team=阿尔维卡；主队侧变体探查仍报 埃斯托里≈埃斯托里尔。
+        // 只补埃斯托里别名时，该条 name-unresolved 拒绝仍在，整轮核对不得通过。
+        const long id = 1438267;
+        var source = new[] { Src(id, "周三009", "埃斯托里", "阿尔维卡", league: "葡超") };
+        var rejects = new[]
+        {
+            Rej(id, "周三009", MilkInputRejection.ReasonNameUnresolved,
+                "team=阿尔维卡;league=葡超;games=0;min=3",
+                home: "埃斯托里", away: "阿尔维卡")
+        };
+
+        int Games(string? name) => name switch
+        {
+            "埃斯托里" => 0,
+            "阿尔维卡" => 0,
+            "埃斯托里尔" => 57,
+            _ => -1
+        };
+
+        IReadOnlyList<string>? Variants(string? name)
+        {
+            if (string.Equals(name, "埃斯托里", StringComparison.Ordinal))
+                return new[] { "埃斯托里尔" };
+            return Array.Empty<string>();
+        }
+
+        var r = MilkSourceSlate.Verify(source, Array.Empty<MilkInputMatch>(), rejects, RunAt,
+            Games, nameVariants: Variants);
+
+        Assert.False(r.Ok);
+        var issue = Assert.Single(r.Issues, i => i.Kind == "rejected-rejection");
+        Assert.Contains("1438267", issue.Key);
+        Assert.Contains("队名无法确认", issue.Key);
+        Assert.Contains("埃斯托里≈埃斯托里尔", issue.Key);
+        Assert.DoesNotContain(r.Rejections, x => x.Accepted);
+    }
+
+    [Fact]
     public void NameUnresolved_ZeroGames_EvenWithCleanVariantProbe_IsRejected()
     {
         // ★ 2026-11-14 第十二轮：这条替换掉原来那条「0 场 + 变体探查为空 → 升级 new-team 并放行」。
