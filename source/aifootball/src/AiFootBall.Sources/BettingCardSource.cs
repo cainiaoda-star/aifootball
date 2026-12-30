@@ -226,13 +226,20 @@ public sealed class BettingCardSource
 
     public static void ParseBdSpf(string? html, Dictionary<long, BdMarketOdds> map)
     {
-        foreach (var snap in ParseBdSpfSnapshots(html, DateTime.Now))
+        foreach (var tr in RowsWithFid(html))
         {
-            if (!map.TryGetValue(snap.MatchId, out var row))
-                map[snap.MatchId] = row = new BdMarketOdds();
-            row.Home = snap.SpHome;
-            row.Draw = snap.SpDraw;
-            row.Away = snap.SpAway;
+            var row = Row(map, tr);
+            foreach (var input in Inputs(tr))
+            {
+                var label = input.GetAttributeValue("value", "");
+                if (label is not ("胜" or "平" or "负")) continue;
+                var span = input.ParentNode?.SelectSingleNode(".//span[contains(@class,'sp_value')]");
+                var n = ParseNum(span?.InnerText) ?? ParseNum(input.ParentNode?.InnerText);
+                if (n is not > 1) continue;
+                if (label == "胜") row.Home = n;
+                else if (label == "平") row.Draw = n;
+                else row.Away = n;
+            }
         }
     }
 
