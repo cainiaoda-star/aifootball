@@ -94,6 +94,8 @@ public sealed class BdSpfPickRepository
                   ALTER TABLE dbo.FbBdSpfPick ADD FinalAt DATETIME2(0) NULL;
                 IF COL_LENGTH('dbo.FbBdSpfPick','FinalSource') IS NULL
                   ALTER TABLE dbo.FbBdSpfPick ADD FinalSource NVARCHAR(12) NULL;
+                IF COL_LENGTH('dbo.FbBdSpfPick','HandicapOddsCapturedAt') IS NULL
+                  ALTER TABLE dbo.FbBdSpfPick ADD HandicapOddsCapturedAt DATETIME2(0) NULL;
               END;", cancellationToken: ct));
     }
 
@@ -121,12 +123,12 @@ public sealed class BdSpfPickRepository
                 @"INSERT INTO dbo.FbBdSpfPick
                     (PickDate, Kind, MatchId, MatchNo, LeagueName, HomeTeam, AwayTeam, MatchTime,
                      Side, SideName, Odds, Handicap, HandicapSide, HandicapSideName,
-                     HandicapProbability, HandicapOdds, HandicapModelProb, HandicapMarketProb,
+                     HandicapProbability, HandicapOdds, HandicapOddsCapturedAt, HandicapModelProb, HandicapMarketProb,
                      FinalOdds, FinalAt, FinalSource, HitProbability, MarketProb,
                      RatioHome, RatioAway, PnlIdxHome, PnlIdxAway, Reason, Confidence, CreatedAt)
                   VALUES (@d, @kind, @mid, @no, @lg, @home, @away, @time,
                           @side, @sideName, @odds, @hcp, @hside, @hsideName,
-                          @hprob, @hodds, @hmodel, @hmarket,
+                          @hprob, @hodds, @hocap, @hmodel, @hmarket,
                           @fo, @fa, @fs, @hit, @market,
                           @rh, @ra, @ph, @pa, @reason, @conf, @batchCreatedAt)",
                 new
@@ -136,7 +138,7 @@ public sealed class BdSpfPickRepository
                     home = p.HomeTeam, away = p.AwayTeam, time = p.MatchTime,
                     side = p.Side.ToString(), sideName = p.SideName, odds = p.Odds,
                     hcp = p.Handicap, hside = p.HandicapSide?.ToString(), hsideName = p.HandicapSideName,
-                    hprob = p.HandicapProbability, hodds = p.HandicapOdds,
+                    hprob = p.HandicapProbability, hodds = p.HandicapOdds, hocap = p.HandicapOddsCapturedAt,
                     // 2026-11-11 加：模型概率此前只在内存里算过、从没落库，
                     // 于是「这套推荐比盘口准不准」永远无法回答（方向本身就是按市场概率选的）。
                     hmodel = p.HandicapModelProb, hmarket = p.HandicapMarketProb,
@@ -388,7 +390,7 @@ public sealed class BdSpfPickRepository
     private static string GetDaySelectSql(bool includeHandicapModelMarketCols) =>
         @"SELECT Kind, MatchId, MatchNo, LeagueName, HomeTeam, AwayTeam, MatchTime,
                  Side, SideName, Odds, Handicap, HandicapSide, HandicapSideName,
-                 HandicapProbability, HandicapOdds, "
+                 HandicapProbability, HandicapOdds, HandicapOddsCapturedAt, "
         + (includeHandicapModelMarketCols
             ? "HandicapModelProb, HandicapMarketProb, "
             : "CAST(NULL AS DECIMAL(6,2)) AS HandicapModelProb, CAST(NULL AS DECIMAL(6,2)) AS HandicapMarketProb, ")

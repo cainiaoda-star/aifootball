@@ -106,6 +106,7 @@ public sealed class JobScheduler
         // 给 6 分钟是留足 token 失效时的重试余量（每场最多 8 次重试 × 冷却）。
         ["exchange-late"] = TimeSpan.FromMinutes(6),
         ["jc-odds-sample"] = TimeSpan.FromMinutes(8),
+        ["bd-spf-odds-sample"] = TimeSpan.FromMinutes(8),
         ["jc-odds-backfill"] = TimeSpan.FromMinutes(30),
         ["exchange"] = TimeSpan.FromMinutes(15),
         ["odds-upcoming"] = TimeSpan.FromMinutes(30),
@@ -726,7 +727,8 @@ public sealed class JobScheduler
     /// </summary>
     private static readonly HashSet<string> DetachedJobTypes = new(StringComparer.OrdinalIgnoreCase)
     {
-        "jc-odds-sample"
+        "jc-odds-sample",
+        "bd-spf-odds-sample"
     };
 
     /// <summary>
@@ -1066,6 +1068,17 @@ public sealed class JobScheduler
                     break;
                 }
                 result = await _recommendation.SampleJcOddsAsync(ct);
+                break;
+            }
+
+            case "bd-spf-odds-sample":
+            {
+                if (_recommendation is null)
+                {
+                    result = CollectionResult.Fail("推荐服务未注入");
+                    break;
+                }
+                result = await _recommendation.SampleBdSpfOddsAsync(ct);
                 break;
             }
 

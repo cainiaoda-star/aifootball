@@ -48,6 +48,8 @@ public sealed class RecommendationService
     /// <summary>积分榜仓储（2026-11-08 加）：复盘要用「赛前排名」讲「排名靠后先进球」。</summary>
     private readonly StandingRepository? _standings;
     private readonly SyncLogRepository? _sync;
+    private readonly BdSpfOddsRepository? _bdSpfOdds;
+    private readonly FootballRepository? _football;
     private readonly RecommendSaveHooks? _hooks;
     private readonly MilkModelFitStore? _fitStore;
     private readonly IMilkRetryStore? _retry;
@@ -57,6 +59,7 @@ public sealed class RecommendationService
         HitProbabilityService? hit = null, MilkScanService? milk = null, TicketRepository? tickets = null,
         MilkPickRepository? milkPicks = null, OddsCaptureRepository? oddsCapture = null,
         StandingRepository? standings = null, SyncLogRepository? sync = null,
+        BdSpfOddsRepository? bdSpfOdds = null, FootballRepository? football = null,
         RecommendSaveHooks? hooks = null, MilkModelFitStore? fitStore = null,
         IMilkRetryStore? retry = null)
     {
@@ -70,6 +73,8 @@ public sealed class RecommendationService
         _oddsCapture = oddsCapture;
         _standings = standings;
         _sync = sync;
+        _bdSpfOdds = bdSpfOdds;
+        _football = football;
         _hooks = hooks;
         _fitStore = fitStore;
         _retry = retry;
@@ -147,6 +152,33 @@ public sealed class RecommendationService
 
         return CollectionResult.Ok(rows,
             $"竞彩固定奖金采样 {cards.Count} 场（比分 {withBf} / 总进球 {withJq} / 半全场 {withBq}），写入 {rows} 个选项");
+    }
+
+    /// <summary>采样北单让球胜平负三项 SP，写入 FbBdSpfOddsHistory（仅开赛前、三项齐全）。</summary>
+    public async Task<CollectionResult> SampleBdSpfOddsAsync(CancellationToken ct = default)
+    {
+        if (_bdSpfOdds is null)
+            return CollectionResult.Fail("北单 SP 快照仓储未注入");
+
+        var now = Now();
+        var sampleAt = new DateTime(now.Year, now.Month, now.Day, now.Hour, now.Minute, 0);
+        var html = await _cardSource.FetchBdSpfHtmlAsync(ct);
+        var snaps = BettingCardSource.ParseBdSpfSnapshots(html, sampleAt);
+        if (snaps.Count == 0)
+            return CollectionResult.Ok(0, "北单无在售让球 SP（或页面为空）");
+
+        if (_football is not null)
+        {
+            var kickoffs = await _football.GetMatchTimesByIdsAsync(
+                snaps.Select(s => s.MatchId).Distinct().ToList(), ct);
+            foreach (var s in snaps)
+                if (kickoffs.TryGetValue(s.MatchId, out var ko))
+                    s.KickoffTime = ko;
+        }
+
+        await _bdSpfOdds.EnsureSchemaAsync(ct);
+        var rows = await _bdSpfOdds.SavePreKickSnapshotsAsync(snaps, ct);
+        return CollectionResult.Ok(rows, $"北单让球 SP 采样 {snaps.Count} 场，写入 {rows} 行（开赛前）");
     }
 
     /// <summary>
@@ -604,6 +636,8 @@ public sealed class RecommendationService
                 if (c.MatchId is long bdId) bdSp.TryGetValue(bdId, out sp);
                 RecommendationSelection.ApplyBdHandicap(
                     rec, spfHome, spfDraw, spfAway, line, sp?.Home, sp?.Draw, sp?.Away);
+                if (rec.HandicapOdds is not null)
+                    rec.HandicapOddsCapturedAt = _bdSpCapturedAt;
             }
 
             if (string.Equals(board, Boards.Jc, StringComparison.OrdinalIgnoreCase))
@@ -637,6 +671,7 @@ public sealed class RecommendationService
     private static readonly SemaphoreSlim BdSpGate = new(1, 1);
     private static Dictionary<long, BdMarketOdds> _bdSp = new();
     private static DateTime _bdSpAt = DateTime.MinValue;
+    private static DateTime? _bdSpCapturedAt;
 
     private async Task<Dictionary<long, BdMarketOdds>> BdSpAsync(CancellationToken ct)
     {
@@ -646,14 +681,42 @@ public sealed class RecommendationService
             if (DateTime.Now - _bdSpAt < TimeSpan.FromMinutes(3)) return _bdSp;
             try
             {
-                var map = await _cardSource.FetchBdSpfAsync(ct);
-                if (map.Count > 0) { _bdSp = map; _bdSpAt = DateTime.Now; }
+                var html = await _cardSource.FetchBdSpfHtmlAsync(ct);
+                var map = new Dictionary<long, BdMarketOdds>();
+                BettingCardSource.ParseBdSpf(html, map);
+                if (map.Count > 0)
+                {
+                    _bdSp = map;
+                    _bdSpAt = DateTime.Now;
+                    var minuteAt = new DateTime(_bdSpAt.Year, _bdSpAt.Month, _bdSpAt.Day,
+                        _bdSpAt.Hour, _bdSpAt.Minute, 0);
+                    _bdSpCapturedAt = minuteAt;
+                    await TryPersistBdSpfSnapshotsAsync(html, minuteAt, ct);
+                }
             }
             catch (OperationCanceledException) { throw; }
             catch { /* 拿不到 SP 时仍按概率推，只是不显示 SP */ }
             return _bdSp;
         }
         finally { BdSpGate.Release(); }
+    }
+
+    private async Task TryPersistBdSpfSnapshotsAsync(string html, DateTime sampleAt, CancellationToken ct)
+    {
+        if (_bdSpfOdds is null) return;
+        var snaps = BettingCardSource.ParseBdSpfSnapshots(html, sampleAt);
+        if (snaps.Count == 0) return;
+        if (_football is not null)
+        {
+            var kickoffs = await _football.GetMatchTimesByIdsAsync(
+                snaps.Select(s => s.MatchId).Distinct().ToList(), ct);
+            foreach (var s in snaps)
+                if (kickoffs.TryGetValue(s.MatchId, out var ko))
+                    s.KickoffTime = ko;
+        }
+
+        await _bdSpfOdds.EnsureSchemaAsync(ct);
+        await _bdSpfOdds.SavePreKickSnapshotsAsync(snaps, ct);
     }
 
     /// <summary>纯读：组装闸输入并判定。hooks.EvaluateGate 优先（接线测试替身）。</summary>

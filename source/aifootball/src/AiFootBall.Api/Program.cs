@@ -111,6 +111,8 @@ builder.Services.AddSingleton(sp => new RecommendationService(
     sp.GetRequiredService<OddsCaptureRepository>(),
     sp.GetRequiredService<StandingRepository>(),
     sp.GetRequiredService<SyncLogRepository>(),
+    bdSpfOdds: sp.GetRequiredService<BdSpfOddsRepository>(),
+    football: sp.GetRequiredService<FootballRepository>(),
     fitStore: sp.GetRequiredService<MilkModelFitStore>(),
     retry: new MilkRetryRepository(sp.GetRequiredService<SqlConnectionFactory>())));
 builder.Services.AddSingleton<UserRepository>();
@@ -136,6 +138,7 @@ builder.Services.AddSingleton<SteadyPickRepository>();
 // 终版价回填 + 北单开奖补采（2026-11-10 加，配套 finalize-prices / bd-history 作业）。
 builder.Services.AddSingleton<FinalPriceRepository>();
 builder.Services.AddSingleton<BdHistoryRepository>();
+builder.Services.AddSingleton<BdSpfOddsRepository>();
 builder.Services.AddSingleton<AuthService>();
 builder.Services.AddSingleton<PurchaseSettlementService>();
 builder.Services.AddSingleton<StandingService>();

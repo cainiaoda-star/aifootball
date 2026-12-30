@@ -93,6 +93,12 @@
         "Enabled": true
       },
       {
+        "Name": "bd-spf-odds-sample",
+        "Cron": "*/2 * * * *",
+        "Type": "bd-spf-odds-sample",
+        "Enabled": true
+      },
+      {
         "Name": "jc-odds-backfill",
         "Cron": "35 4 * * *",
         "Type": "jc-odds-backfill",

@@ -172,6 +172,9 @@ public sealed class MatchRecommendation
     /// <summary>北单该让球选项的 SP（开奖前会变）。</summary>
     public decimal? HandicapOdds { get; set; }
 
+    /// <summary>北单让球 SP 对应那一轮抓取时刻（与 FbBdSpfOddsHistory.CapturedAt 对齐）。</summary>
+    public DateTime? HandicapOddsCapturedAt { get; set; }
+
     /// <summary>让平档的概率（%，模型泊松三项）。给「赢球不赢盘」让平优先规则用（教训 1e/1l）。</summary>
     public decimal? HandicapDrawProbability { get; set; }
     /// <summary>让平档的北单市场去水概率（%）。让平覆盖规则启用时供精选层算真实 gap。</summary>

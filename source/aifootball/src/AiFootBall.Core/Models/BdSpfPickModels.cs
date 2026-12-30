@@ -37,6 +37,9 @@ public sealed class BdSpfPick
     /// <summary>让球盘 SP 赔率（**推荐生成那一刻**的价，开奖前会变，不是实购价）。</summary>
     public decimal? HandicapOdds { get; set; }
 
+    /// <summary>HandicapOdds 取自哪一次 SP 抓取（分钟截断）。</summary>
+    public DateTime? HandicapOddsCapturedAt { get; set; }
+
     /// <summary>
     /// 终版价（2026-11-10 加）：命中的注取开奖 SP（FbBdHistory.ResultSp），
     /// 未命中的注没有终版价——没开出的选项本来就没有 SP。

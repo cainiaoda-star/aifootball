@@ -20,6 +20,7 @@ public sealed class BdSpfPickRow
     public string? HandicapSideName { get; set; }
     public decimal? HandicapProbability { get; set; }
     public decimal? HandicapOdds { get; set; }
+    public DateTime? HandicapOddsCapturedAt { get; set; }
     public decimal? HandicapModelProb { get; set; }
     public decimal? HandicapMarketProb { get; set; }
     public decimal? FinalOdds { get; set; }
@@ -61,6 +62,7 @@ public static class BdSpfPickRowDisplay
             HandicapSideName = r.HandicapSideName,
             HandicapProbability = r.HandicapProbability,
             HandicapOdds = r.HandicapOdds,
+            HandicapOddsCapturedAt = r.HandicapOddsCapturedAt,
             HandicapModelProb = r.HandicapModelProb,
             HandicapMarketProb = r.HandicapMarketProb,
             FinalOdds = r.FinalOdds,

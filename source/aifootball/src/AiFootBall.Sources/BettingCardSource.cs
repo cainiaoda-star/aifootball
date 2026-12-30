@@ -152,11 +152,15 @@ public sealed class BettingCardSource
         return map;
     }
 
+    /// <summary>北单受注页 HTML（SP 快照解析用，与 <see cref="FetchBdSpfAsync"/> 同源）。</summary>
+    public Task<string> FetchBdSpfHtmlAsync(CancellationToken ct = default)
+        => GetGbkAsync("https://trade.500.com/bjdc/", "https://trade.500.com/", ct);
+
     /// <summary>北单让球胜平负 SP（页面上的胜/平/负就是按 rangqiuNum 让球后的结果）。</summary>
     public async Task<Dictionary<long, BdMarketOdds>> FetchBdSpfAsync(CancellationToken ct = default)
     {
         var map = new Dictionary<long, BdMarketOdds>();
-        ParseBdSpf(await GetGbkAsync("https://trade.500.com/bjdc/", "https://trade.500.com/", ct), map);
+        ParseBdSpf(await FetchBdSpfHtmlAsync(ct), map);
         return map;
     }
 
@@ -222,24 +226,62 @@ public sealed class BettingCardSource
 
     public static void ParseBdSpf(string? html, Dictionary<long, BdMarketOdds> map)
     {
+        foreach (var snap in ParseBdSpfSnapshots(html, DateTime.Now))
+        {
+            if (!map.TryGetValue(snap.MatchId, out var row))
+                map[snap.MatchId] = row = new BdMarketOdds();
+            row.Home = snap.SpHome;
+            row.Draw = snap.SpDraw;
+            row.Away = snap.SpAway;
+        }
+    }
+
+    /// <summary>从受注页解析让球胜平负三项 SP 及行元数据（不含 pjoz 平均欧赔）。</summary>
+    public static List<BdSpfOddsSnapshot> ParseBdSpfSnapshots(string? html, DateTime capturedAt)
+    {
+        var minuteAt = new DateTime(capturedAt.Year, capturedAt.Month, capturedAt.Day,
+            capturedAt.Hour, capturedAt.Minute, 0);
+        var list = new List<BdSpfOddsSnapshot>();
         foreach (var tr in RowsWithFid(html))
         {
-            var row = Row(map, tr);
+            var value = tr.GetAttributeValue("value", "");
+            if (string.Equals(JsVal(value, "disabled"), "yes", StringComparison.OrdinalIgnoreCase)) continue;
+
+            var fid = AttrLong(tr, "fid");
+            if (fid is not > 0) continue;
+
+            decimal? spWin = null, spDraw = null, spLoss = null;
             foreach (var input in Inputs(tr))
             {
                 var label = input.GetAttributeValue("value", "");
                 if (label is not ("胜" or "平" or "负")) continue;
-                // 2026-11-07 修复：不再取 ParentNode.InnerText（页面渲染中途单元格结构变化时，
-                // 会把相邻选项的 SP 吃进来——场227 让负曾存成让平的 36.47）。
-                // 改为精确读同单元格内的 sp_value；拿不到再兜底父节点文本。
                 var span = input.ParentNode?.SelectSingleNode(".//span[contains(@class,'sp_value')]");
                 var n = ParseNum(span?.InnerText) ?? ParseNum(input.ParentNode?.InnerText);
                 if (n is not > 1) continue;
-                if (label == "胜") row.Home = n;
-                else if (label == "平") row.Draw = n;
-                else row.Away = n;
+                if (label == "胜") spWin = n;
+                else if (label == "平") spDraw = n;
+                else spLoss = n;
             }
+
+            if (!BdSpfOddsSnapshotRules.HasFullHandicapSp(spWin, spDraw, spLoss)) continue;
+
+            DateTime? endTime = DateTime.TryParse(JsVal(value, "endTime"), out var end) ? end : null;
+
+            list.Add(new BdSpfOddsSnapshot
+            {
+                MatchId = fid.Value,
+                Expect = NullIfEmpty(JsVal(value, "scheduleDate")),
+                MatchNo = JsVal(value, "index"),
+                Handicap = JsValDecimal(value, "rangqiuNum"),
+                SpHome = spWin!.Value,
+                SpDraw = spDraw!.Value,
+                SpAway = spLoss!.Value,
+                CapturedAt = minuteAt,
+                EndTime = endTime
+            });
         }
+
+        return list;
     }
 
     public static void ParseBdScores(string? html, Dictionary<long, BdMarketOdds> map)

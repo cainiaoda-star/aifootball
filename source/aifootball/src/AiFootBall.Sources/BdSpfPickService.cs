@@ -324,6 +324,7 @@ public sealed class BdSpfPickService
             HandicapModelProb = r.HandicapModelProbability,
             HandicapMarketProb = r.HandicapMarketProbability,
             HandicapOdds = r.HandicapOdds,
+            HandicapOddsCapturedAt = r.HandicapOddsCapturedAt,
             HitProbability = r.HitProbability,
             MarketProb = r.MarketProb,
             RatioHome = r.RatioHome,

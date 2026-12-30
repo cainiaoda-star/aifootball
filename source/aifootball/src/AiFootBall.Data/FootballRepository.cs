@@ -134,6 +134,28 @@ WHEN NOT MATCHED THEN INSERT
               WHERE m.MatchId = @MatchId", new { MatchId = matchId });
     }
 
+    /// <summary>批量取开赛时刻（北单 SP 赛前快照与 kickoff 比对用）。</summary>
+    public async Task<Dictionary<long, DateTime>> GetMatchTimesByIdsAsync(
+        IReadOnlyList<long> matchIds, CancellationToken ct = default)
+    {
+        var ids = matchIds.Where(x => x > 0).Distinct().ToArray();
+        var map = new Dictionary<long, DateTime>();
+        if (ids.Length == 0) return map;
+
+        await using var conn = await _factory.OpenAsync(ct);
+        for (var i = 0; i < ids.Length; i += 500)
+        {
+            var chunk = ids.Skip(i).Take(500).ToArray();
+            var rows = await conn.QueryAsync<(long MatchId, DateTime MatchTime)>(new CommandDefinition(
+                @"SELECT MatchId, MatchTime FROM dbo.FbMatch WHERE MatchId IN @ids AND MatchTime IS NOT NULL",
+                new { ids = chunk }, cancellationToken: ct));
+            foreach (var r in rows)
+                map[r.MatchId] = r.MatchTime;
+        }
+
+        return map;
+    }
+
     /// <summary>按 fid 批量取完场赛事（自动结算用）。</summary>
     public async Task<Dictionary<long, MatchRecord>> GetFinishedByIdsAsync(IEnumerable<long> matchIds, CancellationToken ct = default)
     {

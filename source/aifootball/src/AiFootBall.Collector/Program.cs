@@ -48,6 +48,8 @@ internal static class Program
             // 2026-11-14 复审：批次闸读 SyncLog（cards-daily / cards:manual）。
             // 漏注则 rec 恒空 → 一律 batch-mismatch，CLI 出榜永久拒，和 Api 行为分叉。
             sync: syncRepo,
+            bdSpfOdds: new BdSpfOddsRepository(factory),
+            football: fbRepo,
             fitStore: fitStore,
             retry: new MilkRetryRepository(factory));
         var progress = new Progress<string>(Console.WriteLine);
