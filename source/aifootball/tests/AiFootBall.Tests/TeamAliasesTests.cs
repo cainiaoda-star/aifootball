@@ -36,7 +36,7 @@ public class TeamAliasesTests
     }
 
     [Fact]
-    public void Canonical_MergesAlvercaJcSpellingToArouca()
+    public void Canonical_MergesAlvercaJcSpellingToAihuaka()
     {
         Assert.Equal("艾华卡", TeamAliases.Canonical("阿尔维卡"));
         Assert.True(TeamNames.Same("阿尔维卡", "艾华卡"));
