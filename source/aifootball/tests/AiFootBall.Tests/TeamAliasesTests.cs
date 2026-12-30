@@ -35,17 +35,22 @@ public class TeamAliasesTests
         Assert.True(TeamNames.Same("埃斯托里", "埃斯托里尔"));
     }
 
-    /// <summary>
-    /// 2026-12-30 周三009：只补「埃斯托里」别名后，主队可解析，竞彩「阿尔维卡」仍无法落到「艾华卡」样本。
-    /// </summary>
     [Fact]
-    public void Resolve_EstoriAliasDoesNotUnlockAlvercaSpelling()
+    public void Canonical_MergesAlvercaJcSpellingToArouca()
+    {
+        Assert.Equal("艾华卡", TeamAliases.Canonical("阿尔维卡"));
+        Assert.True(TeamNames.Same("阿尔维卡", "艾华卡"));
+    }
+
+    /// <summary>2026-12-30 周三009：埃斯托里 + 阿尔维卡 两条别名后，竞彩主客队都应落到葡超样本。</summary>
+    [Fact]
+    public void Resolve_Wed009_BothJcSpellingsResolveAfterAliases()
     {
         var model = FitEstorilAndArouca();
         Assert.Equal("埃斯托里尔", model.Resolve("葡超", "埃斯托里"));
+        Assert.Equal("艾华卡", model.Resolve("葡超", "阿尔维卡"));
         Assert.True(model.KnowsTeam("葡超", "埃斯托里"));
-        Assert.Null(model.Resolve("葡超", "阿尔维卡"));
-        Assert.False(model.KnowsTeam("葡超", "阿尔维卡"));
+        Assert.True(model.KnowsTeam("葡超", "阿尔维卡"));
         Assert.True(model.KnowsTeam("葡超", "艾华卡"));
     }
 

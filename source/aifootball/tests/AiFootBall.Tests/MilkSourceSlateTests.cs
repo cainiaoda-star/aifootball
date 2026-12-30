@@ -133,6 +133,34 @@ public class MilkSourceSlateTests
     }
 
     [Fact]
+    public void Wed009_1438267_SlatePasses_WhenBothAliasesLetEngineCompute()
+    {
+        // 两条别名生效后：本场有输入凭证、无 name-unresolved 拒绝，源侧账本不应再拦 rejected-rejection。
+        const long id = 1438267;
+        var source = new[] { Src(id, "周三009", "埃斯托里", "阿尔维卡", league: "葡超") };
+        var inputs = new[] { Inp(id, "周三009", "埃斯托里", "阿尔维卡") };
+
+        var r = MilkSourceSlate.Verify(source, inputs, Array.Empty<MilkInputRejection>(), RunAt,
+            name => name switch
+            {
+                "埃斯托里" => 0,
+                "埃斯托里尔" => 57,
+                "阿尔维卡" => 0,
+                "艾华卡" => 58,
+                _ => -1
+            },
+            nameVariants: name =>
+            {
+                if (string.Equals(name, "埃斯托里", StringComparison.Ordinal))
+                    return new[] { "埃斯托里尔" };
+                return Array.Empty<string>();
+            });
+
+        Assert.True(r.Ok);
+        Assert.DoesNotContain(r.Issues, i => i.Kind == "rejected-rejection");
+    }
+
+    [Fact]
     public void NameUnresolved_ZeroGames_EvenWithCleanVariantProbe_IsRejected()
     {
         // ★ 2026-11-14 第十二轮：这条替换掉原来那条「0 场 + 变体探查为空 → 升级 new-team 并放行」。
