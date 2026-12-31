@@ -2049,7 +2049,7 @@ WHERE t.TradeDate=@d
           JOIN dbo.FbMatch m ON m.MatchId = p.MatchId
           WHERE p.Hit IS NULL
             AND m.HomeScore IS NOT NULL AND m.AwayScore IS NOT NULL
-            AND (m.Status = 3 OR m.MatchTime <= DATEADD(minute, -150, GETDATE()))";
+            AND (m.Status = 3 OR m.MatchTime <= DATEADD(minute, -150, SYSDATETIME()))";
 
     internal const string SettleUpdateSql =
         @"UPDATE dbo.FbMilkPick

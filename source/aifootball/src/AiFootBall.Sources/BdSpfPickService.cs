@@ -176,7 +176,9 @@ public sealed class BdSpfPickService
         // 为什么要显式循环而不是 Where 过滤：Where 带外部计数状态时，集合被二次枚举会重复计数
         // （Take 之后还有 OrderBy，多次枚举是常态），计数一乱就可能放出超过上限的注。
         steady = CapPerLeague(
-                steady.OrderByDescending(p => p.HandicapProbability ?? 0),
+                steady
+                    .OrderByDescending(p => p.HandicapProbability ?? 0)
+                    .ThenByDescending(NetEv65),
                 MaxSerialPicks,
                 MaxPerLeague)
             .OrderBy(p => MatchNoKey(p.MatchNo))
@@ -203,6 +205,12 @@ public sealed class BdSpfPickService
     /// 门槛用 1.00：赔率 ≤1 在数学上不可能是有效报价，等同于没价。
     /// </summary>
     public static bool HasUsablePrice(BdSpfPick pick) => pick.HandicapOdds is > 1m;
+
+    /// <summary>北单 0.65 实付派奖系数下的预期回报估算（p × SP × 0.65），用于同概率并列排序。</summary>
+    public static decimal NetEv65(BdSpfPick pick)
+        => pick.HandicapProbability is decimal p && p > 0m && pick.HandicapOdds is decimal sp && sp > 1m
+            ? Math.Round(p / 100m * sp * FinalPriceMath.BdPayoutFactor, 3)
+            : 0m;
 
     /// <summary>
     /// 按传入顺序取注，但同一联赛最多 <paramref name="perLeague"/> 注，总数不超过 <paramref name="max"/>。

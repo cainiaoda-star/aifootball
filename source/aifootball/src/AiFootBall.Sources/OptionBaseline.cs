@@ -235,11 +235,11 @@ public static class OptionBaseline
         // 而联赛之间的差异通常不到 1.5 倍。赔率把「这支队到底多强」定价了，联赛均值没有。
         // 查询顺序：能拿到该场赔率就用条件值，拿不到（快照缺 SPF）才回退联赛分层，最后回默认值。
         if (optionCode == "3-3" && homeOdds is decimal ho1 && ho1 > 0)
-            return BqWinWinByHome[BandOf(BqHomeOddsEdges, ho1 * JcToEuro)];
+            return LerpBand(BqHomeOddsEdges, BqWinWinByHome, ho1 * JcToEuro);
         if (optionCode == "1-1" && homeOdds is decimal ho2 && ho2 > 0)
-            return BqDrawByHome[BandOf(BqHomeOddsEdges, ho2 * JcToEuro)];
+            return LerpBand(BqHomeOddsEdges, BqDrawByHome, ho2 * JcToEuro);
         if (optionCode == "0-0" && awayOdds is decimal ao && ao > 0)
-            return BqLoseLoseByAway[BandOf(BqAwayOddsEdges, ao * JcToEuro)];
+            return LerpBand(BqAwayOddsEdges, BqLoseLoseByAway, ao * JcToEuro);
 
         var i = optionCode switch
         {
@@ -315,16 +315,41 @@ public static class OptionBaseline
         return i;
     }
 
+    /// <summary>在相邻分档中点之间线性插值，消除硬边界跳崖（如 1.33→1.34 骤降 15.4pp）。</summary>
+    public static decimal LerpBand(decimal[] edges, decimal[] values, decimal value)
+    {
+        if (values.Length == 0) return 0m;
+        if (edges.Length == 0 || values.Length == 1) return values[0];
+
+        // 每档代表点（首尾对称外推半档宽度）
+        var centers = new decimal[values.Length];
+        var firstW = edges.Length > 1 ? edges[1] - edges[0] : 0.30m;
+        var lastW = edges.Length > 1 ? edges[^1] - edges[^2] : 0.40m;
+        centers[0] = edges[0] - firstW * 0.5m;
+        for (var i = 1; i < edges.Length; i++)
+            centers[i] = (edges[i - 1] + edges[i]) * 0.5m;
+        centers[^1] = edges[^1] + lastW * 0.5m;
+
+        if (value <= centers[0]) return values[0];
+        if (value >= centers[^1]) return values[^1];
+        for (var i = 0; i < centers.Length - 1; i++)
+        {
+            if (value <= centers[i + 1])
+            {
+                var t = (value - centers[i]) / (centers[i + 1] - centers[i]);
+                return Math.Round(values[i] + (values[i + 1] - values[i]) * t, 2);
+            }
+        }
+        return values[^1];
+    }
+
     /// <summary>
     /// 竞彩赔率换算成欧赔的**乘数**。
     ///
-    /// 上面五档边界是按欧赔（FbOdds Company='平均值'）切的，调用方传进来的是竞彩价，
-    /// 直接查表会系统性偏低一档：竞彩 SPF 返还率 0.878（三项倒数和 1.139），欧赔含水约 0.95，
-    /// 同一场 竞彩 2.70 ≈ 欧赔 3.24。实测三场对照（2026-11-08）：
-    /// 江原客胜竞彩 2.74 → 欧赔 3.29；特温特 2.70 → 3.24；那不勒斯 2.48 → 2.98。
-    /// 漏了这一步的后果是「负负 @5.30 被算成 EV 1.121」——按欧赔档位它只有 0.762。
+    /// 2026-12-31 修复单位错误：此前误用 1.139 / 0.95 = 1.20（抽水倍数 ÷ 返奖率），
+    /// 正确换算为 EuroReturn / JcReturn = 0.95 / 0.878 ≈ 1.082，取 1.08m。
     /// </summary>
-    public const decimal JcToEuro = 1.20m;
+    public const decimal JcToEuro = 1.08m;
 
     /// <summary>该联赛是否有半全场顺风档的分层数据（仅供诊断输出，不影响计算）。</summary>
     public static bool HasBqForward(string? league)

@@ -100,11 +100,13 @@ public sealed class JcOddsRepository
 
         // 先清掉本分钟已采样的旧数据，避免同分钟重复触发造成重复行
         var matchNos = points.Select(p => p.MatchNo).Distinct().ToArray();
+        var moveMatchIds = points.Where(p => p.MatchId is > 0).Select(p => p.MatchId!.Value).Distinct().ToArray();
 
         // 上一次采样的价格必须在 DELETE 之前取：本分钟的旧行马上要被删掉，
         // 删完再取就只能拿到更早一条，跨过一整轮采样。
+        // 2026-12-31 修复：按 MatchId 查历史（不再按可跨周重复的 MatchNo）。
         var prev = watchMoves
-            ? await GetPrevSampledAsync(conn, tx, matchNos, capturedAt, ct)
+            ? await GetPrevSampledAsync(conn, tx, moveMatchIds, capturedAt, ct)
             : new Dictionary<string, (decimal Odds, DateTime At)>(StringComparer.Ordinal);
         Mark("prev");
 
@@ -524,29 +526,29 @@ SELECT MatchId, MatchNo, Rounds, FirstAt, LastAt,
        neg_drop, pos_drop, DistText, TailTag, SYSDATETIME()
 FROM ins;";
 
-    /// <summary>本批场次「上一次采样」的价格，键 = MatchNo|PlayType|OptionCode。</summary>
+    /// <summary>本批场次「上一次采样」的价格，键 = MatchId|PlayType|OptionCode（避免跨周 MatchNo 撞号）。</summary>
     private static async Task<Dictionary<string, (decimal Odds, DateTime At)>> GetPrevSampledAsync(
-        SqlConnection conn, SqlTransaction tx, string[] matchNos, DateTime before, CancellationToken ct)
+        SqlConnection conn, SqlTransaction tx, long[] matchIds, DateTime before, CancellationToken ct)
     {
         var map = new Dictionary<string, (decimal, DateTime)>(StringComparer.Ordinal);
-        if (matchNos.Length == 0) return map;
+        if (matchIds.Length == 0) return map;
 
-        var rows = await conn.QueryAsync<(string MatchNo, string PlayType, string OptionCode, decimal Odds, DateTime CapturedAt)>(
+        var rows = await conn.QueryAsync<(long MatchId, string PlayType, string OptionCode, decimal Odds, DateTime CapturedAt)>(
             new CommandDefinition(
                 @"WITH t AS (
-                      SELECT MatchNo, PlayType, OptionCode, MAX(CapturedAt) AS lastAt
+                      SELECT MatchId, PlayType, OptionCode, MAX(CapturedAt) AS lastAt
                       FROM dbo.FbJcOddsHistory
-                      WHERE MatchNo IN @nos AND CapturedAt < @before
-                      GROUP BY MatchNo, PlayType, OptionCode
+                      WHERE MatchId IN @mids AND CapturedAt < @before
+                      GROUP BY MatchId, PlayType, OptionCode
                   )
-                  SELECT h.MatchNo, h.PlayType, h.OptionCode, h.Odds, h.CapturedAt
+                  SELECT h.MatchId, h.PlayType, h.OptionCode, h.Odds, h.CapturedAt
                   FROM dbo.FbJcOddsHistory h
-                  JOIN t ON t.MatchNo = h.MatchNo AND t.PlayType = h.PlayType
+                  JOIN t ON t.MatchId = h.MatchId AND t.PlayType = h.PlayType
                         AND t.OptionCode = h.OptionCode AND t.lastAt = h.CapturedAt",
-                new { nos = matchNos, before }, tx, cancellationToken: ct));
+                new { mids = matchIds, before }, tx, cancellationToken: ct));
 
         foreach (var r in rows)
-            map[$"{r.MatchNo}|{r.PlayType}|{r.OptionCode}"] = (r.Odds, r.CapturedAt);
+            map[$"{r.MatchId}|{r.PlayType}|{r.OptionCode}"] = (r.Odds, r.CapturedAt);
         return map;
     }
 
@@ -562,7 +564,7 @@ FROM ins;";
         foreach (var p in points)
         {
             if (p.MatchId is null || string.IsNullOrEmpty(p.MatchNo) || p.Odds <= 1) continue;
-            if (!prev.TryGetValue($"{p.MatchNo}|{p.PlayType}|{p.OptionCode}", out var old)) continue;
+            if (!prev.TryGetValue($"{p.MatchId}|{p.PlayType}|{p.OptionCode}", out var old)) continue;
             if (old.Odds <= 1 || old.Odds == p.Odds) continue;
 
             var pct = (p.Odds - old.Odds) / old.Odds;
@@ -598,10 +600,18 @@ FROM ins;";
     {
         await using var conn = await _factory.OpenAsync(ct);
 
-        // 最近两次采样时间点
+        // 2026-12-31 修复：先锁定最新一条对应的 MatchId，再查该场次最近两次采样（防止跨周同名 MatchNo 混淆）。
+        var anchor = await conn.QueryFirstOrDefaultAsync<(long? MatchId, DateTime CapturedAt)?>(new CommandDefinition(
+            @"SELECT TOP 1 MatchId, CapturedAt FROM dbo.FbJcOddsHistory
+              WHERE MatchNo = @no ORDER BY CapturedAt DESC", new { no = matchNo }, cancellationToken: ct));
+        if (anchor is null) return null;
+
+        var scopeSql = anchor.Value.MatchId is > 0
+            ? "MatchNo = @no AND MatchId = @mid"
+            : "MatchNo = @no AND CapturedAt >= DATEADD(hour, -48, @anchorAt)";
         var times = (await conn.QueryAsync<DateTime>(new CommandDefinition(
-            @"SELECT DISTINCT TOP 2 CapturedAt FROM dbo.FbJcOddsHistory
-              WHERE MatchNo = @no ORDER BY CapturedAt DESC", new { no = matchNo }, cancellationToken: ct))).ToList();
+            $"SELECT DISTINCT TOP 2 CapturedAt FROM dbo.FbJcOddsHistory WHERE {scopeSql} ORDER BY CapturedAt DESC",
+            new { no = matchNo, mid = anchor.Value.MatchId, anchorAt = anchor.Value.CapturedAt }, cancellationToken: ct))).ToList();
         if (times.Count == 0) return null;
 
         var latestAt = times[0];
@@ -609,16 +619,16 @@ FROM ins;";
 
         // 最新一次采样的所有选项
         var latest = await conn.QueryAsync<JcOddsHistoryPoint>(new CommandDefinition(
-            @"SELECT * FROM dbo.FbJcOddsHistory WHERE MatchNo = @no AND CapturedAt = @at",
-            new { no = matchNo, at = latestAt }, cancellationToken: ct));
+            $"SELECT * FROM dbo.FbJcOddsHistory WHERE {scopeSql} AND CapturedAt = @at",
+            new { no = matchNo, mid = anchor.Value.MatchId, anchorAt = anchor.Value.CapturedAt, at = latestAt }, cancellationToken: ct));
 
         // 上一次采样的选项（算涨跌）
         Dictionary<string, decimal> prevMap = new();
         if (prevAt is not null)
         {
             var prev = await conn.QueryAsync<JcOddsHistoryPoint>(new CommandDefinition(
-                @"SELECT * FROM dbo.FbJcOddsHistory WHERE MatchNo = @no AND CapturedAt = @at",
-                new { no = matchNo, at = prevAt }, cancellationToken: ct));
+                $"SELECT * FROM dbo.FbJcOddsHistory WHERE {scopeSql} AND CapturedAt = @at",
+                new { no = matchNo, mid = anchor.Value.MatchId, anchorAt = anchor.Value.CapturedAt, at = prevAt }, cancellationToken: ct));
             foreach (var p in prev)
                 prevMap[$"{p.PlayType}|{p.OptionCode}"] = p.Odds;
         }

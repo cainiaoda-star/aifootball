@@ -755,9 +755,12 @@ public static class MilkPickEngine
         // ★ 玩法相等这一半不能省：SPF / NSPF 的代码也是 `0/1/3`，而 JQ 的域同样是 `0..7`。
         // 只按「域包含」过滤会把 SPF 的三条报价算进 JQ 的分母（探针实测：ΣBlended 100 → 40.7）。
         // 域判定回答「这个代码在这个玩法里合不合法」，玩法相等回答「这条报价是不是这个玩法」。
+        // 2026-12-31 修复：按 (PlayType, OptionCode) 去重，避免重复报价重复计入 Σ(1/odds) 压低全玩法概率与 EV。
         var sumMarket = points.Where(p => p.Odds > 1m
                                           && string.Equals(p.PlayType, playType, StringComparison.Ordinal)
                                           && JcPlayDomain.Contains(playType, p.OptionCode))
+                              .GroupBy(p => p.OptionCode, StringComparer.Ordinal)
+                              .Select(g => g.First())
                               .Sum(p => 1m / p.Odds) / overRound;
         if (sumMarket <= 0m) return 1m;
         var w = MarketWeightFor(playType);
@@ -2571,7 +2574,9 @@ public static class MilkPickEngine
         {
             var basePct = p.BaselineProbability ?? LeagueHalfFullBaseline.Pct(p.LeagueName, p.OptionCode);
             if (basePct is not > 0m) continue;
-            if (p.ModelProbability >= basePct.Value * ModelLowConfidenceRatio) continue;
+            // 2026-12-31 修复：使用纯模型概率（而非被 0.8×市场掩盖的融合概率）判定低置信。
+            var purePct = p.ModelPctPure > 0m ? p.ModelPctPure : p.ModelProbability;
+            if (purePct >= basePct.Value * ModelLowConfidenceRatio) continue;
 
             p.ModelLowConfidence = true;
             p.BaselineProbability ??= basePct;
@@ -2816,11 +2821,17 @@ public static class MilkPickEngine
         if (anchor.PlayType == JcPlayTypes.Bq && anchor.OptionCode is "1-1" or "3-1" or "0-1"
             && pick.PlayType == JcPlayTypes.Jq && !IsEvenGoalBucket(pick.OptionCode)) return false;
 
-        // 0 球（0:0）半场必然平局，不能与「胜平」(3-1) 或「负平」(0-1) 共存。
+        // 0 球（0:0）半场必然平局，不能与「胜平」(3-1)、「负平」(0-1)、「平胜」(1-3) 或「平负」(1-0) 共存。
         if (IsZeroGoalBucket(anchor) && pick.PlayType == JcPlayTypes.Bq
-            && pick.OptionCode is "3-1" or "0-1") return false;
+            && pick.OptionCode is "3-1" or "0-1" or "1-3" or "1-0") return false;
         if (IsZeroGoalBucket(pick) && anchor.PlayType == JcPlayTypes.Bq
-            && anchor.OptionCode is "3-1" or "0-1") return false;
+            && anchor.OptionCode is "3-1" or "0-1" or "1-3" or "1-0") return false;
+
+        // 半全场「胜负」(3-0) /「负胜」(0-3) 至少进 3 球（如 1:2 / 2:1），不能与 JQ 0/1/2 球共存。
+        if (anchor.PlayType == JcPlayTypes.Bq && anchor.OptionCode is "3-0" or "0-3"
+            && pick.PlayType == JcPlayTypes.Jq && int.TryParse(pick.OptionCode, out var jqMinA) && jqMinA < 3) return false;
+        if (pick.PlayType == JcPlayTypes.Bq && pick.OptionCode is "3-0" or "0-3"
+            && anchor.PlayType == JcPlayTypes.Jq && int.TryParse(anchor.OptionCode, out var jqMinP) && jqMinP < 3) return false;
 
         return true;
     }

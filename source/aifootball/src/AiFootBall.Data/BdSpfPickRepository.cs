@@ -106,8 +106,11 @@ public sealed class BdSpfPickRepository
         await using var conn = await _factory.OpenAsync(ct);
         await using var tx = await conn.BeginTransactionAsync(ct);
 
+        // 2026-12-31 修复：保护已开赛/已完赛未结算的北单推荐不被重跑删掉（与 Milk/Steady 对齐）。
         await conn.ExecuteAsync(new CommandDefinition(
-            "DELETE FROM dbo.FbBdSpfPick WHERE PickDate=@d AND Hit IS NULL AND SettledAt IS NULL",
+            @"DELETE FROM dbo.FbBdSpfPick
+              WHERE PickDate=@d AND Hit IS NULL AND SettledAt IS NULL
+                AND (MatchTime IS NULL OR MatchTime > DATEADD(minute, 5, SYSDATETIME()))",
             new { d }, tx, cancellationToken: ct));
 
         var batchCreatedAt = await conn.ExecuteScalarAsync<DateTime>(new CommandDefinition(
@@ -126,11 +129,15 @@ public sealed class BdSpfPickRepository
                      HandicapProbability, HandicapOdds, HandicapOddsCapturedAt, HandicapModelProb, HandicapMarketProb,
                      FinalOdds, FinalAt, FinalSource, HitProbability, MarketProb,
                      RatioHome, RatioAway, PnlIdxHome, PnlIdxAway, Reason, Confidence, CreatedAt)
-                  VALUES (@d, @kind, @mid, @no, @lg, @home, @away, @time,
+                  SELECT @d, @kind, @mid, @no, @lg, @home, @away, @time,
                           @side, @sideName, @odds, @hcp, @hside, @hsideName,
                           @hprob, @hodds, @hocap, @hmodel, @hmarket,
                           @fo, @fa, @fs, @hit, @market,
-                          @rh, @ra, @ph, @pa, @reason, @conf, @batchCreatedAt)",
+                          @rh, @ra, @ph, @pa, @reason, @conf, @batchCreatedAt
+                  WHERE NOT EXISTS (
+                      SELECT 1 FROM dbo.FbBdSpfPick ex
+                      WHERE ex.PickDate=@d AND ex.MatchId=@mid AND ex.Kind=@kind
+                  )",
                 new
                 {
                     d, kind, mid = p.MatchId, no = p.MatchNo, lg = p.LeagueName,
@@ -189,7 +196,7 @@ public sealed class BdSpfPickRepository
                  AND p.Handicap IS NOT NULL
                  AND p.PickDate >= DATEADD(day, -@lookback, CAST(SYSDATETIME() AS DATE))
                  AND m.HomeScore IS NOT NULL AND m.AwayScore IS NOT NULL
-                 AND (m.Status = 3 OR p.MatchTime <= DATEADD(minute, -150, SYSDATETIME()))",
+                 AND (m.Status = 3 OR COALESCE(m.MatchTime, p.MatchTime) <= DATEADD(minute, -150, SYSDATETIME()))",
             new { lookback }, cancellationToken: ct))).ToList();
         if (pending.Count == 0) return 0;
 
@@ -197,7 +204,9 @@ public sealed class BdSpfPickRepository
         var settled = 0;
         foreach (var r in pending)
         {
-            var side = !string.IsNullOrEmpty(r.HandicapSide) ? r.HandicapSide![0] : r.Side[0];
+            var raw = !string.IsNullOrEmpty(r.HandicapSide) ? r.HandicapSide : r.Side;
+            if (string.IsNullOrEmpty(raw)) continue;
+            var side = raw![0];
             var hit = BdSpfSettlement.Judge(side, r.HomeScore, r.AwayScore, r.Handicap);
             settled += await conn.ExecuteAsync(new CommandDefinition(
                 @"UPDATE dbo.FbBdSpfPick
@@ -230,8 +239,15 @@ public sealed class BdSpfPickRepository
     {
         var n = Math.Clamp(days, 1, 365);
         await using var conn = await _factory.OpenAsync(ct);
+        // 2026-12-31 修复：按 (MatchId, Kind) 去重取最新一轮，避免跨日/多轮重复计入战绩。
         var rows = (await conn.QueryAsync<RecordRow>(new CommandDefinition(
-            @"SELECT Kind,
+            @"WITH dedup AS (
+                  SELECT *,
+                         ROW_NUMBER() OVER (PARTITION BY MatchId, Kind ORDER BY PickDate DESC, CreatedAt DESC, PickId DESC) AS rn
+                  FROM dbo.FbBdSpfPick
+                  WHERE PickDate >= DATEADD(day, -@n, CAST(SYSDATETIME() AS DATE))
+              )
+              SELECT Kind,
                      COUNT(CASE WHEN Hit IS NOT NULL THEN 1 END) AS Settled,
                      SUM(CASE WHEN Hit = 1 THEN 1 ELSE 0 END) AS Hits,
                      SUM(CASE WHEN Hit IS NULL THEN 1 ELSE 0 END) AS Pending,
@@ -240,8 +256,8 @@ public sealed class BdSpfPickRepository
                      SUM(CASE WHEN Hit = 1 AND FinalOdds IS NOT NULL THEN 1 ELSE 0 END) AS FinalHits,
                      CAST(SUM(CASE WHEN Hit = 1 THEN ISNULL(FinalOdds, 0) ELSE 0 END) AS DECIMAL(10,2)) AS FinalOddsSum,
                      MIN(PickDate) AS FromDate, MAX(PickDate) AS ToDate
-              FROM dbo.FbBdSpfPick
-              WHERE PickDate >= DATEADD(day, -@n, CAST(SYSDATETIME() AS DATE))
+              FROM dedup
+              WHERE rn = 1
               GROUP BY Kind",
             new { n }, cancellationToken: ct))).ToList();
 
@@ -288,16 +304,24 @@ public sealed class BdSpfPickRepository
         sum.RoiFinal = FinalPriceMath.Roi(sum.Settled, finalOddsSum);
         sum.RoiFinalNet65 = FinalPriceMath.BdNet65(sum.RoiFinal);
         sum.FinalCoverage = FinalPriceMath.HitCoverage(sum.Hits, sum.FinalHits);
-        sum.AvgOdds = sum.Settled > 0
-            ? Math.Round(rows.Where(r => r.AvgOdds is not null)
-                             .Select(r => r.AvgOdds!.Value * r.Settled).Sum() / sum.Settled, 2)
+        var avgWeightRows = rows.Where(r => r.AvgOdds is not null && r.Settled > 0).ToList();
+        var avgWeightDenom = avgWeightRows.Sum(r => r.Settled);
+        sum.AvgOdds = avgWeightDenom > 0
+            ? Math.Round(avgWeightRows.Sum(r => r.AvgOdds!.Value * r.Settled) / avgWeightDenom, 2)
             : null;
         record.Total = sum;
         var rawItems = (await conn.QueryAsync<RecordItemRow>(new CommandDefinition(
-            @"SELECT PickDate, Kind, MatchNo, LeagueName, HomeTeam, AwayTeam, MatchTime,
+            @"WITH dedup AS (
+                  SELECT PickDate, Kind, MatchNo, LeagueName, HomeTeam, AwayTeam, MatchTime,
+                         Handicap, HandicapSide, Side, SideName, Odds, FinalOdds, ActualScore, Hit,
+                         ROW_NUMBER() OVER (PARTITION BY MatchId, Kind ORDER BY PickDate DESC, CreatedAt DESC, PickId DESC) AS rn
+                  FROM dbo.FbBdSpfPick
+                  WHERE PickDate >= DATEADD(day, -@n, CAST(SYSDATETIME() AS DATE))
+              )
+              SELECT PickDate, Kind, MatchNo, LeagueName, HomeTeam, AwayTeam, MatchTime,
                      Handicap, HandicapSide, Side, SideName, Odds, FinalOdds, ActualScore, Hit
-              FROM dbo.FbBdSpfPick
-              WHERE PickDate >= DATEADD(day, -@n, CAST(SYSDATETIME() AS DATE))
+              FROM dedup
+              WHERE rn = 1
               ORDER BY PickDate DESC, MatchTime DESC",
             new { n }, cancellationToken: ct))).ToList();
         record.Rows = rawItems.Select(MapRecordItem).ToList();

@@ -152,11 +152,30 @@ public static class HalfDrawModel
         }
 
         // 3) P(全场 n:n) = P(总进球 2n) × C(2n,n) × p^n × (1-p)^n
+        // 2026-12-31 修复：n=4 (4:4, 8球) 之前误用 tot[7]（≥7球合计，含大量7球局），改为估算 P(total==8)。
         var ftNN = new double[5];
+        var lt = lh + la;
         for (int n = 0; n <= 4; n++)
         {
             int k = 2 * n;
-            double pt = k <= 6 ? tot[k] : tot[7];
+            double pt;
+            if (k <= 6)
+            {
+                pt = tot[k];
+            }
+            else if (!usedJq && lt > 0)
+            {
+                pt = Math.Exp(-lt) * Math.Pow(lt, 8) / 40320.0;
+            }
+            else
+            {
+                // 使用总进球赔率时只有 7+ 汇总桶：按泊松条件比例拆分 P(8 | >=7)
+                double pGe7 = 0;
+                var pl = Poisson(lt);
+                for (int g = 7; g < pl.Length; g++) pGe7 += pl[g];
+                double p8 = lt > 0 ? Math.Exp(-lt) * Math.Pow(lt, 8) / 40320.0 : 0;
+                pt = pGe7 > 1e-12 ? tot[7] * Math.Clamp(p8 / pGe7, 0.0, 1.0) : tot[7] * 0.25;
+            }
             ftNN[n] = pt * Binom(2 * n, n) * Math.Pow(pHomeShare, n) * Math.Pow(1 - pHomeShare, n);
         }
 

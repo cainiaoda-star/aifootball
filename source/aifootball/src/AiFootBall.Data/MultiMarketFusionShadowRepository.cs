@@ -61,12 +61,12 @@ public sealed class MultiMarketFusionShadowRepository
                     AVG(CASE WHEN IsOpening=0 AND HomeWin>1 AND Draw>1 AND AwayWin>1 THEN (1.0/HomeWin)/((1.0/HomeWin)+(1.0/Draw)+(1.0/AwayWin)) END) AS EuCPh,
                     AVG(CASE WHEN IsOpening=0 AND HomeWin>1 AND Draw>1 AND AwayWin>1 THEN (1.0/Draw)/((1.0/HomeWin)+(1.0/Draw)+(1.0/AwayWin)) END) AS EuCPd,
                     AVG(CASE WHEN IsOpening=0 AND HomeWin>1 AND Draw>1 AND AwayWin>1 THEN (1.0/AwayWin)/((1.0/HomeWin)+(1.0/Draw)+(1.0/AwayWin)) END) AS EuCPa,
-                    ISNULL(STDEV(CASE WHEN IsOpening=0 AND HomeWin>1 AND Draw>1 AND AwayWin>1 THEN (1.0/HomeWin)/((1.0/HomeWin)+(1.0/Draw)+(1.0/AwayWin)) END), 0) AS EuStdPh,
-                    ISNULL(STDEV(CASE WHEN IsOpening=0 AND HomeWin>1 AND Draw>1 AND AwayWin>1 THEN (1.0/AwayWin)/((1.0/HomeWin)+(1.0/Draw)+(1.0/AwayWin)) END), 0) AS EuStdPa,
-                    ISNULL(AVG(CASE WHEN IsOpening=0 THEN CAST(ReturnRate AS float) END), 0) AS EuRet,
-                    ISNULL(AVG(CASE WHEN IsOpening=0 THEN CAST(KellyWin AS float) END), 0) AS EuKh,
-                    ISNULL(AVG(CASE WHEN IsOpening=0 THEN CAST(KellyDraw AS float) END), 0) AS EuKd,
-                    ISNULL(AVG(CASE WHEN IsOpening=0 THEN CAST(KellyLoss AS float) END), 0) AS EuKa,
+                    STDEV(CASE WHEN IsOpening=0 AND HomeWin>1 AND Draw>1 AND AwayWin>1 THEN (1.0/HomeWin)/((1.0/HomeWin)+(1.0/Draw)+(1.0/AwayWin)) END) AS EuStdPh,
+                    STDEV(CASE WHEN IsOpening=0 AND HomeWin>1 AND Draw>1 AND AwayWin>1 THEN (1.0/AwayWin)/((1.0/HomeWin)+(1.0/Draw)+(1.0/AwayWin)) END) AS EuStdPa,
+                    AVG(CASE WHEN IsOpening=0 THEN CAST(ReturnRate AS float) END) AS EuRet,
+                    AVG(CASE WHEN IsOpening=0 THEN CAST(KellyWin AS float) END) AS EuKh,
+                    AVG(CASE WHEN IsOpening=0 THEN CAST(KellyDraw AS float) END) AS EuKd,
+                    AVG(CASE WHEN IsOpening=0 THEN CAST(KellyLoss AS float) END) AS EuKa,
                     COUNT(DISTINCT CASE WHEN IsOpening=0 THEN CompanyId END) AS EuN
                   FROM dbo.FbOdds WHERE OddsType='EU' GROUP BY MatchId
               ),
@@ -78,8 +78,8 @@ public sealed class MultiMarketFusionShadowRepository
                     AVG(CASE WHEN IsOpening=0 THEN CAST(Handicap AS float) END) AS AhCLine,
                     AVG(CASE WHEN IsOpening=0 THEN CAST(HomeWater AS float) END) AS AhCHw,
                     AVG(CASE WHEN IsOpening=0 THEN CAST(AwayWater AS float) END) AS AhCAw,
-                    ISNULL(STDEV(CASE WHEN IsOpening=0 THEN CAST(Handicap AS float) END), 0) AS AhStdLine,
-                    ISNULL(STDEV(CASE WHEN IsOpening=0 THEN CAST(HomeWater AS float) END), 0) AS AhStdHw,
+                    STDEV(CASE WHEN IsOpening=0 THEN CAST(Handicap AS float) END) AS AhStdLine,
+                    STDEV(CASE WHEN IsOpening=0 THEN CAST(HomeWater AS float) END) AS AhStdHw,
                     COUNT(DISTINCT CASE WHEN IsOpening=0 THEN CompanyId END) AS AhN
                   FROM dbo.FbOdds WHERE OddsType='AH' GROUP BY MatchId
               ),
@@ -91,8 +91,8 @@ public sealed class MultiMarketFusionShadowRepository
                     AVG(CASE WHEN IsOpening=0 THEN CAST(TotalLine AS float) END) AS OuCLine,
                     AVG(CASE WHEN IsOpening=0 THEN CAST(OverWater AS float) END) AS OuCOw,
                     AVG(CASE WHEN IsOpening=0 THEN CAST(UnderWater AS float) END) AS OuCUw,
-                    ISNULL(STDEV(CASE WHEN IsOpening=0 THEN CAST(TotalLine AS float) END), 0) AS OuStdLine,
-                    ISNULL(STDEV(CASE WHEN IsOpening=0 THEN CAST(OverWater AS float) END), 0) AS OuStdOw,
+                    STDEV(CASE WHEN IsOpening=0 THEN CAST(TotalLine AS float) END) AS OuStdLine,
+                    STDEV(CASE WHEN IsOpening=0 THEN CAST(OverWater AS float) END) AS OuStdOw,
                     COUNT(DISTINCT CASE WHEN IsOpening=0 THEN CompanyId END) AS OuN
                   FROM dbo.FbOdds WHERE OddsType='OU' GROUP BY MatchId
               )
@@ -106,6 +106,7 @@ public sealed class MultiMarketFusionShadowRepository
               JOIN AH ON AH.MatchId = fm.MatchId
               JOIN OU ON OU.MatchId = fm.MatchId
               WHERE fm.HomeScore IS NOT NULL AND fm.AwayScore IS NOT NULL
+                AND fm.MatchTime >= '2026-11-14'
                 AND fm.MatchTime >= DATEADD(day, -@n, CAST(SYSDATETIME() AS DATE))
                 AND EU.EuOPh IS NOT NULL AND EU.EuCPh IS NOT NULL
                 AND AH.AhOLine IS NOT NULL AND AH.AhCLine IS NOT NULL
@@ -120,9 +121,12 @@ public sealed class MultiMarketFusionShadowRepository
         {
             var input = new MultiMarketOddsInput(
                 r.EuOPh, r.EuOPd, r.EuOPa, r.EuCPh, r.EuCPd, r.EuCPa,
-                r.EuStdPh, r.EuStdPa, r.EuRet, r.EuKh, r.EuKd, r.EuKa,
-                r.AhOLine, r.AhOHw, r.AhOAw, r.AhCLine, r.AhCHw, r.AhCAw, r.AhStdLine, r.AhStdHw,
-                r.OuOLine, r.OuOOw, r.OuOUw, r.OuCLine, r.OuCOw, r.OuCUw, r.OuStdLine, r.OuStdOw);
+                r.EuStdPh ?? double.NaN, r.EuStdPa ?? double.NaN, r.EuRet ?? double.NaN,
+                r.EuKh ?? double.NaN, r.EuKd ?? double.NaN, r.EuKa ?? double.NaN,
+                r.AhOLine, r.AhOHw ?? double.NaN, r.AhOAw ?? double.NaN, r.AhCLine, r.AhCHw ?? double.NaN, r.AhCAw ?? double.NaN,
+                r.AhStdLine ?? double.NaN, r.AhStdHw ?? double.NaN,
+                r.OuOLine, r.OuOOw ?? double.NaN, r.OuOUw ?? double.NaN, r.OuCLine, r.OuCOw ?? double.NaN, r.OuCUw ?? double.NaN,
+                r.OuStdLine ?? double.NaN, r.OuStdOw ?? double.NaN);
             if (MultiMarketFusionModel.Predict(input) is not { } pred) continue;
 
             int y = r.HomeScore > r.AwayScore ? 0 : (r.HomeScore == r.AwayScore ? 1 : 2);
@@ -191,28 +195,28 @@ public sealed class MultiMarketFusionShadowRepository
         public double EuCPh { get; set; }
         public double EuCPd { get; set; }
         public double EuCPa { get; set; }
-        public double EuStdPh { get; set; }
-        public double EuStdPa { get; set; }
-        public double EuRet { get; set; }
-        public double EuKh { get; set; }
-        public double EuKd { get; set; }
-        public double EuKa { get; set; }
+        public double? EuStdPh { get; set; }
+        public double? EuStdPa { get; set; }
+        public double? EuRet { get; set; }
+        public double? EuKh { get; set; }
+        public double? EuKd { get; set; }
+        public double? EuKa { get; set; }
         public double AhOLine { get; set; }
-        public double AhOHw { get; set; }
-        public double AhOAw { get; set; }
+        public double? AhOHw { get; set; }
+        public double? AhOAw { get; set; }
         public double AhCLine { get; set; }
-        public double AhCHw { get; set; }
-        public double AhCAw { get; set; }
-        public double AhStdLine { get; set; }
-        public double AhStdHw { get; set; }
+        public double? AhCHw { get; set; }
+        public double? AhCAw { get; set; }
+        public double? AhStdLine { get; set; }
+        public double? AhStdHw { get; set; }
         public double OuOLine { get; set; }
-        public double OuOOw { get; set; }
-        public double OuOUw { get; set; }
+        public double? OuOOw { get; set; }
+        public double? OuOUw { get; set; }
         public double OuCLine { get; set; }
-        public double OuCOw { get; set; }
-        public double OuCUw { get; set; }
-        public double OuStdLine { get; set; }
-        public double OuStdOw { get; set; }
+        public double? OuCOw { get; set; }
+        public double? OuCUw { get; set; }
+        public double? OuStdLine { get; set; }
+        public double? OuStdOw { get; set; }
     }
 }
 

@@ -305,7 +305,10 @@ public sealed class CollectionService
         await _sync.WriteAsync("football", "500", failed == 0 ? "SUCCESS" : "FAILED", total,
             failed > 0 ? $"{failed} 天抓取失败" : null, ct);
 
-        return CollectionResult.Ok(total, $"足球采集完成，累计 {total} 场");
+        // 2026-12-31 修复：有抓取失败时返回 Fail，不再向上游静默报 Ok。
+        return failed == 0
+            ? CollectionResult.Ok(total, $"足球采集完成，累计 {total} 场")
+            : CollectionResult.Fail(failed == dates.Count ? "足球采集全部失败" : $"足球采集部分失败：{failed}/{dates.Count} 天失败（已入库 {total} 场）");
     }
 
     /* ---------------- 赔率 ---------------- */
@@ -545,6 +548,7 @@ public sealed class CollectionService
         if (matches.Count == 0)
         {
             log?.Report($"无需采集必发（{from:MM-dd HH:mm}~{to:MM-dd HH:mm}，间隔 {recheckMinutes} 分钟）");
+            await _sync.WriteAsync(logTask ?? "exchange", "500", "IDLE", 0, "无待采集赛事", ct);
             return CollectionResult.Ok(0, "无待采集赛事");
         }
 

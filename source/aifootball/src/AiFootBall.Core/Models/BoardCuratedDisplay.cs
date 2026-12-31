@@ -15,9 +15,16 @@ public static class BoardCuratedDisplay
     public const decimal MaxCuratedOdds = 10.0m;
 
     /// <summary>
-    /// 竞彩胜平负 / 让球胜平负进入精选的模型概率下限（%）。Skye 2026-12-23 已确认用于精选。
+    /// 竞彩胜平负进入精选的模型概率下限（%）。Skye 2026-12-23 已确认用于精选。
     /// </summary>
     public const decimal CuratedMinSpfNspfModelPct = 55m;
+
+    /// <summary>
+    /// 让球胜平负（NSPF，返奖率 87.8% 最高）独立精选下限（%）。
+    /// 2026-12-31 修复数学互斥：NSPF 赔率门槛 ≥2.80/4.00 时加权概率上限仅 51.95%/45.36%，
+    /// 原复用 55% 导致 0 条 NSPF 能进精选。
+    /// </summary>
+    public const decimal CuratedMinNspfModelPct = 22.0m;
 
     // 2026-12-28 实证调整（SQL2025TEST 去重：JQ 31.5%/ROI 1.206 vs BQ 13.6%/0.719 vs BF 6.3%/0.516）：
     // 同分时优先高命中率玩法 JQ，BQ 置末位。
@@ -116,7 +123,8 @@ public static class BoardCuratedDisplay
         JcPlayTypes.Bf => 5.0m,
         JcPlayTypes.Bq => 12.0m,
         JcPlayTypes.Jq => 10.0m,
-        JcPlayTypes.Spf or JcPlayTypes.Nspf => CuratedMinSpfNspfModelPct,
+        JcPlayTypes.Spf => CuratedMinSpfNspfModelPct,
+        JcPlayTypes.Nspf => CuratedMinNspfModelPct,
         _ => 0m
     };
 
@@ -177,8 +185,10 @@ public static class BoardCuratedDisplay
             // （主力 1:0/0:1/0:2 合计 59 中 2 / ROI 0.263），移出默认精选（display=all 仍保留观察）。
             if (string.Equals(item.PlayType, JcPlayTypes.Bf, StringComparison.OrdinalIgnoreCase))
             { excluded.Add((i, "bf-excluded-curated", "bf-excluded-curated")); continue; }
-            // 2026-12-31 赔率上限止血：在玩法/反转档特定原因之后兜底拦截所有 >=10 倍高赔（生产去重 71 中 1）。
-            if (item.BoardOdds >= MaxCuratedOdds)
+            // 2026-12-31 赔率上限止血：在玩法/反转档特定原因之后兜底拦截所有 >=10 倍高赔（生产去重 71 中 1）；
+            // 同时检查 BoardOdds 与 LatestSnapshotOdds，避免 9.50→10.40 涨幅 <10% 同时绕过 drift 与 high-odds。
+            var effectiveOdds = Math.Max(item.BoardOdds, item.LatestSnapshotOdds ?? 0m);
+            if (effectiveOdds >= MaxCuratedOdds)
             { excluded.Add((i, "high-odds", $"odds>={MaxCuratedOdds:0.##}")); continue; }
 
             // 2026-12-27 调整 P2-B：不把 HasBaselineTier 作为第一主键（避免无基线的 BF/NSPF 被低分 JQ/BQ 硬压饿死），

@@ -168,10 +168,10 @@ public static class SteadyPickEngine
 
         result.Candidates = pool.Count;
 
-        // 4) 全天后按赔率升序取前 N。同日同赔率时用开赛时间、场次号做稳定排序，
-        //    否则同一批数据每次重算的排序可能不同，用户会看到注单跳来跳去。
+        // 4) 全天后按赔率升序取前 N。同赔率优先去水概率 MarketPct 更高者（更低抽水/更稳），再按开赛时间、场次号稳定排序。
         var ordered = pool
             .OrderBy(p => p.Odds)
+            .ThenByDescending(p => p.MarketPct)
             .ThenBy(p => p.MatchTime ?? DateTime.MaxValue)
             .ThenBy(p => p.MatchNo, StringComparer.Ordinal)
             .ToList();

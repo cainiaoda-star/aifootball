@@ -160,11 +160,13 @@ public sealed class OddsCaptureRepository
                          MAX(CASE WHEN t.OptionCode='0' AND t.rn_a=1 THEN t.Odds END) AS OpenAway,
                          MAX(CASE WHEN t.OptionCode='0' AND t.rn_d=1 THEN t.Odds END) AS CurrAway
                   FROM (
-                      SELECT MatchId, OptionCode, Odds,
-                             ROW_NUMBER() OVER (PARTITION BY MatchId, OptionCode ORDER BY CapturedAt) rn_a,
-                             ROW_NUMBER() OVER (PARTITION BY MatchId, OptionCode ORDER BY CapturedAt DESC) rn_d
-                      FROM dbo.FbJcOddsHistory
-                      WHERE MatchId IN @ids AND PlayType = 'spf' AND Odds > 1
+                      SELECT h.MatchId, h.OptionCode, h.Odds,
+                             ROW_NUMBER() OVER (PARTITION BY h.MatchId, h.OptionCode ORDER BY h.CapturedAt) rn_a,
+                             ROW_NUMBER() OVER (PARTITION BY h.MatchId, h.OptionCode ORDER BY h.CapturedAt DESC) rn_d
+                      FROM dbo.FbJcOddsHistory h
+                      LEFT JOIN dbo.FbMatch m ON m.MatchId = h.MatchId
+                      WHERE h.MatchId IN @ids AND h.PlayType = 'spf' AND h.Odds > 1
+                        AND (m.MatchTime IS NULL OR h.CapturedAt <= m.MatchTime)
                   ) t
                   WHERE t.rn_a = 1 OR t.rn_d = 1
                   GROUP BY t.MatchId",

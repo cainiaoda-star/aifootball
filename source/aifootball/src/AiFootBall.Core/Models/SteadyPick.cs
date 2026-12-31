@@ -158,9 +158,9 @@ public static class SteadyPickRules
     /// </summary>
     public const int MaxPerDay = 1;
 
-    /// <summary>去水分母的合理区间。超出说明快照残缺（缺档或串价），宁可不出。</summary>
+    /// <summary>去水分母的合理区间。超出说明快照残缺（缺档或串价），宁可不出（2026-12-31 从 1.80 收紧至 1.25）。</summary>
     public const decimal MinOverRound = 1.02m;
-    public const decimal MaxOverRound = 1.80m;
+    public const decimal MaxOverRound = 1.25m;
 
     /// <summary>三档都算不出来时，最低可接受的热门程度（去水概率）。低于此值说明这是一场均衡局，不配叫稳胆。</summary>
     public const decimal MinMarketPct = 40m;

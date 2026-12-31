@@ -145,9 +145,10 @@ public static class TeamNames
 
         foreach (var token in AsciiMarks(name))
         {
+            // 2026-12-31 修复：原条件在 token[1]=='2' 时要求 token[2]>='5' 且 <='3'（永不成立），导致小写 u20~u23 漏网。
             if (token.Length == 3 && token[0] == 'u'
-                && token[1] is >= '1' and <= '2' && token[2] is >= '5' and <= '9'
-                && (token[1] == '2' ? token[2] <= '3' : true))
+                && ((token[1] == '1' && token[2] is >= '5' and <= '9')
+                    || (token[1] == '2' && token[2] is >= '0' and <= '3')))
                 return token;
             if (token is "ii" or "iii" or "iv" or "b") return token;
         }

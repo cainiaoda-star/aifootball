@@ -256,13 +256,25 @@ END";
         await conn.ExecuteAsync(new CommandDefinition(Ddl, cancellationToken: ct));
 
         // 先同步最近两天的撤注标记：冻结发生在停售后，而 turn-guard 之后还会继续撤凌晨场次的注。
+        // 2026-12-31 修复：限定单注最新 PickId，避免多轮历史记录导致 Voided 随机翻转。
         await conn.ExecuteAsync(new CommandDefinition(
-            @"UPDATE t
+            @"WITH latestPick AS (
+                  SELECT p.PickDate, p.MatchId, p.PlayType, p.OptionCode, p.Voided, p.AlertSeverity, p.AlertReason,
+                         ROW_NUMBER() OVER (PARTITION BY p.PickDate, p.MatchId, p.PlayType, p.OptionCode ORDER BY p.PickId DESC) AS rn
+                  FROM dbo.FbMilkPick p
+                  WHERE p.PickDate >= DATEADD(day, -2, CAST(GETDATE() AS date))
+                    AND EXISTS (
+                        SELECT 1 FROM dbo.FbMilkRunDate rd
+                        JOIN dbo.FbMilkRun r ON r.RunId = rd.RunId
+                        WHERE rd.RunId = p.RunId AND rd.SalesDate = p.PickDate AND r.Status = 'success'
+                    )
+              )
+              UPDATE t
               SET t.Voided = p.Voided, t.AlertSeverity = p.AlertSeverity,
                   t.AlertReason = LEFT(p.AlertReason, 512)
               FROM dbo.FbPaperTrade t
-              JOIN dbo.FbMilkPick p
-                ON p.PickDate = t.TradeDate AND p.MatchId = t.MatchId
+              JOIN latestPick p
+                ON p.rn = 1 AND p.PickDate = t.TradeDate AND p.MatchId = t.MatchId
                AND p.PlayType = t.PlayType AND p.OptionCode = t.OptionCode
               WHERE t.TradeDate >= DATEADD(day, -2, CAST(GETDATE() AS date))
                 AND t.SettledAt IS NULL

@@ -88,8 +88,9 @@ public static class AlgorithmHealthReport
         EvaluatePlays(findings, input.LongDays, input.LongPlays, primary: true);
         EvaluatePlays(findings, input.ShortDays, input.ShortPlays, primary: false);
 
-        // 2. 北单胜平负：双口径（RoiBoard vs RoiFinal vs RoiFinalNet65）
+        // 2. 北单胜平负：双口径（RoiBoard vs RoiFinal vs RoiFinalNet65），同时覆盖 90d 与 30d
         EvaluateBd(findings, input.LongDays, input.LongBd);
+        EvaluateBd(findings, input.ShortDays, input.ShortBd);
 
         // 3. 多盘口融合影子对照（EU+AH+OU vs euClose）
         if (input.ShortFusion is { } f)
@@ -170,7 +171,8 @@ public static class AlgorithmHealthReport
                 continue;
             }
 
-            if (p.Roi < 0.75m)
+            var redThreshold = p.PlayType == JcPlayTypes.Bf ? 0.65m : 0.75m;
+            if (p.Roi < redThreshold)
             {
                 findings.Add(new Finding(
                     "红灯",
@@ -195,7 +197,9 @@ public static class AlgorithmHealthReport
                     "保持当前规则与权重，勿因短期连红随意放宽门槛"));
             }
 
-            if (p.AvgModelProbPct > 0m && p.OverconfidencePct >= OverconfidenceAlertGapPct)
+            // 2026-12-31 修复：兼顾绝对高估 (+8pp) 与低概率玩法相对高估 (模型 >= 实际×1.25 且差值 >= 3pp)
+            var relOver = p.HitRatePct > 0m && p.AvgModelProbPct >= p.HitRatePct * 1.25m && p.OverconfidencePct >= 3.0m;
+            if (p.AvgModelProbPct > 0m && (p.OverconfidencePct >= OverconfidenceAlertGapPct || relOver))
             {
                 findings.Add(new Finding(
                     "黄灯",
@@ -230,12 +234,12 @@ public static class AlgorithmHealthReport
                     $"{b.Settled}中{b.Hits}（{b.HitRatePct:0.0}%），推荐时点回报 {b.RoiBoard:0.000} / 开奖SP {b.RoiFinal:0.000} / 0.65折算 {b.RoiFinalNet65:0.000}",
                     "推荐时点口径亏损，建议维持深盘与负 gap 拦截并复核门槛"));
             }
-            else if (b.RoiBoard >= 1.00m && b.RoiFinalNet65 < 0.85m)
+            else if (b.RoiFinalNet65 < 0.85m)
             {
                 findings.Add(new Finding(
                     "黄灯",
                     scope,
-                    $"推荐时点 {b.RoiBoard:0.000} 看似持平盈利，但乘 0.65 实付估算仅 {b.RoiFinalNet65:0.000}",
+                    $"推荐时点 {b.RoiBoard:0.000}，乘 0.65 实付估算仅 {b.RoiFinalNet65:0.000}",
                     "实际派奖口径偏弱，调参时须以 0.65 折算和推荐时点为准"));
             }
 
