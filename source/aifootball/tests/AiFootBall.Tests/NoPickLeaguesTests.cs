@@ -50,8 +50,8 @@ public class NoPickLeaguesTests
     [Fact]
     public void 不与不进串关名单混同()
     {
-        // 澳超：不进串关（NoParlayLeagues）但照常出单关（NoPickLeagues 不拦）。
-        Assert.True(NoParlayLeagues.IsExcluded("澳超"));
+        // 2026-12-31 用户拍板「澳超进串关」，已从 NoParlayLeagues 移除；NoPickLeagues 同样不拦。
+        Assert.False(NoParlayLeagues.IsExcluded("澳超"));
         Assert.False(NoPickLeagues.IsExcluded("澳超"));
 
         // 欧国联仍在稳胆名单里。竞彩大奶不再因此在入漏斗前丢掉整场。

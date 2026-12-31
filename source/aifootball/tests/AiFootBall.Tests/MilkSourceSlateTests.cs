@@ -672,8 +672,9 @@ public class MilkSourceSlateTests
     }
 
     [Fact]
-    public void ConfirmedNoParlayExclusion_IncompleteOptions_DoesNotBlock()
+    public void NoParlayExclusion_AfterALeagueUnblocked_RejectsEvidence()
     {
+        // 2026-12-31 澳超已从 NoParlayLeagues 移除；再用它做整场联赛排除证据应被拒。
         const string evidence = "list=NoParlayLeagues;league=澳超";
         var r = MilkSourceSlate.Verify(
             new[] { Src(2, "周日002", "A", "B", keys: Without("JQ|5"), league: "澳超") },
@@ -681,9 +682,9 @@ public class MilkSourceSlateTests
             new[] { Rej(2, "周日002", MilkInputRejection.ReasonLeagueExcluded, evidence) },
             RunAt);
 
-        Assert.True(r.Ok, r.Detail);
-        Assert.Equal(evidence, Assert.Single(r.Rejections).Evidence);
-        Assert.True(Assert.Single(r.Rejections).Accepted);
+        Assert.False(r.Ok);
+        Assert.Contains(r.Issues, i => i.Kind == "rejected-rejection" && i.Key.Contains("联赛不一致"));
+        Assert.False(Assert.Single(r.Rejections).Accepted);
     }
 
     [Fact]

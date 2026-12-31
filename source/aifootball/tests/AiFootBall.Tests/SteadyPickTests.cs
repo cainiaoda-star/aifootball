@@ -128,11 +128,10 @@ public class SteadyPickTests
         Assert.Empty(built.Picks);
     }
 
-    /// <summary>稳胆仍跳过不推名单和澳超。竞彩大奶入漏斗前不再用这份跳过。</summary>
+    /// <summary>稳胆仍跳过不推名单。2026-12-31 澳超已从 NoParlayLeagues 移出并加入推荐白名单，不再跳过。</summary>
     [Theory]
     [InlineData("欧国联")]
     [InlineData("国际友谊赛")]
-    [InlineData("澳超")]
     public void Build_SkipsExcludedLeagues(string league)
     {
         var built = SteadyPickEngine.Build(
@@ -141,6 +140,17 @@ public class SteadyPickTests
 
         Assert.Empty(built.Picks);
         Assert.Equal(1, built.Excluded);
+    }
+
+    [Fact]
+    public void Build_AllowsALeagueAfterNoParlayRemoval()
+    {
+        var built = SteadyPickEngine.Build(
+            new[] { Rec(60, "周四001", "澳超", "中央海岸", "墨尔本城", 1) },
+            Odds(60, (1.40m, 4.20m, 7.00m)));
+
+        Assert.Equal(0, built.Excluded);
+        Assert.Single(built.Picks);
     }
 
     /// <summary>
