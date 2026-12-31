@@ -183,6 +183,18 @@ public sealed class BdSpfPickRepository
     {
         var lookback = Math.Clamp(lookbackDays, 1, 90);
         await using var conn = await _factory.OpenAsync(ct);
+
+        // 2026-12-31 修复：取消场次 (Status=2) 写终态但不置 Hit，避免永久卡 pending 又污染分母。
+        var cancelled = await conn.ExecuteAsync(new CommandDefinition(
+            @"UPDATE p
+                 SET p.ActualScore = N'取消', p.SettledAt = SYSDATETIME()
+                FROM dbo.FbBdSpfPick p
+                JOIN dbo.FbMatch m ON m.MatchId = p.MatchId
+               WHERE p.Hit IS NULL AND p.SettledAt IS NULL
+                 AND p.PickDate >= DATEADD(day, -@lookback, CAST(SYSDATETIME() AS DATE))
+                 AND m.Status = 2",
+            new { lookback }, cancellationToken: ct));
+
         var pending = (await conn.QueryAsync<PendingRow>(new CommandDefinition(
             @"SELECT p.PickId,
                      p.Side,
@@ -195,10 +207,11 @@ public sealed class BdSpfPickRepository
                WHERE p.Hit IS NULL
                  AND p.Handicap IS NOT NULL
                  AND p.PickDate >= DATEADD(day, -@lookback, CAST(SYSDATETIME() AS DATE))
+                 AND m.Status <> 2
                  AND m.HomeScore IS NOT NULL AND m.AwayScore IS NOT NULL
                  AND (m.Status = 3 OR COALESCE(m.MatchTime, p.MatchTime) <= DATEADD(minute, -150, SYSDATETIME()))",
             new { lookback }, cancellationToken: ct))).ToList();
-        if (pending.Count == 0) return 0;
+        if (pending.Count == 0) return cancelled;
 
         await using var tx = await conn.BeginTransactionAsync(ct);
         var settled = 0;

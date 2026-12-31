@@ -512,8 +512,8 @@ public sealed class CollectionService
         var verifyDelta = OddsHttp.StatVerify - verifyBefore;
         var reqDelta = OddsHttp.StatOk - okBefore;
         var blockedEmpty = CollectionResult.BlockedWithNoOutput(done, points, verifyDelta);
-        // 2026-12-28：零写入且本轮出现验证拦截（即便 < 中止阈值 6，例如拦截 5 次），也必须判 FAILED 避免假绿。
-        var failedRun = CollectionResult.AllFailed(done, failed) || blockedEmpty;
+        // 2026-12-28：零写入且本轮出现验证拦截（即便 < 中止阈值 6），或存在失败且零产出时，也判 FAILED 避免假绿。
+        var failedRun = CollectionResult.AllFailed(done, failed) || blockedEmpty || (done > 0 && points == 0 && failed > 0);
 
         await _sync.WriteAsync(logTask ?? "odds-sample", source.Name, failedRun ? "FAILED" : "SUCCESS", points,
             $"轨迹采样 {done} 场，失败 {failed}，写入 {points} 行"
@@ -645,7 +645,7 @@ public sealed class CollectionService
 
         var verifyDelta = OddsHttp.StatVerify - verifyBefore;
         var blockedEmpty = CollectionResult.BlockedWithNoOutput(done, written, verifyDelta);
-        var failedRun = CollectionResult.AllFailed(done, failed) || blockedEmpty;
+        var failedRun = CollectionResult.AllFailed(done, failed) || blockedEmpty || (done > 0 && written == 0 && failed > 0);
 
         await _sync.WriteAsync(taskName, source.Name, failedRun ? "FAILED" : "SUCCESS", written,
             $"{done} 场，有必发 {withData}，写入 {written}"

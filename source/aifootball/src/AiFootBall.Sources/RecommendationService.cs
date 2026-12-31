@@ -289,13 +289,9 @@ public sealed class RecommendationService
         Dictionary<long, ScoreDiagRow> scoreDiags;
         try
         {
-            scoreDiags = new Dictionary<long, ScoreDiagRow>();
-            if (_oddsCapture is not null)
-                foreach (var mid in fids)
-                {
-                    var d = await _oddsCapture.GetScoreDiagAsync(mid, ct);
-                    if (d is not null) scoreDiags[mid] = d;
-                }
+            scoreDiags = _oddsCapture is not null
+                ? await _oddsCapture.GetScoreDiagsAsync(fids, ct)
+                : new Dictionary<long, ScoreDiagRow>();
         }
         catch (OperationCanceledException) { throw; }
         catch { scoreDiags = new(); }
@@ -1465,13 +1461,8 @@ public sealed class RecommendationService
         var matchIds = open.Where(p => p.MatchId > 0).Select(p => p.MatchId).Distinct().ToList();
         if (matchIds.Count == 0) return (result, open.Count);
 
-        // 净胜球诊断：一场一行，直接读已算好的标量（不碰明细）。
-        var diagMap = new Dictionary<long, ScoreDiagRow>();
-        foreach (var mid in matchIds)
-        {
-            var d = await _oddsCapture.GetScoreDiagAsync(mid, ct);
-            if (d is not null) diagMap[mid] = d;
-        }
+        // 净胜球诊断：批量读取已算好的标量（消除循环 N+1）。
+        var diagMap = await _oddsCapture.GetScoreDiagsAsync(matchIds, ct);
 
         // 让胜赔率（NSPF 让胜）：出注时 vs 临场最新，看主队赢盘有没有被市场抛弃。
         var nspf = await _jcOdds.GetLatestNspfAsync(matchIds, ct);

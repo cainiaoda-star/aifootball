@@ -74,6 +74,8 @@ public static class AlgorithmHealthReport
         public IReadOnlyList<BdSnapshot> ShortBd { get; set; } = Array.Empty<BdSnapshot>();
         public IReadOnlyList<BdSnapshot> LongBd { get; set; } = Array.Empty<BdSnapshot>();
         public FusionSnapshot? ShortFusion { get; set; }
+        /// <summary>90d 官方口径之外被排除的历史/未发布轮次对照说明（只展示）。</summary>
+        public string? ExcludedPopulationNote { get; set; }
     }
 
     public sealed record Finding(string Level, string Scope, string Signal, string Suggestion);
@@ -275,6 +277,8 @@ public static class AlgorithmHealthReport
             sb.AppendLine("| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |");
             AppendPlayRows(sb, $"{d.ShortDays}d", d.ShortPlays);
             AppendPlayRows(sb, $"{d.LongDays}d", d.LongPlays);
+            if (!string.IsNullOrWhiteSpace(d.ExcludedPopulationNote))
+                sb.AppendLine().AppendLine($"> 口径备注：{d.ExcludedPopulationNote}");
             sb.AppendLine();
         }
 

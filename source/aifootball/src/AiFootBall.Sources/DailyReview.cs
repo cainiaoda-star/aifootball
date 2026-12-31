@@ -145,8 +145,15 @@ public static class DailyReview
 
         if (milkPicks is not null)
         {
-            input.ShortPlays = ToPlaySnapshots(await milkPicks.GetReportAsync(shortDays, ct));
-            input.LongPlays = ToPlaySnapshots(await milkPicks.GetReportAsync(longDays, ct));
+            var shortR = await milkPicks.GetReportAsync(shortDays, ct);
+            var longR = await milkPicks.GetReportAsync(longDays, ct);
+            input.ShortPlays = ToPlaySnapshots(shortR);
+            input.LongPlays = ToPlaySnapshots(longR);
+            if (longR.LegacySettled > 0 || longR.NonSuccessSettled > 0)
+            {
+                input.ExcludedPopulationNote =
+                    $"{longDays}d 官方已发布口径之外另有：旧历史行(RunId=NULL) {longR.LegacySettled}中{longR.LegacyHit}、未发布轮次 {longR.NonSuccessSettled}中{longR.NonSuccessHit}（已去重、未撤注，不混入上表分母）。";
+            }
         }
 
         if (bdSpfPicks is not null)

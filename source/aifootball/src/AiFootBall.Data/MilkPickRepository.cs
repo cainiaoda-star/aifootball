@@ -1522,6 +1522,33 @@ WHERE t.TradeDate=@d
         overallRow.Voided = voidedTotal.Total;
         overallRow.VoidedHit = voidedTotal.Hit;
 
+        // 2026-12-31 补齐口径透明：统计官方口径 (SuccessOnly) 之外被过滤的历史行与未发布轮次（只读展示，不影响主报表分子分母）。
+        var extraRows = (await conn.QueryAsync<(int IsLegacy, int Total, int Hit)>(new CommandDefinition(
+            @"WITH excl AS (
+                  SELECT p.MatchId, p.PlayType, p.OptionCode, p.Hit, p.Voided,
+                         CASE WHEN p.RunId IS NULL THEN 1 ELSE 0 END AS IsLegacy,
+                         ROW_NUMBER() OVER (PARTITION BY p.MatchId, p.PlayType, p.OptionCode ORDER BY p.PickId DESC) AS rn
+                  FROM dbo.FbMilkPick p
+                  WHERE p.PickDate >= @from
+                    AND p.Hit IS NOT NULL
+                    AND NOT EXISTS (
+                        SELECT 1 FROM dbo.FbMilkRunDate rd
+                        JOIN dbo.FbMilkRun r ON r.RunId = rd.RunId
+                        WHERE rd.RunId = p.RunId AND rd.SalesDate = p.PickDate AND r.Status = 'success'
+                    )
+              )
+              SELECT IsLegacy, COUNT(*) AS Total, SUM(CASE WHEN Hit = 1 THEN 1 ELSE 0 END) AS Hit
+              FROM excl
+              WHERE rn = 1 AND Voided = 0
+              GROUP BY IsLegacy",
+            new { from }, cancellationToken: ct))).ToList();
+        int legTotal = 0, legHit = 0, nonSuccTotal = 0, nonSuccHit = 0;
+        foreach (var ex in extraRows)
+        {
+            if (ex.IsLegacy == 1) { legTotal += ex.Total; legHit += ex.Hit; }
+            else { nonSuccTotal += ex.Total; nonSuccHit += ex.Hit; }
+        }
+
         return new MilkStatsReport
         {
             Days = span,
@@ -1529,7 +1556,11 @@ WHERE t.TradeDate=@d
             Overall = overallRow,
             Plays = plays,
             Pending = pending,
-            TopOptions = top
+            TopOptions = top,
+            LegacySettled = legTotal,
+            LegacyHit = legHit,
+            NonSuccessSettled = nonSuccTotal,
+            NonSuccessHit = nonSuccHit
         };
     }
 
@@ -2462,4 +2493,10 @@ public sealed class MilkStatsReport
     public List<MilkPlayStat> Plays { get; set; } = new();
     public int Pending { get; set; }
     public List<MilkOptionStat> TopOptions { get; set; } = new();
+    /// <summary>官方口径 (SuccessOnly) 之外的旧历史行（RunId IS NULL，未撤注已结算）。</summary>
+    public int LegacySettled { get; set; }
+    public int LegacyHit { get; set; }
+    /// <summary>官方口径之外的非 success 轮次行（未撤注已结算）。</summary>
+    public int NonSuccessSettled { get; set; }
+    public int NonSuccessHit { get; set; }
 }

@@ -528,14 +528,28 @@ public sealed class OddsCaptureRepository
     /// <summary>单场净胜球诊断。没有比分盘快照的场次返回 null（不是 0，0 会被误读成「平局」）。</summary>
     public async Task<ScoreDiagRow?> GetScoreDiagAsync(long matchId, CancellationToken ct = default)
     {
+        var map = await GetScoreDiagsAsync(new[] { matchId }, ct);
+        return map.TryGetValue(matchId, out var row) ? row : null;
+    }
+
+    /// <summary>批量取净胜球诊断（2026-12-31 新增，消除循环 N+1 查询）。</summary>
+    public async Task<Dictionary<long, ScoreDiagRow>> GetScoreDiagsAsync(
+        IEnumerable<long> matchIds, CancellationToken ct = default)
+    {
+        var ids = matchIds.Where(id => id > 0).Distinct().ToArray();
+        var map = new Dictionary<long, ScoreDiagRow>();
+        if (ids.Length == 0) return map;
+
         await using var conn = await _factory.OpenAsync(ct);
-        return await conn.QueryFirstOrDefaultAsync<ScoreDiagRow>(new CommandDefinition(
+        var rows = await conn.QueryAsync<ScoreDiagRow>(new CommandDefinition(
             @"SELECT d.*, m.LeagueName, m.HomeTeamName, m.AwayTeamName, m.MatchTime,
                      DATEDIFF(minute, SYSDATETIME(), m.MatchTime) AS MinutesToKick
               FROM dbo.FbScoreDiag d
               JOIN dbo.FbMatch m ON m.MatchId = d.MatchId
-              WHERE d.MatchId = @matchId",
-            new { matchId }, cancellationToken: ct));
+              WHERE d.MatchId IN @ids",
+            new { ids }, cancellationToken: ct));
+        foreach (var r in rows) map[r.MatchId] = r;
+        return map;
     }
 
     /// <summary>

@@ -292,19 +292,21 @@ public sealed class JcOddsRepository
 DELETE FROM dbo.FbMatchTrend WHERE MatchId IN @ids;
 
 ;WITH s AS (
-    SELECT MatchId, PlayType, OptionCode, OptionName, Odds, CapturedAt,
-           ROW_NUMBER() OVER (PARTITION BY MatchId, PlayType, OptionCode ORDER BY CapturedAt)      AS rf,
-           ROW_NUMBER() OVER (PARTITION BY MatchId, PlayType, OptionCode ORDER BY CapturedAt DESC) AS rl
-    FROM dbo.FbJcOddsHistory
-    WHERE MatchId IN @ids AND Odds > 1
+    SELECT h.MatchId, h.PlayType, h.OptionCode, h.OptionName, h.Odds, h.CapturedAt,
+           ROW_NUMBER() OVER (PARTITION BY h.MatchId, h.PlayType, h.OptionCode ORDER BY h.CapturedAt)      AS rf,
+           ROW_NUMBER() OVER (PARTITION BY h.MatchId, h.PlayType, h.OptionCode ORDER BY h.CapturedAt DESC) AS rl
+    FROM dbo.FbJcOddsHistory h
+    LEFT JOIN dbo.FbMatch m ON m.MatchId = h.MatchId
+    WHERE h.MatchId IN @ids AND h.Odds > 1 AND (m.MatchTime IS NULL OR h.CapturedAt <= m.MatchTime)
 ), f AS (SELECT * FROM s WHERE rf = 1),
    l AS (SELECT * FROM s WHERE rl = 1),
    agg AS (
-    SELECT MatchId, PlayType, MIN(CapturedAt) AS FirstAt, MAX(CapturedAt) AS LastAt,
-           COUNT(DISTINCT CapturedAt) AS Rounds, COUNT(DISTINCT OptionCode) AS Options
-    FROM dbo.FbJcOddsHistory
-    WHERE MatchId IN @ids AND Odds > 1
-    GROUP BY MatchId, PlayType
+    SELECT h.MatchId, h.PlayType, MIN(h.CapturedAt) AS FirstAt, MAX(h.CapturedAt) AS LastAt,
+           COUNT(DISTINCT h.CapturedAt) AS Rounds, COUNT(DISTINCT h.OptionCode) AS Options
+    FROM dbo.FbJcOddsHistory h
+    LEFT JOIN dbo.FbMatch m ON m.MatchId = h.MatchId
+    WHERE h.MatchId IN @ids AND h.Odds > 1 AND (m.MatchTime IS NULL OR h.CapturedAt <= m.MatchTime)
+    GROUP BY h.MatchId, h.PlayType
    ),
    ft AS (SELECT MatchId, PlayType, OptionCode, OptionName, Odds FROM (
             SELECT *, ROW_NUMBER() OVER (PARTITION BY MatchId, PlayType ORDER BY Odds, OptionCode) rn
@@ -411,19 +413,21 @@ LEFT JOIN mv ON mv.MatchId = p.MatchId AND mv.PlayType = p.PlayType;";
 DELETE FROM dbo.FbScoreDiag WHERE MatchId IN @ids;
 
 ;WITH base AS (
-    SELECT MatchId, CapturedAt, OptionCode, Odds,
-           CASE WHEN CHARINDEX(':', OptionCode) > 0
-                THEN CAST(LEFT(OptionCode, CHARINDEX(':', OptionCode) - 1) AS int)
-                   - CAST(SUBSTRING(OptionCode, CHARINDEX(':', OptionCode) + 1, 3) AS int)
-                WHEN UNICODE(LEFT(OptionCode, 1)) = 32988 THEN 5
-                WHEN UNICODE(LEFT(OptionCode, 1)) = 36127 THEN -5
+    SELECT h.MatchId, h.CapturedAt, h.OptionCode, h.Odds,
+           CASE WHEN CHARINDEX(':', h.OptionCode) > 0
+                THEN CAST(LEFT(h.OptionCode, CHARINDEX(':', h.OptionCode) - 1) AS int)
+                   - CAST(SUBSTRING(h.OptionCode, CHARINDEX(':', h.OptionCode) + 1, 3) AS int)
+                WHEN UNICODE(LEFT(h.OptionCode, 1)) = 32988 THEN 5
+                WHEN UNICODE(LEFT(h.OptionCode, 1)) = 36127 THEN -5
                 ELSE 0 END AS gd,
-           CASE WHEN CHARINDEX(':', OptionCode) > 0
-                THEN CAST(LEFT(OptionCode, CHARINDEX(':', OptionCode) - 1) AS int)
-                   + CAST(SUBSTRING(OptionCode, CHARINDEX(':', OptionCode) + 1, 3) AS int)
+           CASE WHEN CHARINDEX(':', h.OptionCode) > 0
+                THEN CAST(LEFT(h.OptionCode, CHARINDEX(':', h.OptionCode) - 1) AS int)
+                   + CAST(SUBSTRING(h.OptionCode, CHARINDEX(':', h.OptionCode) + 1, 3) AS int)
                 ELSE 3 END AS tg
-    FROM dbo.FbJcOddsHistory
-    WHERE MatchId IN @ids AND PlayType = 'BF' AND Odds > 1
+    FROM dbo.FbJcOddsHistory h
+    LEFT JOIN dbo.FbMatch m ON m.MatchId = h.MatchId
+    WHERE h.MatchId IN @ids AND h.PlayType = 'BF' AND h.Odds > 1
+      AND (m.MatchTime IS NULL OR h.CapturedAt <= m.MatchTime)
 ),
 cnt AS (
     SELECT MatchId, CapturedAt, COUNT(*) AS n FROM base GROUP BY MatchId, CapturedAt
@@ -688,10 +692,12 @@ FROM ins;";
         return (await conn.QueryAsync<JcOddsHistoryPoint>(new CommandDefinition(
             @"SELECT MatchId, PlayType, OptionCode, OptionName, Odds
               FROM (
-                  SELECT MatchId, PlayType, OptionCode, OptionName, Odds,
-                         ROW_NUMBER() OVER (PARTITION BY MatchId, PlayType, OptionCode ORDER BY CapturedAt DESC) AS rn
-                  FROM dbo.FbJcOddsHistory
-                  WHERE MatchId IN @ids AND Odds > 1 AND CapturedAt <= @until
+                  SELECT h.MatchId, h.PlayType, h.OptionCode, h.OptionName, h.Odds,
+                         ROW_NUMBER() OVER (PARTITION BY h.MatchId, h.PlayType, h.OptionCode ORDER BY h.CapturedAt DESC) AS rn
+                  FROM dbo.FbJcOddsHistory h
+                  LEFT JOIN dbo.FbMatch m ON m.MatchId = h.MatchId
+                  WHERE h.MatchId IN @ids AND h.Odds > 1 AND h.CapturedAt <= @until
+                    AND (m.MatchTime IS NULL OR h.CapturedAt <= m.MatchTime)
               ) t WHERE rn = 1",
             new { ids, until }, cancellationToken: ct))).ToList();
     }
@@ -730,10 +736,12 @@ FROM ins;";
             // 于是 turn-guard 抛异常、「本轮无告警」变成静默失败，正是 2026-11-08 那类事故的形状。
             @"SELECT MatchId, OptionCode, Odds
               FROM (
-                  SELECT MatchId, OptionCode, Odds,
-                         ROW_NUMBER() OVER (PARTITION BY MatchId, OptionCode ORDER BY CapturedAt ASC) AS rn
-                  FROM dbo.FbJcOddsHistory WITH (READUNCOMMITTED)
-                  WHERE PlayType = @play AND MatchId IN @ids AND OptionCode IN ('3','1','0') AND Odds > 1
+                  SELECT h.MatchId, h.OptionCode, h.Odds,
+                         ROW_NUMBER() OVER (PARTITION BY h.MatchId, h.OptionCode ORDER BY h.CapturedAt ASC) AS rn
+                  FROM dbo.FbJcOddsHistory h WITH (READUNCOMMITTED)
+                  LEFT JOIN dbo.FbMatch m WITH (READUNCOMMITTED) ON m.MatchId = h.MatchId
+                  WHERE h.PlayType = @play AND h.MatchId IN @ids AND h.OptionCode IN ('3','1','0') AND h.Odds > 1
+                    AND (m.MatchTime IS NULL OR h.CapturedAt <= m.MatchTime)
               ) t
               WHERE rn = 1",
             new { ids, play = playType }, commandTimeout: OddsReadTimeoutSeconds, cancellationToken: ct));
@@ -765,10 +773,12 @@ FROM ins;";
             // READUNCOMMITTED / 超时的理由同 GetEarliestPlayAsync，见那里的注释。
             @"SELECT MatchId, OptionCode, Odds
               FROM (
-                  SELECT MatchId, OptionCode, Odds,
-                         ROW_NUMBER() OVER (PARTITION BY MatchId, OptionCode ORDER BY CapturedAt DESC) AS rn
-                  FROM dbo.FbJcOddsHistory WITH (READUNCOMMITTED)
-                  WHERE PlayType = @play AND MatchId IN @ids AND OptionCode IN ('3','1','0') AND Odds > 1
+                  SELECT h.MatchId, h.OptionCode, h.Odds,
+                         ROW_NUMBER() OVER (PARTITION BY h.MatchId, h.OptionCode ORDER BY h.CapturedAt DESC) AS rn
+                  FROM dbo.FbJcOddsHistory h WITH (READUNCOMMITTED)
+                  LEFT JOIN dbo.FbMatch m WITH (READUNCOMMITTED) ON m.MatchId = h.MatchId
+                  WHERE h.PlayType = @play AND h.MatchId IN @ids AND h.OptionCode IN ('3','1','0') AND h.Odds > 1
+                    AND (m.MatchTime IS NULL OR h.CapturedAt <= m.MatchTime)
               ) t
               WHERE rn = 1",
             new { ids, play = playType }, commandTimeout: OddsReadTimeoutSeconds, cancellationToken: ct));
