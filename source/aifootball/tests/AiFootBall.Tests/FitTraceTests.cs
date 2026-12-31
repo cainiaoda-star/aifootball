@@ -93,7 +93,7 @@ public class FitTraceTests
         var version = MilkPickEngine.PickVersion(model);
         var config = MilkPickEngine.FitConfigVersion();
         Assert.EndsWith(config, version, StringComparison.Ordinal);
-        Assert.Equal("w=70/70/50/80/30|bf=on|jq=0/1/2/3/4/5/6/7+", config);
+        Assert.Equal("w=70/70/80/80/80|bf=on|jq=0/1/2/3/4/5/6/7+", config);
     }
 
     [Fact]

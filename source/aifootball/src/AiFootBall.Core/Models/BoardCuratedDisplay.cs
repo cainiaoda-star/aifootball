@@ -9,6 +9,12 @@ public static class BoardCuratedDisplay
     public const decimal BdModelMarketPreferMaxPp = 5m;
 
     /// <summary>
+    /// 默认精选赔率硬上限（2026-12-31 生产全量去重：Odds >= 10 合计 71 中 1 / 命中率 1.4% / ROI ~0.14，
+    /// 模型在高赔段虚高约 3 倍；display=all 仍保留观察）。
+    /// </summary>
+    public const decimal MaxCuratedOdds = 10.0m;
+
+    /// <summary>
     /// 竞彩胜平负 / 让球胜平负进入精选的模型概率下限（%）。Skye 2026-12-23 已确认用于精选。
     /// </summary>
     public const decimal CuratedMinSpfNspfModelPct = 55m;
@@ -171,6 +177,9 @@ public static class BoardCuratedDisplay
             // （主力 1:0/0:1/0:2 合计 59 中 2 / ROI 0.263），移出默认精选（display=all 仍保留观察）。
             if (string.Equals(item.PlayType, JcPlayTypes.Bf, StringComparison.OrdinalIgnoreCase))
             { excluded.Add((i, "bf-excluded-curated", "bf-excluded-curated")); continue; }
+            // 2026-12-31 赔率上限止血：在玩法/反转档特定原因之后兜底拦截所有 >=10 倍高赔（生产去重 71 中 1）。
+            if (item.BoardOdds >= MaxCuratedOdds)
+            { excluded.Add((i, "high-odds", $"odds>={MaxCuratedOdds:0.##}")); continue; }
 
             // 2026-12-27 调整 P2-B：不把 HasBaselineTier 作为第一主键（避免无基线的 BF/NSPF 被低分 JQ/BQ 硬压饿死），
             // 仅在 CuratedRankScore 相同时优先实证基线注。
@@ -239,6 +248,10 @@ public static class BoardCuratedDisplay
             var gap = ModelMarketGapPp(pick.HandicapModelProb, pick.HandicapMarketProb);
             if (gap is decimal g && Math.Abs(g) >= BdModelMarketHardBlockPp)
             { excluded.Add(Exclude(pick, "model-market", "model-market")); continue; }
+            // 2026-12-31 生产全量实证：北单 steady 模型低于市场（gap < 0）共 92 注，仅 43.5% / RoiBoard 0.665~0.877，
+            // 从精选剔除（display=all 仍保留观察）。
+            if (gap is decimal gn && gn < 0m)
+            { excluded.Add(Exclude(pick, "model-market-negative", "model-market-negative")); continue; }
 
             var tier = BdModelMarketPreferTier(gap);
             var prob = pick.HandicapProbability ?? 0m;

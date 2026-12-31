@@ -205,14 +205,25 @@ public sealed class BoardCuratedDisplayTests
     }
 
     [Fact]
-    public void FilterBd_SortPrefersModelWithin5ppOverNegativeGap8pp()
+    public void FilterBd_ExcludesNegativeModelMarketGap()
     {
         var negGap8 = BdPick(0, "\u82f1\u8d85", model: 35, market: 43, prob: 75, no: "neg8");
         var gap3 = BdPick(0, "\u6cd5\u7532", model: 41, market: 38, prob: 60, no: "ok3");
         var result = BoardCuratedDisplay.FilterBdSteady(new[] { negGap8, gap3 });
-        Assert.Equal(2, result.Shown.Count);
+        Assert.Single(result.Shown);
         Assert.Equal("ok3", result.Shown[0].MatchNo);
-        Assert.Equal("neg8", result.Shown[1].MatchNo);
+        Assert.Contains(result.Excluded, e => e.ReasonCode == "model-market-negative");
+    }
+
+    [Fact]
+    public void FilterMilk_BlocksHighOddsAtOrAbove10()
+    {
+        var high = new MilkCuratedInput(JcPlayTypes.Bq, "\u82f1\u8d85", false, 12.0m, null, null, 15m, true, false, true, 0.85m, 1.8m, MatchId: 1, OptionCode: "1-1");
+        var normal = new MilkCuratedInput(JcPlayTypes.Bq, "\u82f1\u8d85", false, 5.5m, null, null, 18m, true, false, true, 0.85m, 0.99m, MatchId: 2, OptionCode: "1-1");
+        var result = BoardCuratedDisplay.FilterMilk(new[] { high, normal });
+        Assert.Single(result.Shown);
+        Assert.Equal(5.5m, result.Shown[0].BoardOdds);
+        Assert.Contains(result.Excluded, e => e.ReasonCode == "high-odds");
     }
 
     [Fact]

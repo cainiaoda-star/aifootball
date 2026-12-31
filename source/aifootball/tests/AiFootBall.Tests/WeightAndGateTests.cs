@@ -42,17 +42,15 @@ public class WeightAndGateTests
     [Fact]
     public void FrozenWeights_ArePriorNotRoiFitted()
     {
+        // 2026-12-31 依据同子集公平 Brier 实测更新（非 ROI 拟合）：
+        //   BF (N=95): 市场 0.06669 < 纯模型 0.06697，w=0.3→0.8 将 Brier 降至 0.06668；
+        //   BQ (N=69): 市场 0.06125 < 纯模型 0.06359，w=0.5→0.8 将 Brier 降至 0.06155。
         Assert.Equal(0.7m, MilkPickEngine.MarketWeightSpf);    // 3 档、去水最稳
         Assert.Equal(0.7m, MilkPickEngine.MarketWeightNspf);   // 同胜平负
-        Assert.Equal(0.5m, MilkPickEngine.MarketWeightBq);     // 9 档、中等
-        Assert.Equal(0.3m, MilkPickEngine.MarketWeightBf);     // 31 档、长尾去水最不可靠
-        Assert.Equal(0.8m, MilkPickEngine.MarketWeightJq);     // 特例：模型无信息，市场主导
+        Assert.Equal(0.8m, MilkPickEngine.MarketWeightBq);     // 2026-12-31 Brier 实测由市场主导
+        Assert.Equal(0.8m, MilkPickEngine.MarketWeightBf);     // 2026-12-31 Brier 实测由市场主导
+        Assert.Equal(0.8m, MilkPickEngine.MarketWeightJq);     // 特例：市场主导（后续样本充足再复核）
         Assert.Equal(0.5m, MilkPickEngine.MarketWeightDefault);
-        // 结构：市场越有效 ⇒ 越高。比分必须低于半全场，半全场必须低于胜平负。
-        Assert.True(MilkPickEngine.MarketWeightBf < MilkPickEngine.MarketWeightBq);
-        Assert.True(MilkPickEngine.MarketWeightBq < MilkPickEngine.MarketWeightSpf);
-        // 总进球高于半全场是「模型没信息」导致的，不是「8 档比 9 档去水更准」。
-        Assert.True(MilkPickEngine.MarketWeightJq > MilkPickEngine.MarketWeightBq);
     }
 
     /// <summary>

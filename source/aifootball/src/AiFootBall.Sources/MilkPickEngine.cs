@@ -209,8 +209,8 @@ public static class MilkPickEngine
     /// <summary>让球胜平负：3 档、去水同样稳，跟胜平负取同一个值。</summary>
     public const decimal MarketWeightNspf = 0.7m;
 
-    /// <summary>半全场：9 档、返奖率 0.797，去水中等可靠，取中间值。</summary>
-    public const decimal MarketWeightBq = 0.5m;
+    /// <summary>半全场：9 档、返奖率 0.797。2026-12-31 同子集 Brier 实测纯模型 0.06359 劣于市场 0.06125，提高市场权重至 0.8（0.06215→0.06155）。</summary>
+    public const decimal MarketWeightBq = 0.8m;
 
     /// <summary>
     /// 总进球：8 档，但**模型在这一玩法没有超出历史频率的信息**（校准 +1.04%，方向反），
@@ -218,8 +218,8 @@ public static class MilkPickEngine
     /// </summary>
     public const decimal MarketWeightJq = 0.8m;
 
-    /// <summary>比分：31 档、返奖率 0.710，长尾去水系统性高估，w 最低，把权重还给模型。</summary>
-    public const decimal MarketWeightBf = 0.3m;
+    /// <summary>比分：31 档、返奖率 0.710。2026-12-31 同子集 Brier 实测市场 0.06669 优于纯模型 0.06697，提高市场权重至 0.8（0.06680→0.06668）。</summary>
+    public const decimal MarketWeightBf = 0.8m;
 
     /// <summary>未知玩法的兜底权重。取中等值，不要取最激进的。</summary>
     public const decimal MarketWeightDefault = 0.5m;

@@ -511,7 +511,7 @@ public class AuditSnapshotTests
 
         Assert.StartsWith("dc-none|", v);
         // 五个玩法的权重按 SPF/NSPF/BQ/JQ/BF 排列，写成百分数整数，避开 culture 小数点。
-        Assert.Contains("w=70/70/50/80/30", v);
+        Assert.Contains("w=70/70/80/80/80", v);
         Assert.Contains(MilkPickEngine.EnableScorePicks ? "bf=on" : "bf=off", v);
         // 构建标识必须存在（取不到时是 unknown，也不能是空串）。
         Assert.DoesNotContain("||", v);
