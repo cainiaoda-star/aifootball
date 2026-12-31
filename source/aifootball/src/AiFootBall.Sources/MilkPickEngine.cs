@@ -760,7 +760,7 @@ public static class MilkPickEngine
                                           && string.Equals(p.PlayType, playType, StringComparison.Ordinal)
                                           && JcPlayDomain.Contains(playType, p.OptionCode))
                               .GroupBy(p => p.OptionCode, StringComparer.Ordinal)
-                              .Select(g => g.First())
+                              .Select(g => g.OrderByDescending(p => p.CapturedAt).First())
                               .Sum(p => 1m / p.Odds) / overRound;
         if (sumMarket <= 0m) return 1m;
         var w = MarketWeightFor(playType);

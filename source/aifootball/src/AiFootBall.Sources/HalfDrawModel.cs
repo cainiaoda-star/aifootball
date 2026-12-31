@@ -169,10 +169,11 @@ public static class HalfDrawModel
             }
             else
             {
-                // 使用总进球赔率时只有 7+ 汇总桶：按泊松条件比例拆分 P(8 | >=7)
-                double pGe7 = 0;
+                // 使用总进球赔率时只有 7+ 汇总桶：按精确补集 1 - Σ_{g=0..6} P(g) 拆分 P(8 | >=7)
                 var pl = Poisson(lt);
-                for (int g = 7; g < pl.Length; g++) pGe7 += pl[g];
+                double pLe6 = 0;
+                for (int g = 0; g <= 6 && g < pl.Length; g++) pLe6 += pl[g];
+                double pGe7 = Math.Max(0.0, 1.0 - pLe6);
                 double p8 = lt > 0 ? Math.Exp(-lt) * Math.Pow(lt, 8) / 40320.0 : 0;
                 pt = pGe7 > 1e-12 ? tot[7] * Math.Clamp(p8 / pGe7, 0.0, 1.0) : tot[7] * 0.25;
             }

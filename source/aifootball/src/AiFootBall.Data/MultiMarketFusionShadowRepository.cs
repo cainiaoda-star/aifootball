@@ -53,62 +53,72 @@ public sealed class MultiMarketFusionShadowRepository
         var n = Math.Clamp(days, 1, 180);
         await using var conn = await _factory.OpenAsync(ct);
         var rows = (await conn.QueryAsync<FusionRow>(new CommandDefinition(
-            @"WITH EU AS (
-                  SELECT MatchId,
-                    AVG(CASE WHEN IsOpening=1 AND HomeWin>1 AND Draw>1 AND AwayWin>1 THEN (1.0/HomeWin)/((1.0/HomeWin)+(1.0/Draw)+(1.0/AwayWin)) END) AS EuOPh,
-                    AVG(CASE WHEN IsOpening=1 AND HomeWin>1 AND Draw>1 AND AwayWin>1 THEN (1.0/Draw)/((1.0/HomeWin)+(1.0/Draw)+(1.0/AwayWin)) END) AS EuOPd,
-                    AVG(CASE WHEN IsOpening=1 AND HomeWin>1 AND Draw>1 AND AwayWin>1 THEN (1.0/AwayWin)/((1.0/HomeWin)+(1.0/Draw)+(1.0/AwayWin)) END) AS EuOPa,
-                    AVG(CASE WHEN IsOpening=0 AND HomeWin>1 AND Draw>1 AND AwayWin>1 THEN (1.0/HomeWin)/((1.0/HomeWin)+(1.0/Draw)+(1.0/AwayWin)) END) AS EuCPh,
-                    AVG(CASE WHEN IsOpening=0 AND HomeWin>1 AND Draw>1 AND AwayWin>1 THEN (1.0/Draw)/((1.0/HomeWin)+(1.0/Draw)+(1.0/AwayWin)) END) AS EuCPd,
-                    AVG(CASE WHEN IsOpening=0 AND HomeWin>1 AND Draw>1 AND AwayWin>1 THEN (1.0/AwayWin)/((1.0/HomeWin)+(1.0/Draw)+(1.0/AwayWin)) END) AS EuCPa,
-                    STDEV(CASE WHEN IsOpening=0 AND HomeWin>1 AND Draw>1 AND AwayWin>1 THEN (1.0/HomeWin)/((1.0/HomeWin)+(1.0/Draw)+(1.0/AwayWin)) END) AS EuStdPh,
-                    STDEV(CASE WHEN IsOpening=0 AND HomeWin>1 AND Draw>1 AND AwayWin>1 THEN (1.0/AwayWin)/((1.0/HomeWin)+(1.0/Draw)+(1.0/AwayWin)) END) AS EuStdPa,
-                    AVG(CASE WHEN IsOpening=0 THEN CAST(ReturnRate AS float) END) AS EuRet,
-                    AVG(CASE WHEN IsOpening=0 THEN CAST(KellyWin AS float) END) AS EuKh,
-                    AVG(CASE WHEN IsOpening=0 THEN CAST(KellyDraw AS float) END) AS EuKd,
-                    AVG(CASE WHEN IsOpening=0 THEN CAST(KellyLoss AS float) END) AS EuKa,
-                    COUNT(DISTINCT CASE WHEN IsOpening=0 THEN CompanyId END) AS EuN
-                  FROM dbo.FbOdds WHERE OddsType='EU' GROUP BY MatchId
+            @"WITH FM AS (
+                  SELECT MatchId, MatchTime, CAST(HomeScore AS int) AS HomeScore, CAST(AwayScore AS int) AS AwayScore
+                  FROM dbo.FbMatch
+                  WHERE HomeScore IS NOT NULL AND AwayScore IS NOT NULL
+                    AND MatchTime >= '2026-11-14'
+                    AND MatchTime >= DATEADD(day, -@n, CAST(SYSDATETIME() AS DATE))
+              ),
+              EU AS (
+                  SELECT o.MatchId,
+                    AVG(CASE WHEN o.IsOpening=1 AND o.HomeWin>1 AND o.Draw>1 AND o.AwayWin>1 THEN (1.0/o.HomeWin)/((1.0/o.HomeWin)+(1.0/o.Draw)+(1.0/o.AwayWin)) END) AS EuOPh,
+                    AVG(CASE WHEN o.IsOpening=1 AND o.HomeWin>1 AND o.Draw>1 AND o.AwayWin>1 THEN (1.0/o.Draw)/((1.0/o.HomeWin)+(1.0/o.Draw)+(1.0/o.AwayWin)) END) AS EuOPd,
+                    AVG(CASE WHEN o.IsOpening=1 AND o.HomeWin>1 AND o.Draw>1 AND o.AwayWin>1 THEN (1.0/o.AwayWin)/((1.0/o.HomeWin)+(1.0/o.Draw)+(1.0/o.AwayWin)) END) AS EuOPa,
+                    AVG(CASE WHEN o.IsOpening=0 AND o.HomeWin>1 AND o.Draw>1 AND o.AwayWin>1 THEN (1.0/o.HomeWin)/((1.0/o.HomeWin)+(1.0/o.Draw)+(1.0/o.AwayWin)) END) AS EuCPh,
+                    AVG(CASE WHEN o.IsOpening=0 AND o.HomeWin>1 AND o.Draw>1 AND o.AwayWin>1 THEN (1.0/o.Draw)/((1.0/o.HomeWin)+(1.0/o.Draw)+(1.0/o.AwayWin)) END) AS EuCPd,
+                    AVG(CASE WHEN o.IsOpening=0 AND o.HomeWin>1 AND o.Draw>1 AND o.AwayWin>1 THEN (1.0/o.AwayWin)/((1.0/o.HomeWin)+(1.0/o.Draw)+(1.0/o.AwayWin)) END) AS EuCPa,
+                    STDEV(CASE WHEN o.IsOpening=0 AND o.HomeWin>1 AND o.Draw>1 AND o.AwayWin>1 THEN (1.0/o.HomeWin)/((1.0/o.HomeWin)+(1.0/o.Draw)+(1.0/o.AwayWin)) END) AS EuStdPh,
+                    STDEV(CASE WHEN o.IsOpening=0 AND o.HomeWin>1 AND o.Draw>1 AND o.AwayWin>1 THEN (1.0/o.AwayWin)/((1.0/o.HomeWin)+(1.0/o.Draw)+(1.0/o.AwayWin)) END) AS EuStdPa,
+                    AVG(CASE WHEN o.IsOpening=0 THEN CAST(o.ReturnRate AS float) END) AS EuRet,
+                    AVG(CASE WHEN o.IsOpening=0 THEN CAST(o.KellyWin AS float) END) AS EuKh,
+                    AVG(CASE WHEN o.IsOpening=0 THEN CAST(o.KellyDraw AS float) END) AS EuKd,
+                    AVG(CASE WHEN o.IsOpening=0 THEN CAST(o.KellyLoss AS float) END) AS EuKa,
+                    COUNT(DISTINCT CASE WHEN o.IsOpening=0 THEN o.CompanyId END) AS EuN
+                  FROM dbo.FbOdds o JOIN FM ON FM.MatchId = o.MatchId
+                  WHERE o.OddsType='EU' AND (o.IsOpening=1 OR o.CapturedAt <= FM.MatchTime)
+                  GROUP BY o.MatchId
               ),
               AH AS (
-                  SELECT MatchId,
-                    AVG(CASE WHEN IsOpening=1 THEN CAST(Handicap AS float) END) AS AhOLine,
-                    AVG(CASE WHEN IsOpening=1 THEN CAST(HomeWater AS float) END) AS AhOHw,
-                    AVG(CASE WHEN IsOpening=1 THEN CAST(AwayWater AS float) END) AS AhOAw,
-                    AVG(CASE WHEN IsOpening=0 THEN CAST(Handicap AS float) END) AS AhCLine,
-                    AVG(CASE WHEN IsOpening=0 THEN CAST(HomeWater AS float) END) AS AhCHw,
-                    AVG(CASE WHEN IsOpening=0 THEN CAST(AwayWater AS float) END) AS AhCAw,
-                    STDEV(CASE WHEN IsOpening=0 THEN CAST(Handicap AS float) END) AS AhStdLine,
-                    STDEV(CASE WHEN IsOpening=0 THEN CAST(HomeWater AS float) END) AS AhStdHw,
-                    COUNT(DISTINCT CASE WHEN IsOpening=0 THEN CompanyId END) AS AhN
-                  FROM dbo.FbOdds WHERE OddsType='AH' GROUP BY MatchId
+                  SELECT o.MatchId,
+                    AVG(CASE WHEN o.IsOpening=1 THEN CAST(o.Handicap AS float) END) AS AhOLine,
+                    AVG(CASE WHEN o.IsOpening=1 THEN CAST(o.HomeWater AS float) END) AS AhOHw,
+                    AVG(CASE WHEN o.IsOpening=1 THEN CAST(o.AwayWater AS float) END) AS AhOAw,
+                    AVG(CASE WHEN o.IsOpening=0 THEN CAST(o.Handicap AS float) END) AS AhCLine,
+                    AVG(CASE WHEN o.IsOpening=0 THEN CAST(o.HomeWater AS float) END) AS AhCHw,
+                    AVG(CASE WHEN o.IsOpening=0 THEN CAST(o.AwayWater AS float) END) AS AhCAw,
+                    STDEV(CASE WHEN o.IsOpening=0 THEN CAST(o.Handicap AS float) END) AS AhStdLine,
+                    STDEV(CASE WHEN o.IsOpening=0 THEN CAST(o.HomeWater AS float) END) AS AhStdHw,
+                    COUNT(DISTINCT CASE WHEN o.IsOpening=0 THEN o.CompanyId END) AS AhN
+                  FROM dbo.FbOdds o JOIN FM ON FM.MatchId = o.MatchId
+                  WHERE o.OddsType='AH' AND (o.IsOpening=1 OR o.CapturedAt <= FM.MatchTime)
+                  GROUP BY o.MatchId
               ),
               OU AS (
-                  SELECT MatchId,
-                    AVG(CASE WHEN IsOpening=1 THEN CAST(TotalLine AS float) END) AS OuOLine,
-                    AVG(CASE WHEN IsOpening=1 THEN CAST(OverWater AS float) END) AS OuOOw,
-                    AVG(CASE WHEN IsOpening=1 THEN CAST(UnderWater AS float) END) AS OuOUw,
-                    AVG(CASE WHEN IsOpening=0 THEN CAST(TotalLine AS float) END) AS OuCLine,
-                    AVG(CASE WHEN IsOpening=0 THEN CAST(OverWater AS float) END) AS OuCOw,
-                    AVG(CASE WHEN IsOpening=0 THEN CAST(UnderWater AS float) END) AS OuCUw,
-                    STDEV(CASE WHEN IsOpening=0 THEN CAST(TotalLine AS float) END) AS OuStdLine,
-                    STDEV(CASE WHEN IsOpening=0 THEN CAST(OverWater AS float) END) AS OuStdOw,
-                    COUNT(DISTINCT CASE WHEN IsOpening=0 THEN CompanyId END) AS OuN
-                  FROM dbo.FbOdds WHERE OddsType='OU' GROUP BY MatchId
+                  SELECT o.MatchId,
+                    AVG(CASE WHEN o.IsOpening=1 THEN CAST(o.TotalLine AS float) END) AS OuOLine,
+                    AVG(CASE WHEN o.IsOpening=1 THEN CAST(o.OverWater AS float) END) AS OuOOw,
+                    AVG(CASE WHEN o.IsOpening=1 THEN CAST(o.UnderWater AS float) END) AS OuOUw,
+                    AVG(CASE WHEN o.IsOpening=0 THEN CAST(o.TotalLine AS float) END) AS OuCLine,
+                    AVG(CASE WHEN o.IsOpening=0 THEN CAST(o.OverWater AS float) END) AS OuCOw,
+                    AVG(CASE WHEN o.IsOpening=0 THEN CAST(o.UnderWater AS float) END) AS OuCUw,
+                    STDEV(CASE WHEN o.IsOpening=0 THEN CAST(o.TotalLine AS float) END) AS OuStdLine,
+                    STDEV(CASE WHEN o.IsOpening=0 THEN CAST(o.OverWater AS float) END) AS OuStdOw,
+                    COUNT(DISTINCT CASE WHEN o.IsOpening=0 THEN o.CompanyId END) AS OuN
+                  FROM dbo.FbOdds o JOIN FM ON FM.MatchId = o.MatchId
+                  WHERE o.OddsType='OU' AND (o.IsOpening=1 OR o.CapturedAt <= FM.MatchTime)
+                  GROUP BY o.MatchId
               )
-              SELECT fm.MatchId, fm.MatchTime, CAST(fm.HomeScore AS int) AS HomeScore, CAST(fm.AwayScore AS int) AS AwayScore,
+              SELECT fm.MatchId, fm.MatchTime, fm.HomeScore, fm.AwayScore,
                      EU.EuOPh, EU.EuOPd, EU.EuOPa, EU.EuCPh, EU.EuCPd, EU.EuCPa,
                      EU.EuStdPh, EU.EuStdPa, EU.EuRet, EU.EuKh, EU.EuKd, EU.EuKa,
                      AH.AhOLine, AH.AhOHw, AH.AhOAw, AH.AhCLine, AH.AhCHw, AH.AhCAw, AH.AhStdLine, AH.AhStdHw,
                      OU.OuOLine, OU.OuOOw, OU.OuOUw, OU.OuCLine, OU.OuCOw, OU.OuCUw, OU.OuStdLine, OU.OuStdOw
-              FROM dbo.FbMatch fm
+              FROM FM fm
               JOIN EU ON EU.MatchId = fm.MatchId
               JOIN AH ON AH.MatchId = fm.MatchId
               JOIN OU ON OU.MatchId = fm.MatchId
-              WHERE fm.HomeScore IS NOT NULL AND fm.AwayScore IS NOT NULL
-                AND fm.MatchTime >= '2026-11-14'
-                AND fm.MatchTime >= DATEADD(day, -@n, CAST(SYSDATETIME() AS DATE))
-                AND EU.EuOPh IS NOT NULL AND EU.EuCPh IS NOT NULL
+              WHERE EU.EuOPh IS NOT NULL AND EU.EuCPh IS NOT NULL
                 AND AH.AhOLine IS NOT NULL AND AH.AhCLine IS NOT NULL
                 AND OU.OuOLine IS NOT NULL AND OU.OuCLine IS NOT NULL
                 AND EU.EuN >= 5 AND AH.AhN >= 3 AND OU.OuN >= 3",

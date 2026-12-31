@@ -251,6 +251,7 @@ public sealed class BdSpfPickRepository
                      COUNT(CASE WHEN Hit IS NOT NULL THEN 1 END) AS Settled,
                      SUM(CASE WHEN Hit = 1 THEN 1 ELSE 0 END) AS Hits,
                      SUM(CASE WHEN Hit IS NULL THEN 1 ELSE 0 END) AS Pending,
+                     COUNT(CASE WHEN Hit IS NOT NULL AND Odds IS NOT NULL THEN 1 END) AS OddsCount,
                      CAST(AVG(CASE WHEN Hit IS NOT NULL THEN Odds END) AS DECIMAL(8,2)) AS AvgOdds,
                      CAST(SUM(CASE WHEN Hit = 1 THEN ISNULL(Odds, 0) ELSE 0 END) AS DECIMAL(10,2)) AS HitOddsSum,
                      SUM(CASE WHEN Hit = 1 AND FinalOdds IS NOT NULL THEN 1 ELSE 0 END) AS FinalHits,
@@ -304,10 +305,10 @@ public sealed class BdSpfPickRepository
         sum.RoiFinal = FinalPriceMath.Roi(sum.Settled, finalOddsSum);
         sum.RoiFinalNet65 = FinalPriceMath.BdNet65(sum.RoiFinal);
         sum.FinalCoverage = FinalPriceMath.HitCoverage(sum.Hits, sum.FinalHits);
-        var avgWeightRows = rows.Where(r => r.AvgOdds is not null && r.Settled > 0).ToList();
-        var avgWeightDenom = avgWeightRows.Sum(r => r.Settled);
+        var avgWeightRows = rows.Where(r => r.AvgOdds is not null && r.OddsCount > 0).ToList();
+        var avgWeightDenom = avgWeightRows.Sum(r => r.OddsCount);
         sum.AvgOdds = avgWeightDenom > 0
-            ? Math.Round(avgWeightRows.Sum(r => r.AvgOdds!.Value * r.Settled) / avgWeightDenom, 2)
+            ? Math.Round(avgWeightRows.Sum(r => r.AvgOdds!.Value * r.OddsCount) / avgWeightDenom, 2)
             : null;
         record.Total = sum;
         var rawItems = (await conn.QueryAsync<RecordItemRow>(new CommandDefinition(
@@ -396,6 +397,7 @@ public sealed class BdSpfPickRepository
         public int Settled { get; set; }
         public int Hits { get; set; }
         public int Pending { get; set; }
+        public int OddsCount { get; set; }
         public decimal? AvgOdds { get; set; }
         public decimal HitOddsSum { get; set; }
         /// <summary>命中注里拿得到开奖 SP 的注数（2026-11-10 加）。</summary>

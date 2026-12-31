@@ -197,8 +197,9 @@ public static class AlgorithmHealthReport
                     "保持当前规则与权重，勿因短期连红随意放宽门槛"));
             }
 
-            // 2026-12-31 修复：兼顾绝对高估 (+8pp) 与低概率玩法相对高估 (模型 >= 实际×1.25 且差值 >= 3pp)
-            var relOver = p.HitRatePct > 0m && p.AvgModelProbPct >= p.HitRatePct * 1.25m && p.OverconfidencePct >= 3.0m;
+            // 2026-12-31 修复：兼顾绝对高估 (+8pp)、低概率相对高估 (模型 >= 实际×1.25 且差值 >= 3pp) 及 0 命中虚高 (>= 3pp)
+            var relOver = (p.HitRatePct > 0m && p.AvgModelProbPct >= p.HitRatePct * 1.25m && p.OverconfidencePct >= 3.0m)
+                          || (p.HitRatePct == 0m && p.AvgModelProbPct >= 3.0m);
             if (p.AvgModelProbPct > 0m && (p.OverconfidencePct >= OverconfidenceAlertGapPct || relOver))
             {
                 findings.Add(new Finding(
