@@ -115,7 +115,9 @@ builder.Services.AddSingleton(sp => new RecommendationService(
     bdSpfOdds: sp.GetRequiredService<BdSpfOddsRepository>(),
     football: sp.GetRequiredService<FootballRepository>(),
     fitStore: sp.GetRequiredService<MilkModelFitStore>(),
-    retry: new MilkRetryRepository(sp.GetRequiredService<SqlConnectionFactory>())));
+    retry: new MilkRetryRepository(sp.GetRequiredService<SqlConnectionFactory>()),
+    bdSpfPicks: sp.GetRequiredService<BdSpfPickRepository>(),
+    fusionShadow: sp.GetRequiredService<MultiMarketFusionShadowRepository>()));
 builder.Services.AddSingleton<UserRepository>();
 builder.Services.AddSingleton<BettingRepository>();
 builder.Services.AddSingleton<AnalysisRepository>();

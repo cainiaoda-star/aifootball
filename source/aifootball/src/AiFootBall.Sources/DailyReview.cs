@@ -30,7 +30,9 @@ public static class DailyReview
 
     public static async Task<string> WriteAsync(
         RecommendationService svc, BettingRepository repo, DateTime day, CancellationToken ct = default,
-        MilkScanService? milk = null, TicketRepository? tickets = null, StandingRepository? standings = null)
+        MilkScanService? milk = null, TicketRepository? tickets = null, StandingRepository? standings = null,
+        MilkPickRepository? milkPicks = null, BdSpfPickRepository? bdSpfPicks = null,
+        MultiMarketFusionShadowRepository? fusionShadow = null)
     {
         var jcCards = await repo.GetCardsBySaleDayAsync(Boards.Jc, day, ct);
         // 北单全量受注几十场没必要每场都分析：只写「今日北单推荐」（FbBdSpfPick）出现过的场次。
@@ -119,8 +121,72 @@ public static class DailyReview
         }
         catch (Exception) { /* 台账表未建时不影响复盘 */ }
 
+        // 第一层算法体检（2026-12-31 加）：只读诊断与纠偏建议，绝不自动修改线上参数。
+        if (milkPicks is not null || bdSpfPicks is not null || fusionShadow is not null)
+        {
+            body += await OptionalAsync("算法体检与纠偏建议", ct,
+                () => BuildHealthInputAsync(milkPicks, bdSpfPicks, fusionShadow, ct),
+                input => AlgorithmHealthReport.ToMarkdown(AlgorithmHealthReport.Evaluate(input)));
+        }
+
         await File.WriteAllTextAsync(path, WithFieldNote(body, note), Encoding.UTF8, ct);
         return path;
+    }
+
+    static async Task<AlgorithmHealthReport.Input> BuildHealthInputAsync(
+        MilkPickRepository? milkPicks,
+        BdSpfPickRepository? bdSpfPicks,
+        MultiMarketFusionShadowRepository? fusionShadow,
+        CancellationToken ct)
+    {
+        const int shortDays = 30;
+        const int longDays = 90;
+        var input = new AlgorithmHealthReport.Input { ShortDays = shortDays, LongDays = longDays };
+
+        if (milkPicks is not null)
+        {
+            input.ShortPlays = ToPlaySnapshots(await milkPicks.GetReportAsync(shortDays, ct));
+            input.LongPlays = ToPlaySnapshots(await milkPicks.GetReportAsync(longDays, ct));
+        }
+
+        if (bdSpfPicks is not null)
+        {
+            input.ShortBd = ToBdSnapshots(await bdSpfPicks.GetRecordAsync(shortDays, ct));
+            input.LongBd = ToBdSnapshots(await bdSpfPicks.GetRecordAsync(longDays, ct));
+        }
+
+        if (fusionShadow is not null)
+        {
+            var s = await fusionShadow.GetShadowReportAsync(shortDays, ct);
+            input.ShortFusion = new AlgorithmHealthReport.FusionSnapshot(
+                s.ModelVersion, s.Days, s.Matches,
+                s.EuCloseLogLoss, s.FusionLogLoss, s.DeltaLogLoss,
+                s.EuCloseHitRatePct, s.FusionHitRatePct,
+                s.FlipMatches, s.FlipBaseHits, s.FlipFusionHits);
+        }
+
+        return input;
+    }
+
+    static List<AlgorithmHealthReport.PlaySnapshot> ToPlaySnapshots(MilkStatsReport r)
+    {
+        var list = new List<AlgorithmHealthReport.PlaySnapshot>();
+        foreach (var p in r.Plays)
+            list.Add(new(p.PlayType, p.Total, p.Hit, p.Roi, p.AvgOdds, p.AvgProbability));
+        if (r.Overall.Total > 0)
+            list.Add(new("ALL", r.Overall.Total, r.Overall.Hit, r.Overall.Roi, r.Overall.AvgOdds, r.Overall.AvgProbability));
+        return list;
+    }
+
+    static List<AlgorithmHealthReport.BdSnapshot> ToBdSnapshots(BdSpfRecord r)
+    {
+        var list = new List<AlgorithmHealthReport.BdSnapshot>();
+        foreach (var g in new[] { r.Steady, r.Reverse, r.Total })
+        {
+            if (g is null || g.Settled <= 0) continue;
+            list.Add(new(g.Kind, g.Settled, g.Hits, g.RoiBoard, g.RoiFinal, g.RoiFinalNet65, g.AvgOdds ?? 0m));
+        }
+        return list;
     }
 
     /// <summary>可选章节失败的统一写法：说清楚跳过了什么，不伪造数据。</summary>

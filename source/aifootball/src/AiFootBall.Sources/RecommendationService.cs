@@ -53,6 +53,8 @@ public sealed class RecommendationService
     private readonly RecommendSaveHooks? _hooks;
     private readonly MilkModelFitStore? _fitStore;
     private readonly IMilkRetryStore? _retry;
+    private readonly BdSpfPickRepository? _bdSpfPicks;
+    private readonly MultiMarketFusionShadowRepository? _fusionShadow;
     private static readonly AsyncLocal<bool> RetryExecution = new();
 
     public RecommendationService(BettingCardSource cardSource, BettingRepository repo, JcOddsRepository jcOdds,
@@ -61,7 +63,8 @@ public sealed class RecommendationService
         StandingRepository? standings = null, SyncLogRepository? sync = null,
         BdSpfOddsRepository? bdSpfOdds = null, FootballRepository? football = null,
         RecommendSaveHooks? hooks = null, MilkModelFitStore? fitStore = null,
-        IMilkRetryStore? retry = null)
+        IMilkRetryStore? retry = null, BdSpfPickRepository? bdSpfPicks = null,
+        MultiMarketFusionShadowRepository? fusionShadow = null)
     {
         _cardSource = cardSource;
         _repo = repo;
@@ -78,6 +81,8 @@ public sealed class RecommendationService
         _hooks = hooks;
         _fitStore = fitStore;
         _retry = retry;
+        _bdSpfPicks = bdSpfPicks;
+        _fusionShadow = fusionShadow;
     }
 
     /// <summary>构造点核对用：批次闸依赖 SyncLog；Api/Collector 都必须注入。</summary>
@@ -961,7 +966,7 @@ public sealed class RecommendationService
 
     /// <summary>写一天的复盘文档。竞彩全部场次，北单 A、B、C 级，没进精选的也写。</summary>
     public Task<string> WriteDailyReviewAsync(DateTime day, CancellationToken ct = default)
-        => DailyReview.WriteAsync(this, _repo, day, ct, _milk, _tickets, _standings);
+        => DailyReview.WriteAsync(this, _repo, day, ct, _milk, _tickets, _standings, _milkPicks, _bdSpfPicks, _fusionShadow);
 
     /// <summary>生成推荐并落库（复盘用）。2026-11-04 改向：胜负彩、北单推荐下线（采集保留），
     /// 只生成竞彩；竞彩胜平负/让球照算照存（校准、否决台账靠它们），对外发布只发大奶。
