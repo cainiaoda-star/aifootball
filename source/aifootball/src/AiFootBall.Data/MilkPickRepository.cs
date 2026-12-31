@@ -1522,19 +1522,22 @@ WHERE t.TradeDate=@d
         overallRow.Voided = voidedTotal.Total;
         overallRow.VoidedHit = voidedTotal.Hit;
 
-        // 2026-12-31 补齐口径透明：统计官方口径 (SuccessOnly) 之外被过滤的历史行与未发布轮次（只读展示，不影响主报表分子分母）。
+        // 2026-12-31 补齐口径透明并修复重叠双计：只统计「不在任何官方 success 轮次里」的历史行与未发布轮次。
         var extraRows = (await conn.QueryAsync<(int IsLegacy, int Total, int Hit)>(new CommandDefinition(
             @"WITH excl AS (
-                  SELECT p.MatchId, p.PlayType, p.OptionCode, p.Hit, p.Voided,
+                  SELECT p.PickDate, p.MatchId, p.PlayType, p.OptionCode, p.Hit, p.Voided,
                          CASE WHEN p.RunId IS NULL THEN 1 ELSE 0 END AS IsLegacy,
-                         ROW_NUMBER() OVER (PARTITION BY p.MatchId, p.PlayType, p.OptionCode ORDER BY p.PickId DESC) AS rn
+                         ROW_NUMBER() OVER (PARTITION BY p.PickDate, p.MatchId, p.PlayType, p.OptionCode ORDER BY p.PickId DESC) AS rn
                   FROM dbo.FbMilkPick p
                   WHERE p.PickDate >= @from
                     AND p.Hit IS NOT NULL
+                    AND NOT " + MilkOfficialReadSql.SuccessOnly + @"
                     AND NOT EXISTS (
-                        SELECT 1 FROM dbo.FbMilkRunDate rd
-                        JOIN dbo.FbMilkRun r ON r.RunId = rd.RunId
-                        WHERE rd.RunId = p.RunId AND rd.SalesDate = p.PickDate AND r.Status = 'success'
+                        SELECT 1 FROM dbo.FbMilkPick s
+                        JOIN dbo.FbMilkRunDate rd2 ON rd2.RunId = s.RunId AND rd2.SalesDate = s.PickDate
+                        JOIN dbo.FbMilkRun r2 ON r2.RunId = rd2.RunId AND r2.Status = 'success'
+                        WHERE s.PickDate = p.PickDate AND s.MatchId = p.MatchId
+                          AND s.PlayType = p.PlayType AND s.OptionCode = p.OptionCode
                     )
               )
               SELECT IsLegacy, COUNT(*) AS Total, SUM(CASE WHEN Hit = 1 THEN 1 ELSE 0 END) AS Hit

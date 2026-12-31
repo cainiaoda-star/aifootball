@@ -165,7 +165,7 @@ public sealed class SteadyPickRepository
                 }, tx, cancellationToken: ct));
         }
         await tx.CommitAsync(ct);
-        return settled;
+        return settled + cancelled;
     }
 
     /// <summary>
@@ -235,7 +235,7 @@ public sealed class SteadyPickRepository
         var stats = await conn.QuerySingleAsync<SteadyStats>(new CommandDefinition(
             @"SELECT COUNT(CASE WHEN Hit IS NOT NULL THEN 1 END) AS Settled,
                      ISNULL(SUM(CASE WHEN Hit = 1 THEN 1 ELSE 0 END), 0) AS Hits,
-                     ISNULL(SUM(CASE WHEN Hit IS NULL THEN 1 ELSE 0 END), 0) AS Pending,
+                     ISNULL(SUM(CASE WHEN Hit IS NULL AND SettledAt IS NULL THEN 1 ELSE 0 END), 0) AS Pending,
                      CAST(ISNULL(AVG(CASE WHEN Hit IS NOT NULL THEN Odds END), 0) AS DECIMAL(8,2)) AS AvgOdds,
                      CAST(ISNULL(SUM(CASE WHEN Hit = 1 THEN 1 ELSE 0 END) * 100.0
                           / NULLIF(COUNT(CASE WHEN Hit IS NOT NULL THEN 1 END), 0), 0) AS DECIMAL(6,1)) AS HitPct,

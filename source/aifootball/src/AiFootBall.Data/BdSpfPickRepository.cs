@@ -233,7 +233,7 @@ public sealed class BdSpfPickRepository
                 }, tx, cancellationToken: ct));
         }
         await tx.CommitAsync(ct);
-        return settled;
+        return settled + cancelled;
     }
 
     /// <summary>
@@ -263,7 +263,7 @@ public sealed class BdSpfPickRepository
               SELECT Kind,
                      COUNT(CASE WHEN Hit IS NOT NULL THEN 1 END) AS Settled,
                      SUM(CASE WHEN Hit = 1 THEN 1 ELSE 0 END) AS Hits,
-                     SUM(CASE WHEN Hit IS NULL THEN 1 ELSE 0 END) AS Pending,
+                     SUM(CASE WHEN Hit IS NULL AND SettledAt IS NULL THEN 1 ELSE 0 END) AS Pending,
                      COUNT(CASE WHEN Hit IS NOT NULL AND Odds IS NOT NULL THEN 1 END) AS OddsCount,
                      CAST(AVG(CASE WHEN Hit IS NOT NULL THEN Odds END) AS DECIMAL(8,2)) AS AvgOdds,
                      CAST(SUM(CASE WHEN Hit = 1 THEN ISNULL(Odds, 0) ELSE 0 END) AS DECIMAL(10,2)) AS HitOddsSum,
