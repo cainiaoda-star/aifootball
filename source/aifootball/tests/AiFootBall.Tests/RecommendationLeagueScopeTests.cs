@@ -62,7 +62,6 @@ public sealed class RecommendationLeagueScopeTests
     [InlineData("苏冠")]
     [InlineData("日职")]
     [InlineData("韩职")]
-    [InlineData("澳超")]
     [InlineData("英甲")]
     [InlineData("葡甲")]
     [InlineData("瑞士甲")]

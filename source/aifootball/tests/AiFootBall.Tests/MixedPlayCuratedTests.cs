@@ -64,7 +64,7 @@ public sealed class MixedPlayCuratedTests
         var many = Enumerable.Range(1, 6)
             .Select(i => In(JcPlayTypes.Jq, prob: 10m + i, baselineEv: 0.8m + i * 0.01m, matchId: i))
             .ToList();
-        many.Add(In(JcPlayTypes.Jq, league: "\u6fb3\u8d85", prob: 99m, baselineEv: 2m, matchId: 90));
+        many.Add(In(JcPlayTypes.Jq, league: "\u65e5\u804c", prob: 99m, baselineEv: 2m, matchId: 90));
         many.Add(In(JcPlayTypes.Jq, oc: true, prob: 98m, baselineEv: 2m, matchId: 91));
         var drift = In(JcPlayTypes.Jq, prob: 97m, baselineEv: 2m, matchId: 92) with { FirstSnapshotOdds = 4m, LatestSnapshotOdds = 5m };
         many.Add(drift);

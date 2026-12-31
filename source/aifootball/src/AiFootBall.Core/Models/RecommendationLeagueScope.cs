@@ -9,7 +9,9 @@ public static class RecommendationLeagueScope
     public static readonly HashSet<string> AllowedLeagueNames = new(StringComparer.Ordinal)
     {
         "英超", "英冠", "德甲", "德乙", "法甲", "法乙", "意甲", "意乙", "西甲", "西乙",
-        "荷甲", "荷乙", "瑞典超", "巴甲", "挪超", "葡超", "比甲", "苏超", "丹超", "瑞士超", "奥甲"
+        "荷甲", "荷乙", "瑞典超", "巴甲", "挪超", "葡超", "比甲", "苏超", "丹超", "瑞士超", "奥甲",
+        // 2026-12-31 用户要求解禁澳超（仅推荐范围；NoParlayLeagues 串关/稳胆黑名单未动）。
+        "澳超"
     };
 
     public static readonly IReadOnlyDictionary<string, string> LeagueAliases = new Dictionary<string, string>(StringComparer.Ordinal)

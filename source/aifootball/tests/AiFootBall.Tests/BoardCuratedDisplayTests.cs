@@ -127,7 +127,6 @@ public sealed class BoardCuratedDisplayTests
     [Theory]
     [InlineData("\u65e5\u804c\u8054")]
     [InlineData("\u97e9K\u8054\u8d5b")]
-    [InlineData("\u6fb3\u8d85")]
     [InlineData("\u5e0c\u814a\u8d85")]
     [InlineData("\u5e0c\u814a\u676f")]
     public void FilterMilk_BlocksOutOfScopeLeagues(string league)
