@@ -86,3 +86,18 @@
   2. 新增未跟踪文件 source/aifootball/tools/HitProbe/Program.cs 内硬编码了生产 SQL `sa` 密码（`Password=<REDACTED>`，与 tools/db-credential.ps1、appsettings.json 同一密码）。按"严禁推送敏感文件"已排除 HitProbe 两个文件（csproj+Program.cs），本次未提交。该密码其实早已存在于历史（206fb54/4d50e17/e2f3c2b 家机 setup 提交），但新文件不应再扩散。
   3. 切回 main 后暴露一批未跟踪部署/测试产物目录（release-backups/、release-candidates/ 含 10MB zip、source/aifootball/TestResults/*.trx、_split_program_endpoints.mjs/.py 等），均未提交。这些类似 deploy-package/db-backup 应进 .gitignore。
 - 仅推 origin（gitee）；github/main 未触碰（仍 280ba09）。
+
+## 2026-12-31 09:49
+- 结果：**中止，未提交未推送**（敏感文件风险阻断）。
+- 环境：HEAD 不在 main，而在 `fix/algo-recommend-audit-20261226` 分支（领先 main 78 提交）。main 与 origin/main 一致（5a02f5d），main 本身无待推内容。
+- 阻断原因：工作区出现大量未跟踪目录，其中 `deploy-backups/`（47505 文件）内含 appsettings.json（含 SQL 密码）+ 大量 *.log；另有 release-backups/(9527)、release-candidates/(6589)、4 个 `_wt-*-readonly/`（约 12000 文件）、source/aifootball/_probe/ 部分文件、TestResults/*.trx、publish/、NspfProbe/ 等。这些目录均不在根 .gitignore 排除列表内（deploy-backups/release-backups/release-candidates 类似已有的 deploy-package/db-backup 属生产产物），一旦 `git add -A` 会把密码与日志推上码云。
+- 结论：符合「若 git status 出现敏感路径先停下报告不提交」。根 .gitignore 未覆盖 deploy-backups/release-backups/release-candidates/_wt-*-readonly/，建议补进 .gitignore（下次手工确认后处理）。仅推 origin（gitee）原则不变；未触碰 github。
+
+## 2026-12-31 12:00
+- 结果：**中止，未提交未推送**（敏感文件 + 分支异常 + 大量未跟踪产物，与 09:49 阻断同源，无改善）。
+- 环境：HEAD 仍不在 main，而在 `fix/algo-recommend-audit-20261226`（领先 main 78 提交）；main 与 origin/main 一致（5a02f5d，0/0 无待推内容）。
+- 阻断原因（三重）：
+  1. HEAD 在错误分支，`git add -A`+commit 会误落到 fix 分支而非 main。
+  2. 敏感风险：`source/aifootball/_probe/`（根 .gitignore `_probe/` 可挡）、`source/aifootball/tools/NspfProbe/`（**不在排除列表**，探测脚本，历史上 HitProbe/Program.cs 曾硬编码 sa 密码）；deploy-backups 内含大量被 `**/appsettings.json` 忽略的密码文件。
+  3. 未跟踪产物目录（不在 .gitignore 排除内，`git add -A` 会全卷入）：deploy-backups/ 47505、release-backups/ 9527、release-candidates/ 6589、_wt-*-readonly/ 11906、source/aifootball/publish/ 680、NspfProbe 编译产物、多个 TestResults/*.trx、_split_program_endpoints.* 等零散脚本。
+- 结论：符合「若 git status 出现敏感路径先停下报告不提交」。根 .gitignore 未覆盖 deploy-backups/release-backups/release-candidates/_wt-*-readonly/NspfProbe/publish，建议补进 .gitignore（下次手工确认后处理）。仅推 origin（gitee）原则不变；未触碰 github。

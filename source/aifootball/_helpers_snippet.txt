@@ -1,0 +1,230 @@
+﻿static object ToHotItem(MatchRecommendation r)
+{
+    var side = r.HotSide == '0' ? "客胜" : "主胜";
+    return new
+    {
+        r.MatchNo, r.MatchId, r.Board, r.LeagueName, r.HomeTeam, r.AwayTeam, r.MatchTime, r.Handicap,
+        result = r.HotSide?.ToString(),
+        resultText = side,
+        hotWatch = true,
+        hotRatio = r.HotRatio,
+        signalDesc = r.HotNote,
+        isFeatured = false
+    };
+}
+
+// 大奶推荐行投影（页面榜）
+static object ToMilkItem(MilkPick p) => new
+{
+    p.MatchNo, p.MatchId, p.LeagueName, p.HomeTeam, p.AwayTeam, p.MatchTime,
+    playType = p.PlayType,
+    playName = p.PlayName,
+    optionCode = p.OptionCode,
+    option = MilkPickMath.ShortName(p.PlayType, p.OptionCode),
+    display = p.OptionName,
+    odds = p.Odds,
+    modelProbability = p.ModelProbability,
+    ev = MilkBoardProjection.PageEv(p),
+    modelEv = MilkBoardProjection.PageModelEv(p),
+    baselineEv = MilkBoardProjection.PageBaselineEv(p),
+    calibratedEv = MilkBoardProjection.PageCalibratedEv(p),
+    evNote = MilkBoardProjection.EvNote,
+    // 逆市场标记（2026-11-05 加）：前端据此打红标。市场方向过半的注已经在引擎里撤掉了，
+    // 能带着这个标记出来的都是弱背离（市场方向 <45%），留给人自己判断。
+    divergedFromMarket = p.DivergedFromMarket,
+    marketDirection = p.MarketDirection?.ToString(),
+    marketDirectionName = p.MarketDirectionName,
+    marketDirectionPct = p.MarketDirectionPct,
+    // 纯模型标记（2026-11-05 加）：该玩法快照档数不全，概率没掺盘口，EV 会偏高。
+    marketPriced = p.MarketPriced,
+    // 高赔反转单列（2026-11-07 加，2026-11-08 收窄区间）：这一注不在主榜 3 个半全场名额里竞争，
+    // 是「赔率 30~<40 倍 + 过动态门槛 + 联赛基线准入」的独立名额。
+    // 前端必须单独分区并写明「长期负期望」——它的 EV 天花板仍是返奖率 0.797，不能混进主榜装作能赚。
+    counterHigh = p.CounterHigh,
+    // 基线口径（2026-11-07 夜加）：单列注的可信度来自「这个联赛这个档实测会不会出」，
+    // 不是「模型敢不敢给」。前端对单列注展示 baselineEv，不展示 modelProbability 口径的 ev
+    // ——模型在 30 倍档系统性低估 30%，展示模型 EV 会把这注说成 0.658 的垃圾，
+    // 而按英冠/英超 3248 场实测是 0.777~0.82，两者对用户的含义完全不同。
+    baselineProbability = p.BaselineProbability,
+    // 模型低可信（2026-11-07 夜加）：模型概率 < 联赛基线 × 0.70。前端必须把
+    // 「模型说 X% / 联赛基线 Y%」两个数字并排展示，并标明这注是「模型低估、按联赛基线看」，
+    // 不能让模型单方面的低概率把一注有 3000+ 场历史依据的票说成不值。
+    // 只标不撤：即使模型很不认同，注照样发，用户自己判断。
+    modelLowConfidence = p.ModelLowConfidence,
+    // 模型高估（2026-11-08 加）：名义 EV > 本玩法返奖率×1.05。
+    // 前端必须把 EV 换成「模型高估·天花板 X」口径，不能让 1.138 这种数字裸奔——
+    // 市场把所有注的期望压在返奖率上，任何标到天花板以上的 EV 都只是模型概率给高了。
+    modelOverconfident = p.ModelOverconfident,
+    // 本玩法的 EV 名义天花板（半全场/总进球 0.837、比分 0.745、胜平负 0.922），
+    // 前端拿它做展示和判断，不要在页面里硬编码一份，两处迟早对不上。
+    evCap = MilkPickEngine.EvCapFor(p.PlayType),
+    // 竞彩/必发定价背离（2026-11-08 加）：竞彩单边砸价/抬价、必发不认。
+    // 客胜侧「虚热」的注已经在引擎里撤掉了，能带着标签出来的是：主胜虚热（回测无偏离）、
+    // 某侧被低估（回测正偏离）。两种都只展示，让页面写清「这是市场结构异常，不是推荐理由」。
+    divergenceTag = p.DivergenceTag,
+    divergenceNote = p.DivergenceNote,
+    // 胜平/负平用了 HalfDrawModel 的概率（2026-11-08）：前端据此标「方向模型」，
+    // 让用户知道这一注的概率不是联合分布算的，而是总进球报价反推 + 实测方向率。
+    halfDrawRefined = p.HalfDrawRefined,
+    // 热门方体能/状态标注（2026-11-08）：只标注、不改概率。回测方向是反的，见 TeamForm。
+    fatigueTag = p.FatigueTag,
+    // 模型 vs 市场（2026-11-08 加）：模型纯值 ÷ 市场去水隐含，< 0.70 = 模型认为市场高估 30% 以上。
+    //
+    // 为什么要单独给一个字段：页面上写的 modelProbability 是 Blend 之后的混合值（含 30% 市场），
+    // 它天然和市场对得上，看不出背离。这个比值把市场那 30% 剔掉，还原模型的原判。
+    // 前端必须打红标并把两个数字并排写（模型 X% / 市场 Y%），只说「风险」等于没说。
+    modelVsMarketRatio = p.ModelVsMarketRatio,
+    modelDoubt = p.ModelDoubt,
+    // 主胜赔率偏贵档（2026-11-11 加）：收盘欧赔主胜落在 [2.90,3.60) 且这注押全场主胜。
+    // 前端只能写「历史同档兑现率低于收盘价隐含」（−4.6 点/1.6σ），不能写「别买」——
+    // 证据够不上撤注，只够让人知情。撤注判据见 MilkPickEngine.HomePriceRichMin 的注释。
+    homePriceRich = p.HomePriceRich,
+    // 纯模型概率（2026-11-11 加）：掺盘口之前的值，安全闸读的是它。
+    // 和 modelProbability 一起给，前端才能把「模型怎么看」和「掺完市场怎么看」分开显示——
+    // 只给混合值的话，用户没法判断这一注的分歧是模型来的还是盘口来的。
+    // 历史行没存过 → null，前端要显示「—」而不是 0。
+    modelPctPure = p.ModelPctPure
+};
+
+// 大奶票投影（与票面台账同源的一张票）
+static object ToMilkTicket(TicketDraft t) => new
+{
+    t.PassType, t.LegCount, t.BetCount, t.Multiple, t.BetAmount,
+    chanceAnyPrize = t.HitProbability,
+    chanceBackStake = t.BackProbability,
+    expectedReturn = t.ExpectedReturn,
+    note = "单关：取全榜命中率最高的那一注（≥8%）。串关的命中率是相乘的，两条 20% 的腿串起来只剩 3.9%，和「提高中奖率」直接相反。概率是模型近似，大奶命中率天然低。",
+    lines = t.Legs.Select(l => new
+    {
+        l.Seq, l.MatchNo, l.HomeTeam, l.AwayTeam,
+        playType = l.PlayType,
+        option = l.PickOption,
+        l.Odds,
+        probability = l.LegProbability
+    })
+};
+
+// 方向闸摘要。只把「有话说」的场次发给前端：被拦下的、有诱盘告警的。
+// 全部 pass 的场次对页面没用，几十行反而把关键那几行淹掉。
+static object ToMilkGate(MilkBuildResult build) => new
+{
+    diverged = build.DivergedMatches,
+    blocked = build.BlockedPicks,
+    scanned = build.Gates.Count,
+    rows = build.Gates
+        .Where(g => g.Verdict == MilkGateVerdicts.Diverge || !string.IsNullOrEmpty(g.AlertCode))
+        .OrderBy(g => g.Verdict == MilkGateVerdicts.Diverge ? 0 : 1)
+        .Select(g => new
+        {
+            matchNo = g.MatchNo,
+            homeTeam = g.HomeTeam,
+            awayTeam = g.AwayTeam,
+            matchTime = g.MatchTime?.ToString("yyyy-MM-dd HH:mm"),
+            modelDirection = g.ModelDirection?.ToString(),
+            pickDirection = g.PickDirection?.ToString(),
+            marketDirection = g.MarketDirection?.ToString(),
+            marketSource = g.MarketSource,
+            marketHomePct = g.MarketHomePct,
+            marketDrawPct = g.MarketDrawPct,
+            marketAwayPct = g.MarketAwayPct,
+            verdict = g.Verdict,
+            alertCode = g.AlertCode,
+            alertNote = g.AlertNote,
+            blockedPicks = g.BlockedPicks,
+            blockedBest = g.BlockedBest
+        })
+        .ToList(),
+    // 构建漏斗：空榜时前端直接写明卡在哪一层，不用再让人对着「0 注」猜。
+    funnel = new
+    {
+        recs = build.Funnel.Recs,
+        withOdds = build.Funnel.WithOdds,
+        named = build.Funnel.Named,
+        // 联赛名对齐（2026-11-08 加）：竞彩「韩职」vs 数据源「K1联赛」。
+        // 这个数不写出来，整类联赛消失时看不出是「名字对不上」还是「模型真没见过这支队」。
+        leagueAliased = build.Funnel.LeagueAliased,
+        aliasNotes = build.Funnel.AliasNotes,
+        known = build.Funnel.Known,
+        thinSample = build.Funnel.ThinSample,
+        distributed = build.Funnel.Distributed,
+        candidates = build.Funnel.Candidates,
+        blockedByGate = build.Funnel.BlockedByGate,
+        afterGate = build.Funnel.AfterGate,
+        afterEv = build.Funnel.AfterEv,
+        // 逆市场撤注数（2026-11-05 加）：没这个数，用户只会看到「昨天 6 注今天 5 注」，
+        // 以为又是随机波动，看不出是规则撤掉的。
+        divergentDropped = build.Funnel.DivergentDropped,
+        final = build.Funnel.Final,
+        scoresReady = build.Funnel.ScoresReady,
+        scoresNote = build.Funnel.ScoresNote,
+        skipped = build.Funnel.Skipped
+    }
+};
+
+// 「模型 vs 市场」对照行投影（方案 2，只展示不出注）。
+static object ToMilkShowRow(MilkShowRow s) => new
+{
+    s.MatchNo, s.MatchId, s.LeagueName, s.HomeTeam, s.AwayTeam,
+    matchTime = s.MatchTime?.ToString("yyyy-MM-dd HH:mm"),
+    modelHomePct = s.ModelHomePct,
+    modelDrawPct = s.ModelDrawPct,
+    modelAwayPct = s.ModelAwayPct,
+    marketHomePct = s.MarketHomePct,
+    marketDrawPct = s.MarketDrawPct,
+    marketAwayPct = s.MarketAwayPct,
+    marketSource = s.MarketSource,
+    status = s.Status,
+    homeGames = s.HomeGames,
+    awayGames = s.AwayGames,
+    modelDirection = s.ModelDirection?.ToString(),
+    marketDirection = s.MarketDirection?.ToString()
+};
+
+static object ToItem(MatchRecommendation r)
+{
+    // 北单只卖让球胜平负：对外的推荐、命中率都换成让球选项，不让球方向只留在说明里。
+    var bd = r.Board == Boards.Bd && r.RecHandicap is not null;
+    var pick = bd ? r.RecHandicap : r.RecResult;
+    return new
+{
+    r.MatchNo, r.MatchId, r.Expect, r.LeagueName, r.HomeTeam, r.AwayTeam, r.MatchTime, r.Handicap,
+    result = pick?.ToString(),
+    resultText = bd
+        ? RecommendationSelection.HandicapOptionName(r.RecHandicap!.Value)
+        : r.RecResult == '3' ? "主胜" : r.RecResult == '0' ? "客胜" : r.RecResult == '1' ? "平局" : "全包",
+    r.Confidence, r.SignalLevel,
+    signalDesc = bd && r.HandicapProbability < RecommendationScoring.MinFeaturedHitProbability
+        ? (r.SignalDesc ?? "") + "不到 55%，不标强推荐。"
+        : r.SignalDesc,
+    hitProbability = bd ? r.HandicapProbability : r.HitProbability,
+    hitProbabilityNote = bd ? "欧赔去水 + 大小球盘折算到北单让球数" : r.HitProbabilityNote,
+    handicapOdds = bd ? r.HandicapOdds : null,
+    plainResult = bd ? r.RecResult?.ToString() : null,
+    homeOddsDelta = r.HomeOddsDelta, drawOddsDelta = r.DrawOddsDelta,
+    ratioHome = r.RatioHome, ratioDraw = r.RatioDraw, ratioAway = r.RatioAway,
+    scores = r.ScoreCandidates, goals = r.GoalCandidates,
+    refScores = r.RefScores, refGoals = r.RefGoals,
+    recHandicap = r.RecHandicap?.ToString(),
+    recHandicapText = r.RecHandicap switch { '3' => "让胜", '1' => "让平", '0' => "让负", _ => null },
+    halfFullPick = r.HalfFullPick,
+    r.IsFeatured, r.PublishMarkets,
+    r.Board, r.UpsetWatch, r.UpsetNote,
+    r.TotalLine, r.OuSide, r.OuProbability, r.OuPush, r.OuNote,
+    r.HasEuDelta, r.EuAgeMinutes, r.HasTotalLine, r.HasExchange, r.TotalDefaulted
+};
+}
+
+static (double hitRate, double hitLow, double hitHigh) Rate(int hit, int total)
+{
+    var w = HitRateMath.Wilson(hit, total);
+    return (Math.Round(w.Point * 100, 1), Math.Round(w.Low * 100, 1), Math.Round(w.High * 100, 1));
+}
+
+static object WithInterval(int hit, int total)
+{
+    var rate = Rate(hit, total);
+    return new { total, hit, hitRate = rate.hitRate, hitLow = rate.hitLow, hitHigh = rate.hitHigh };
+}
+
+// 每日完场规律分析
+app.MapGet("/api/analysis/today", async (AnalysisRepository repo, string? date, CancellationToken ct) =>

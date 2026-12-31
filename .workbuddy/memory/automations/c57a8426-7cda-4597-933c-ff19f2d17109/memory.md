@@ -107,3 +107,10 @@
 - 改动：`.workbuddy/memory/automations/b22bc17f-.../memory.md`（其他自动化的日志更新）。
 - 敏感文件检查：无（未出现 appsettings.json / secrets / db-credential / _probe / deploy-package / db-backup / production-data / temp / .log / .bak）。
 - push `a7c1fc1..00abc3c main -> main`（码云 origin 免密成功，仅推 origin，未碰 github）。
+
+## 2026-12-31 09:51
+- 结果：**未提交、未推送（按铁律停下报告）**。
+- 阻断原因 1（铁律级）：`git status --porcelain` 出现敏感路径 `source/aifootball/_probe/` 下多个未跟踪文件（Program.cs、cal.cs、IncompleteSnapProbe.csproj、dir.txt 等，check-ignore 确认均未忽略、会被 add 进来）。子目录 .gitignore 的 `!_probe/` + `!_probe/harvest.mjs` 取反规则把 `_probe/` 目录重新暴露，探针源码含连接串，严禁推送。
+- 阻断原因 2（结构性）：当前 HEAD 在 `fix/algo-recommend-audit-20261226` 分支，非 main；本地 main 与 origin/main 同步（0/0）无新内容，fix 分支领先 origin/main 78 提交。
+- 另有 stale `.git/index.lock`（0 字节，09:47 建，无 git 进程在跑）。
+- 处理：只读核查，未执行 add/commit/push，未删 lock、未切分支。
