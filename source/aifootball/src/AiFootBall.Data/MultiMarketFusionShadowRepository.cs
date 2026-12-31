@@ -1,0 +1,235 @@
+using AiFootBall.Core.Models;
+using Dapper;
+
+namespace AiFootBall.Data;
+
+/// <summary>
+/// 纯只读辅助仓储：
+///   1) 为 <see cref="MilkPickMath.SuggestJqAdjacent"/> 提供每场最新 JQ 邻档盘口赔率（按 1/odds 比较概率）；
+///   2) 运行 EU+AH+OU 多盘口 Logistic 融合的**只读影子对照**报表（不改动任何正式推荐）。
+/// </summary>
+public sealed class MultiMarketFusionShadowRepository
+{
+    private readonly SqlConnectionFactory _factory;
+
+    public MultiMarketFusionShadowRepository(SqlConnectionFactory factory) => _factory = factory;
+
+    /// <summary>读取指定场次最新的竞彩总进球（JQ）各档位赔率：MatchId → (OptionCode → Odds)。</summary>
+    public async Task<Dictionary<long, Dictionary<string, decimal>>> GetLatestJqOddsByMatchAsync(
+        IReadOnlyCollection<long> matchIds, CancellationToken ct = default)
+    {
+        var result = new Dictionary<long, Dictionary<string, decimal>>();
+        if (matchIds.Count == 0) return result;
+
+        var ids = matchIds.Where(id => id > 0).Distinct().ToArray();
+        if (ids.Length == 0) return result;
+
+        await using var conn = await _factory.OpenAsync(ct);
+        var rows = await conn.QueryAsync<JqOddsRow>(new CommandDefinition(
+            @"WITH L AS (
+                  SELECT MatchId, OptionCode, Odds,
+                         ROW_NUMBER() OVER (PARTITION BY MatchId, OptionCode ORDER BY CapturedAt DESC, Id DESC) AS rn
+                  FROM dbo.FbJcOddsHistory
+                  WHERE PlayType = 'JQ' AND Odds > 1 AND MatchId IN @ids
+              )
+              SELECT MatchId, OptionCode, Odds FROM L WHERE rn = 1",
+            new { ids }, cancellationToken: ct));
+
+        foreach (var r in rows)
+        {
+            if (!result.TryGetValue(r.MatchId, out var map))
+                result[r.MatchId] = map = new Dictionary<string, decimal>(StringComparer.Ordinal);
+            map[r.OptionCode] = r.Odds;
+        }
+        return result;
+    }
+
+    /// <summary>
+    /// 只读影子对照：在近 N 天已完场且具备完整 EU+AH+OU（初盘+即时）盘口的比赛上，
+    /// 对比 EU 收盘市场 vs <see cref="MultiMarketFusionModel"/> 的 LogLoss、Brier 与命中率。
+    /// </summary>
+    public async Task<FusionShadowReport> GetShadowReportAsync(int days = 30, CancellationToken ct = default)
+    {
+        var n = Math.Clamp(days, 1, 180);
+        await using var conn = await _factory.OpenAsync(ct);
+        var rows = (await conn.QueryAsync<FusionRow>(new CommandDefinition(
+            @"WITH EU AS (
+                  SELECT MatchId,
+                    AVG(CASE WHEN IsOpening=1 AND HomeWin>1 AND Draw>1 AND AwayWin>1 THEN (1.0/HomeWin)/((1.0/HomeWin)+(1.0/Draw)+(1.0/AwayWin)) END) AS EuOPh,
+                    AVG(CASE WHEN IsOpening=1 AND HomeWin>1 AND Draw>1 AND AwayWin>1 THEN (1.0/Draw)/((1.0/HomeWin)+(1.0/Draw)+(1.0/AwayWin)) END) AS EuOPd,
+                    AVG(CASE WHEN IsOpening=1 AND HomeWin>1 AND Draw>1 AND AwayWin>1 THEN (1.0/AwayWin)/((1.0/HomeWin)+(1.0/Draw)+(1.0/AwayWin)) END) AS EuOPa,
+                    AVG(CASE WHEN IsOpening=0 AND HomeWin>1 AND Draw>1 AND AwayWin>1 THEN (1.0/HomeWin)/((1.0/HomeWin)+(1.0/Draw)+(1.0/AwayWin)) END) AS EuCPh,
+                    AVG(CASE WHEN IsOpening=0 AND HomeWin>1 AND Draw>1 AND AwayWin>1 THEN (1.0/Draw)/((1.0/HomeWin)+(1.0/Draw)+(1.0/AwayWin)) END) AS EuCPd,
+                    AVG(CASE WHEN IsOpening=0 AND HomeWin>1 AND Draw>1 AND AwayWin>1 THEN (1.0/AwayWin)/((1.0/HomeWin)+(1.0/Draw)+(1.0/AwayWin)) END) AS EuCPa,
+                    ISNULL(STDEV(CASE WHEN IsOpening=0 AND HomeWin>1 AND Draw>1 AND AwayWin>1 THEN (1.0/HomeWin)/((1.0/HomeWin)+(1.0/Draw)+(1.0/AwayWin)) END), 0) AS EuStdPh,
+                    ISNULL(STDEV(CASE WHEN IsOpening=0 AND HomeWin>1 AND Draw>1 AND AwayWin>1 THEN (1.0/AwayWin)/((1.0/HomeWin)+(1.0/Draw)+(1.0/AwayWin)) END), 0) AS EuStdPa,
+                    ISNULL(AVG(CASE WHEN IsOpening=0 THEN CAST(ReturnRate AS float) END), 0) AS EuRet,
+                    ISNULL(AVG(CASE WHEN IsOpening=0 THEN CAST(KellyWin AS float) END), 0) AS EuKh,
+                    ISNULL(AVG(CASE WHEN IsOpening=0 THEN CAST(KellyDraw AS float) END), 0) AS EuKd,
+                    ISNULL(AVG(CASE WHEN IsOpening=0 THEN CAST(KellyLoss AS float) END), 0) AS EuKa,
+                    COUNT(DISTINCT CASE WHEN IsOpening=0 THEN CompanyId END) AS EuN
+                  FROM dbo.FbOdds WHERE OddsType='EU' GROUP BY MatchId
+              ),
+              AH AS (
+                  SELECT MatchId,
+                    AVG(CASE WHEN IsOpening=1 THEN CAST(Handicap AS float) END) AS AhOLine,
+                    AVG(CASE WHEN IsOpening=1 THEN CAST(HomeWater AS float) END) AS AhOHw,
+                    AVG(CASE WHEN IsOpening=1 THEN CAST(AwayWater AS float) END) AS AhOAw,
+                    AVG(CASE WHEN IsOpening=0 THEN CAST(Handicap AS float) END) AS AhCLine,
+                    AVG(CASE WHEN IsOpening=0 THEN CAST(HomeWater AS float) END) AS AhCHw,
+                    AVG(CASE WHEN IsOpening=0 THEN CAST(AwayWater AS float) END) AS AhCAw,
+                    ISNULL(STDEV(CASE WHEN IsOpening=0 THEN CAST(Handicap AS float) END), 0) AS AhStdLine,
+                    ISNULL(STDEV(CASE WHEN IsOpening=0 THEN CAST(HomeWater AS float) END), 0) AS AhStdHw,
+                    COUNT(DISTINCT CASE WHEN IsOpening=0 THEN CompanyId END) AS AhN
+                  FROM dbo.FbOdds WHERE OddsType='AH' GROUP BY MatchId
+              ),
+              OU AS (
+                  SELECT MatchId,
+                    AVG(CASE WHEN IsOpening=1 THEN CAST(TotalLine AS float) END) AS OuOLine,
+                    AVG(CASE WHEN IsOpening=1 THEN CAST(OverWater AS float) END) AS OuOOw,
+                    AVG(CASE WHEN IsOpening=1 THEN CAST(UnderWater AS float) END) AS OuOUw,
+                    AVG(CASE WHEN IsOpening=0 THEN CAST(TotalLine AS float) END) AS OuCLine,
+                    AVG(CASE WHEN IsOpening=0 THEN CAST(OverWater AS float) END) AS OuCOw,
+                    AVG(CASE WHEN IsOpening=0 THEN CAST(UnderWater AS float) END) AS OuCUw,
+                    ISNULL(STDEV(CASE WHEN IsOpening=0 THEN CAST(TotalLine AS float) END), 0) AS OuStdLine,
+                    ISNULL(STDEV(CASE WHEN IsOpening=0 THEN CAST(OverWater AS float) END), 0) AS OuStdOw,
+                    COUNT(DISTINCT CASE WHEN IsOpening=0 THEN CompanyId END) AS OuN
+                  FROM dbo.FbOdds WHERE OddsType='OU' GROUP BY MatchId
+              )
+              SELECT fm.MatchId, fm.MatchTime, CAST(fm.HomeScore AS int) AS HomeScore, CAST(fm.AwayScore AS int) AS AwayScore,
+                     EU.EuOPh, EU.EuOPd, EU.EuOPa, EU.EuCPh, EU.EuCPd, EU.EuCPa,
+                     EU.EuStdPh, EU.EuStdPa, EU.EuRet, EU.EuKh, EU.EuKd, EU.EuKa,
+                     AH.AhOLine, AH.AhOHw, AH.AhOAw, AH.AhCLine, AH.AhCHw, AH.AhCAw, AH.AhStdLine, AH.AhStdHw,
+                     OU.OuOLine, OU.OuOOw, OU.OuOUw, OU.OuCLine, OU.OuCOw, OU.OuCUw, OU.OuStdLine, OU.OuStdOw
+              FROM dbo.FbMatch fm
+              JOIN EU ON EU.MatchId = fm.MatchId
+              JOIN AH ON AH.MatchId = fm.MatchId
+              JOIN OU ON OU.MatchId = fm.MatchId
+              WHERE fm.HomeScore IS NOT NULL AND fm.AwayScore IS NOT NULL
+                AND fm.MatchTime >= DATEADD(day, -@n, CAST(SYSDATETIME() AS DATE))
+                AND EU.EuOPh IS NOT NULL AND EU.EuCPh IS NOT NULL
+                AND AH.AhOLine IS NOT NULL AND AH.AhCLine IS NOT NULL
+                AND OU.OuOLine IS NOT NULL AND OU.OuCLine IS NOT NULL
+                AND EU.EuN >= 5 AND AH.AhN >= 3 AND OU.OuN >= 3",
+            new { n }, cancellationToken: ct))).ToList();
+
+        int count = 0, hitBase = 0, hitFusion = 0, flipCount = 0, flipBaseHit = 0, flipFusionHit = 0;
+        double llBase = 0, llFusion = 0, brierBase = 0, brierFusion = 0;
+
+        foreach (var r in rows)
+        {
+            var input = new MultiMarketOddsInput(
+                r.EuOPh, r.EuOPd, r.EuOPa, r.EuCPh, r.EuCPd, r.EuCPa,
+                r.EuStdPh, r.EuStdPa, r.EuRet, r.EuKh, r.EuKd, r.EuKa,
+                r.AhOLine, r.AhOHw, r.AhOAw, r.AhCLine, r.AhCHw, r.AhCAw, r.AhStdLine, r.AhStdHw,
+                r.OuOLine, r.OuOOw, r.OuOUw, r.OuCLine, r.OuCOw, r.OuCUw, r.OuStdLine, r.OuStdOw);
+            if (MultiMarketFusionModel.Predict(input) is not { } pred) continue;
+
+            int y = r.HomeScore > r.AwayScore ? 0 : (r.HomeScore == r.AwayScore ? 1 : 2);
+            double[] bp = { pred.BaseHome, pred.BaseDraw, pred.BaseAway };
+            double[] fp = { pred.Home, pred.Draw, pred.Away };
+
+            llBase -= Math.Log(Math.Clamp(bp[y], 1e-6, 1 - 1e-6));
+            llFusion -= Math.Log(Math.Clamp(fp[y], 1e-6, 1 - 1e-6));
+            for (int k = 0; k < 3; k++)
+            {
+                double t = k == y ? 1 : 0;
+                brierBase += (t - bp[k]) * (t - bp[k]);
+                brierFusion += (t - fp[k]) * (t - fp[k]);
+            }
+
+            int pickBase = ArgMax3(bp[0], bp[1], bp[2]);
+            int pickFusion = ArgMax3(fp[0], fp[1], fp[2]);
+            if (pickBase == y) hitBase++;
+            if (pickFusion == y) hitFusion++;
+            if (pickBase != pickFusion)
+            {
+                flipCount++;
+                if (pickBase == y) flipBaseHit++;
+                if (pickFusion == y) flipFusionHit++;
+            }
+            count++;
+        }
+
+        return new FusionShadowReport
+        {
+            ModelVersion = MultiMarketFusionModel.Version,
+            Days = n,
+            Matches = count,
+            EuCloseLogLoss = count > 0 ? Math.Round(llBase / count, 5) : 0,
+            FusionLogLoss = count > 0 ? Math.Round(llFusion / count, 5) : 0,
+            DeltaLogLoss = count > 0 ? Math.Round((llFusion - llBase) / count, 5) : 0,
+            EuCloseBrier = count > 0 ? Math.Round(brierBase / count, 5) : 0,
+            FusionBrier = count > 0 ? Math.Round(brierFusion / count, 5) : 0,
+            EuCloseHitRatePct = count > 0 ? Math.Round(100.0 * hitBase / count, 2) : 0,
+            FusionHitRatePct = count > 0 ? Math.Round(100.0 * hitFusion / count, 2) : 0,
+            FlipMatches = flipCount,
+            FlipBaseHits = flipBaseHit,
+            FlipFusionHits = flipFusionHit,
+            Note = "纯只读影子对照（不改动正式推荐）；2026-11-14 之前的样本位于离线训练集，评估泛化请看近 30~45 天未见比赛。"
+        };
+    }
+
+    private static int ArgMax3(double a, double b, double c) => a >= b && a >= c ? 0 : (b >= c ? 1 : 2);
+
+    private sealed class JqOddsRow
+    {
+        public long MatchId { get; set; }
+        public string OptionCode { get; set; } = "";
+        public decimal Odds { get; set; }
+    }
+
+    private sealed class FusionRow
+    {
+        public long MatchId { get; set; }
+        public DateTime MatchTime { get; set; }
+        public int HomeScore { get; set; }
+        public int AwayScore { get; set; }
+        public double EuOPh { get; set; }
+        public double EuOPd { get; set; }
+        public double EuOPa { get; set; }
+        public double EuCPh { get; set; }
+        public double EuCPd { get; set; }
+        public double EuCPa { get; set; }
+        public double EuStdPh { get; set; }
+        public double EuStdPa { get; set; }
+        public double EuRet { get; set; }
+        public double EuKh { get; set; }
+        public double EuKd { get; set; }
+        public double EuKa { get; set; }
+        public double AhOLine { get; set; }
+        public double AhOHw { get; set; }
+        public double AhOAw { get; set; }
+        public double AhCLine { get; set; }
+        public double AhCHw { get; set; }
+        public double AhCAw { get; set; }
+        public double AhStdLine { get; set; }
+        public double AhStdHw { get; set; }
+        public double OuOLine { get; set; }
+        public double OuOOw { get; set; }
+        public double OuOUw { get; set; }
+        public double OuCLine { get; set; }
+        public double OuCOw { get; set; }
+        public double OuCUw { get; set; }
+        public double OuStdLine { get; set; }
+        public double OuStdOw { get; set; }
+    }
+}
+
+public sealed class FusionShadowReport
+{
+    public string ModelVersion { get; set; } = "";
+    public int Days { get; set; }
+    public int Matches { get; set; }
+    public double EuCloseLogLoss { get; set; }
+    public double FusionLogLoss { get; set; }
+    public double DeltaLogLoss { get; set; }
+    public double EuCloseBrier { get; set; }
+    public double FusionBrier { get; set; }
+    public double EuCloseHitRatePct { get; set; }
+    public double FusionHitRatePct { get; set; }
+    public int FlipMatches { get; set; }
+    public int FlipBaseHits { get; set; }
+    public int FlipFusionHits { get; set; }
+    public string Note { get; set; } = "";
+}

@@ -63,6 +63,7 @@ builder.Services.AddSingleton<LottoD3SettlementService>();
 builder.Services.AddSingleton<LottoRecommendationService>();
 builder.Services.AddSingleton<FootballRepository>();
 builder.Services.AddSingleton<OddsRepository>();
+builder.Services.AddSingleton<MultiMarketFusionShadowRepository>();
 builder.Services.AddSingleton<ExchangeRepository>();
 builder.Services.AddSingleton<TrajectoryRepository>();
 builder.Services.AddSingleton<SyncLogRepository>();
@@ -2255,7 +2256,7 @@ app.MapGet("/api/milk/today", async (MilkScanService milk, CancellationToken ct)
     Results.Ok(await milk.GetTodayAsync(ct)));
 
 // 大奶推荐台账：某天落库的大奶榜（含赛果与命中），复盘用
-app.MapGet("/api/milk/picks", async (MilkPickRepository repo, HttpRequest request, string? date, CancellationToken ct) =>
+app.MapGet("/api/milk/picks", async (MilkPickRepository repo, MultiMarketFusionShadowRepository shadowRepo, HttpRequest request, string? date, CancellationToken ct) =>
 {
     // 显式传 date = 复盘视图（2026-11-09 修）。
     // 此前不论带不带 date，下面都统一过滤掉已结算行；于是只要那天全部结算完，
@@ -2287,10 +2288,26 @@ app.MapGet("/api/milk/picks", async (MilkPickRepository repo, HttpRequest reques
     list = list.Where(r => !RecommendationLeagueScope.IsBlockedForRecommendation(r.LeagueName)).ToList();
     // 玩法级 EV 天花板（2026-11-08 加）：不是 DB 列，按 PlayType 现算。
     // 前端拿它判「模型高估」并与 ev 并排展示，页面不再自己拍一个倍数。
+    var jqMatchIds = list
+        .Where(r => string.Equals(r.PlayType, JcPlayTypes.Jq, StringComparison.OrdinalIgnoreCase) && r.MatchId > 0)
+        .Select(r => r.MatchId)
+        .Distinct()
+        .ToList();
+    var jqBoard = jqMatchIds.Count > 0
+        ? await shadowRepo.GetLatestJqOddsByMatchAsync(jqMatchIds, ct)
+        : new Dictionary<long, Dictionary<string, decimal>>();
     foreach (var r in list)
     {
         r.EvCap = MilkPickEngine.EvCapFor(r.PlayType);
-        if (MilkPickMath.SuggestJqAdjacent(r.PlayType, r.OptionCode) is { } adj)
+        decimal? pm = null, pp = null;
+        if (string.Equals(r.PlayType, JcPlayTypes.Jq, StringComparison.OrdinalIgnoreCase)
+            && int.TryParse(r.OptionCode, out var k)
+            && jqBoard.TryGetValue(r.MatchId, out var oddsMap))
+        {
+            if (k > 0 && oddsMap.TryGetValue((k - 1).ToString(), out var om) && om > 1m) pm = 100m / om;
+            if (k < 7 && oddsMap.TryGetValue((k + 1).ToString(), out var op) && op > 1m) pp = 100m / op;
+        }
+        if (MilkPickMath.SuggestJqAdjacent(r.PlayType, r.OptionCode, pm, pp) is { } adj)
         {
             r.JqBackupCode = adj.BackupCode;
             r.JqBackupHint = adj.Hint;
@@ -2333,6 +2350,10 @@ app.MapGet("/api/milk/picks", async (MilkPickRepository repo, HttpRequest reques
             : null
     });
 });
+
+// EU+AH+OU 多盘口 Logistic 残差融合只读影子对照（不改动任何正式推荐）。
+app.MapGet("/api/shadow/fusion", async (MultiMarketFusionShadowRepository shadowRepo, int? days, CancellationToken ct) =>
+    Results.Ok(await shadowRepo.GetShadowReportAsync(days ?? 30, ct)));
 
 // 撤榜明细（2026-11-09）：推荐页下方「撤榜展示区」的唯一数据源。
 // 刻意和 /api/milk/picks 分开：那边回答「现在能买什么」，这边回答「推过又收回的」。
