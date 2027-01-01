@@ -100,4 +100,16 @@ public sealed class AuditFixes20261231Tests
         Assert.Contains(result.Findings, f => f.Level == "黄灯" && f.Scope == "大奶 BQ (90d) 校准");
         Assert.Contains(result.Findings, f => f.Level == "黄灯" && f.Scope == "北单 稳健 (30d)");
     }
+
+    [Theory]
+    [InlineData(new[] { "澳超", "西悉尼", "麦克阿瑟FC", "析 亚 欧 推" }, 0)]
+    [InlineData(new[] { "英超", "主队", "客队", "推荐" }, 0)]
+    [InlineData(new[] { "英超", "主队", "客队", "推迟" }, 2)]
+    [InlineData(new[] { "英超", "主队", "客队", "取消" }, 2)]
+    [InlineData(new[] { "英超", "主队", "客队", "延期" }, 2)]
+    [InlineData(new[] { "英超", "主队", "客队", "完" }, 3)]
+    public void FiveHundredMatchSource_ParseStatus_DoesNotMisclassifyRecommendLinkAsCancelled(string[] texts, int expected)
+    {
+        Assert.Equal(expected, FiveHundredMatchSource.ParseStatus(texts));
+    }
 }

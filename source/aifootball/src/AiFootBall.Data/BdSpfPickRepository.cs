@@ -185,6 +185,7 @@ public sealed class BdSpfPickRepository
         await using var conn = await _factory.OpenAsync(ct);
 
         // 2026-12-31 修复：取消场次 (Status=2) 写终态但不置 Hit，避免永久卡 pending 又污染分母。
+        // 2027-01-01 P0 修复：对齐 MilkPickRepository 防误杀保护（开赛已过 150 分钟且比分仍空才算真取消）。
         var cancelled = await conn.ExecuteAsync(new CommandDefinition(
             @"UPDATE p
                  SET p.ActualScore = N'取消', p.SettledAt = SYSDATETIME()
@@ -192,7 +193,9 @@ public sealed class BdSpfPickRepository
                 JOIN dbo.FbMatch m ON m.MatchId = p.MatchId
                WHERE p.Hit IS NULL AND p.SettledAt IS NULL
                  AND p.PickDate >= DATEADD(day, -@lookback, CAST(SYSDATETIME() AS DATE))
-                 AND m.Status = 2",
+                 AND m.Status = 2
+                 AND COALESCE(m.MatchTime, p.MatchTime) < DATEADD(minute, -150, SYSDATETIME())
+                 AND m.HomeScore IS NULL AND m.AwayScore IS NULL",
             new { lookback }, cancellationToken: ct));
 
         var pending = (await conn.QueryAsync<PendingRow>(new CommandDefinition(

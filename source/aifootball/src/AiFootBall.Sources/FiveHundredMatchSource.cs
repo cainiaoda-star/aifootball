@@ -259,10 +259,7 @@ public sealed class FiveHundredMatchSource : IMatchSource
         }
 
         // 状态
-        var status = 0;
-        if (texts.Any(t => t.Contains("完"))) status = 3;
-        else if (texts.Any(t => t.Any(c => "中上下腰".Contains(c)))) status = 1;
-        else if (texts.Any(t => t.Contains("取") || t.Contains("推") || t.Contains("延"))) status = 2;
+        var status = ParseStatus(texts);
         if (status != 3) { homeScore = null; awayScore = null; halfHome = null; halfAway = null; }
         else if (homeScore is null) status = 0; // 标完但无比分，忽略
 
@@ -333,5 +330,16 @@ public sealed class FiveHundredMatchSource : IMatchSource
         if (name.Length == 0) return null;
 
         return new TeamRecord { TeamId = int.Parse(m.Groups[1].Value), Name = name, LeagueId = leagueId };
+    }
+
+    public static int ParseStatus(IReadOnlyList<string> texts)
+    {
+        if (texts.Any(t => t.Contains("完"))) return 3;
+        if (texts.Any(t => t.Any(c => "中上下腰".Contains(c)))) return 1;
+        // 2027-01-01 修复：不再匹配单字「推/取/延」（会误命中 500 页面的「析 亚 欧 推」或「推荐」链接，
+        // 导致未开赛比赛被标成 Status=2），改为匹配完整状态词。
+        if (texts.Any(t => t is "取消" or "推迟" or "延期" or "改期" or "待定"
+                           || t.Contains("取消") || t.Contains("推迟") || t.Contains("延期"))) return 2;
+        return 0;
     }
 }
