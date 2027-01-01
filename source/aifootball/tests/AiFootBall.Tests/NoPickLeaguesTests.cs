@@ -31,7 +31,7 @@ public class NoPickLeaguesTests
     [InlineData("欧罗巴")]
     [InlineData("日职")]
     [InlineData("巴甲")]
-    [InlineData("澳超")]   // 澳超只是不进串关，单关照发——两张名单不能混
+    [InlineData("澳超")]   // 2026-12-31 澳超已移出 NoParlayLeagues，单关与串关均不拦
     [InlineData("英冠")]
     [InlineData("世界杯")]      // 正式国际赛事不受「国际赛=友谊赛」的连累
     [InlineData("欧洲杯")]

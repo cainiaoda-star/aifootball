@@ -59,7 +59,7 @@ public sealed class AuditPrompt20261229Tests
         Assert.Equal(0.786m, FinalPriceMath.BdNet65(roiFinal));
 
         Assert.True(BoardCuratedDisplay.IsBdHandicapAllowed(0m));
-        Assert.True(BoardCuratedDisplay.IsBdHandicapAllowed(1m));
+        Assert.False(BoardCuratedDisplay.IsBdHandicapAllowed(1m));
         Assert.True(BoardCuratedDisplay.IsBdHandicapAllowed(-1m));
         Assert.False(BoardCuratedDisplay.IsBdHandicapAllowed(2m));
         Assert.False(BoardCuratedDisplay.IsBdHandicapAllowed(-2m));

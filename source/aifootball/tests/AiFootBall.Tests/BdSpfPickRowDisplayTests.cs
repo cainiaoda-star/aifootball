@@ -22,13 +22,13 @@ public sealed class BdSpfPickRowDisplayTests
     }
 
     [Fact]
-    public void RowToPick_CuratedSortPrefersWithin5ppGap()
+    public void RowToPick_CuratedSortPrefersGapAtLeast5pp()
     {
         var gap8 = BdSpfPickRowDisplay.ToPick(SteadyRow("1", model: 43, market: 35, prob: 70));
         var gap3 = BdSpfPickRowDisplay.ToPick(SteadyRow("2", model: 41, market: 38, prob: 68, league: "\u6cd5\u7532"));
-        var result = BoardCuratedDisplay.FilterBdSteady(new[] { gap8, gap3 });
+        var result = BoardCuratedDisplay.FilterBdSteady(new[] { gap3, gap8 });
         Assert.Equal(2, result.Shown.Count);
-        Assert.Equal(68m, result.Shown[0].HandicapProbability);
+        Assert.Equal(70m, result.Shown[0].HandicapProbability);
     }
 
     [Fact]

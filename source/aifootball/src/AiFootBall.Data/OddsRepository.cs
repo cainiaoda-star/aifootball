@@ -206,12 +206,16 @@ LEFT JOIN dbo.FbLeague l ON l.LeagueId = m.LeagueId
 WHERE m.MatchTime >= @From AND m.MatchTime < @To
   AND (@OnlyMissing = 0
        OR m.OddsCheckedAt IS NULL
-       OR (m.OddsStatus IN (0, 2) AND m.OddsCheckedAt < DATEADD(DAY, -1, SYSDATETIME())))
+       OR (m.OddsStatus IN (0, 2) AND m.OddsCheckedAt < DATEADD(HOUR, -20, SYSDATETIME())))
 ORDER BY
-  -- 竞彩受注场次优先：推荐只出竞彩，没有欧赔就算不出概率
-  CASE WHEN EXISTS (SELECT 1 FROM dbo.FbJcOddsHistory j WHERE j.MatchId = m.MatchId) THEN 0
-       WHEN EXISTS (SELECT 1 FROM dbo.BettingCard c WHERE c.MatchId = m.MatchId) THEN 1
-       ELSE 2 END,
+  -- 未开赛的受注场次（BettingCard / 竞彩）最优先，确保每日回补先拿到赛前 EU/AH/OU；
+  -- 其次历史竞彩 / BettingCard，其余垫底。
+  CASE WHEN m.MatchTime >= DATEADD(HOUR, -1, SYSDATETIME())
+            AND (EXISTS (SELECT 1 FROM dbo.BettingCard c WHERE c.MatchId = m.MatchId)
+                 OR EXISTS (SELECT 1 FROM dbo.FbJcOddsHistory j WHERE j.MatchId = m.MatchId)) THEN 0
+       WHEN EXISTS (SELECT 1 FROM dbo.FbJcOddsHistory j WHERE j.MatchId = m.MatchId) THEN 1
+       WHEN EXISTS (SELECT 1 FROM dbo.BettingCard c WHERE c.MatchId = m.MatchId) THEN 2
+       ELSE 3 END,
   -- 其次是主流联赛，野鸡联赛垫底
   CASE WHEN m.LeagueName IN (N'英超',N'英冠',N'西甲',N'西乙',N'意甲',N'意乙',N'德甲',N'德乙',
         N'法甲',N'法乙',N'荷甲',N'葡超',N'比甲',N'苏超',N'土超',N'俄超',N'欧冠',N'欧罗巴',N'欧协联',

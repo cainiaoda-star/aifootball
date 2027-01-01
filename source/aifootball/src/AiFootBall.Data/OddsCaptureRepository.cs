@@ -541,14 +541,17 @@ public sealed class OddsCaptureRepository
         if (ids.Length == 0) return map;
 
         await using var conn = await _factory.OpenAsync(ct);
-        var rows = await conn.QueryAsync<ScoreDiagRow>(new CommandDefinition(
-            @"SELECT d.*, m.LeagueName, m.HomeTeamName, m.AwayTeamName, m.MatchTime,
-                     DATEDIFF(minute, SYSDATETIME(), m.MatchTime) AS MinutesToKick
-              FROM dbo.FbScoreDiag d
-              JOIN dbo.FbMatch m ON m.MatchId = d.MatchId
-              WHERE d.MatchId IN @ids",
-            new { ids }, cancellationToken: ct));
-        foreach (var r in rows) map[r.MatchId] = r;
+        foreach (var chunk in ids.Chunk(1000))
+        {
+            var rows = await conn.QueryAsync<ScoreDiagRow>(new CommandDefinition(
+                @"SELECT d.*, m.LeagueName, m.HomeTeamName, m.AwayTeamName, m.MatchTime,
+                         DATEDIFF(minute, SYSDATETIME(), m.MatchTime) AS MinutesToKick
+                  FROM dbo.FbScoreDiag d
+                  JOIN dbo.FbMatch m ON m.MatchId = d.MatchId
+                  WHERE d.MatchId IN @ids",
+                new { ids = chunk }, cancellationToken: ct));
+            foreach (var r in rows) map[r.MatchId] = r;
+        }
         return map;
     }
 

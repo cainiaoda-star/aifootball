@@ -114,7 +114,7 @@ public sealed class BdSpfPickService
 
         foreach (var r in live)
         {
-            // 2026-12-24：21 联赛 + 五大杯赛白名单；名单外（含澳超）不落北单推荐。
+            // 2026-12-24：21 联赛 + 五大杯赛白名单（2026-12-31 已加入澳超）；名单外不落北单推荐。
             if (RecommendationLeagueScope.IsBlockedForRecommendation(r.LeagueName)) continue;
 
             // 没有让球盘方向（引擎没算出让球结果）的场次跳过。

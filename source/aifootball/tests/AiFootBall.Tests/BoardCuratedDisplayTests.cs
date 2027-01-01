@@ -61,7 +61,7 @@ public sealed class BoardCuratedDisplayTests
     public void FilterBd_SixQualified_AllReturned_NoCapExclusion()
     {
         var picks = Enumerable.Range(0, 6)
-            .Select(i => BdPick(i % 2 == 0 ? -1m : 1m, "\u82f1\u8d85", model: 50m, market: 48m, prob: 56m + i, no: $"m{i}"))
+            .Select(i => BdPick(i % 2 == 0 ? -1m : 0m, "\u82f1\u8d85", model: 50m, market: 48m, prob: 56m + i, no: $"m{i}"))
             .ToList();
         for (var i = 0; i < picks.Count; i++) picks[i].MatchId = 2000 + i;
 
@@ -173,11 +173,19 @@ public sealed class BoardCuratedDisplayTests
     [Theory]
     [InlineData(0)]
     [InlineData(-1)]
-    [InlineData(1)]
     public void FilterBd_AllowsShallowHandicaps(decimal hcp)
     {
         var pick = BdPick(hcp, "\u82f1\u8d85", 40, 36, 50);
         Assert.Single(BoardCuratedDisplay.FilterBdSteady(new[] { pick }).Shown);
+    }
+
+    [Fact]
+    public void FilterBd_BlocksPlusOneHandicap()
+    {
+        var pick = BdPick(1m, "\u82f1\u8d85", 40, 36, 50);
+        var result = BoardCuratedDisplay.FilterBdSteady(new[] { pick });
+        Assert.Empty(result.Shown);
+        Assert.Contains(result.Excluded, e => e.ReasonCode == "handicap");
     }
 
     [Theory]
@@ -238,34 +246,50 @@ public sealed class BoardCuratedDisplayTests
     }
 
     [Fact]
-    public void FilterBd_SortPrefersModelWithin5ppOverHigherGap()
+    public void FilterBd_SortPrefersGapAtLeast5ppOverSmallerGap()
     {
         var gap8 = BdPick(0, "\u82f1\u8d85", model: 43, market: 35, prob: 70, no: "8");
         var gap3 = BdPick(0, "\u6cd5\u7532", model: 41, market: 38, prob: 68, no: "3");
-        var result = BoardCuratedDisplay.FilterBdSteady(new[] { gap8, gap3 });
+        var result = BoardCuratedDisplay.FilterBdSteady(new[] { gap3, gap8 });
         Assert.Equal(2, result.Shown.Count);
-        Assert.Equal(68m, result.Shown[0].HandicapProbability);
-        Assert.Equal(70m, result.Shown[1].HandicapProbability);
+        Assert.Equal(70m, result.Shown[0].HandicapProbability);
+        Assert.Equal(68m, result.Shown[1].HandicapProbability);
     }
 
     [Fact]
-    public void FilterBd_StrictTier_OrdersWithin5ppBeforeHighProbGap8pp_AllShown()
+    public void FilterBd_StrictTier_OrdersGapAtLeast5ppBeforeSmallerGap_AllShown()
     {
         var gap8High = BdPick(0, "\u6cd5\u7532", model: 72, market: 64, prob: 64, no: "gap8");
         gap8High.MatchId = 88;
         var within1 = BdPick(-1, "\u82f1\u8d85", model: 60, market: 58, prob: 58, no: "w1");
         within1.MatchId = 1;
-        var within2 = BdPick(1, "\u6cd5\u7532", model: 59, market: 55, prob: 55, no: "w2");
+        var within2 = BdPick(0, "\u6cd5\u7532", model: 59, market: 55, prob: 55, no: "w2");
         within2.MatchId = 2;
         var within3 = BdPick(-1, "\u897f\u7532", model: 54, market: 52, prob: 52, no: "w3");
         within3.MatchId = 3;
         var within4 = BdPick(0, "\u610f\u7532", model: 50, market: 48, prob: 48, no: "w4");
         within4.MatchId = 4;
 
-        var result = BoardCuratedDisplay.FilterBdSteady(new[] { gap8High, within1, within2, within3, within4 });
+        var result = BoardCuratedDisplay.FilterBdSteady(new[] { within1, within2, within3, within4, gap8High });
         Assert.Equal(5, result.Shown.Count);
-        Assert.Equal(new[] { "w1", "w2", "w3", "w4", "gap8" }, result.Shown.Select(p => p.MatchNo).ToArray());
+        Assert.Equal(new[] { "gap8", "w1", "w2", "w3", "w4" }, result.Shown.Select(p => p.MatchNo).ToArray());
         Assert.DoesNotContain(result.Excluded, e => e.ReasonCode == "cap");
+    }
+
+    [Fact]
+    public void FilterBd_BlocksLowNetEv65_AndAllowsAtOrAboveThreshold()
+    {
+        var low = BdPick(0, "\u82f1\u8d85", model: 45, market: 42, prob: 45, no: "low");
+        low.HandicapOdds = 1.90m; // 0.45 * 1.90 * 0.65 = 0.55575 < 0.60
+        var ok = BdPick(0, "\u82f1\u8d85", model: 50, market: 46, prob: 50, no: "ok");
+        ok.HandicapOdds = 2.00m; // 0.50 * 2.00 * 0.65 = 0.65 >= 0.60
+        var noOdds = BdPick(0, "\u82f1\u8d85", model: 45, market: 42, prob: 45, no: "noOdds");
+        noOdds.HandicapOdds = null;
+        noOdds.Odds = null;
+
+        var result = BoardCuratedDisplay.FilterBdSteady(new[] { low, ok, noOdds });
+        Assert.Equal(new[] { "ok", "noOdds" }, result.Shown.Select(p => p.MatchNo).ToArray());
+        Assert.Contains(result.Excluded, e => e.ReasonCode == "bd-low-net-ev65" && e.Item.MatchNo == "low");
     }
 
     [Theory]

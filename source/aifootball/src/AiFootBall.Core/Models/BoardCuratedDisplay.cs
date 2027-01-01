@@ -9,6 +9,13 @@ public static class BoardCuratedDisplay
     public const decimal BdModelMarketPreferMaxPp = 5m;
 
     /// <summary>
+    /// 北单精选实付净期望下限（p × odds × 0.65）。2027-01-01 生产全量去重（n=236）：
+    /// NetEv65 &lt; 0.60 仅 33/79 (41.8%, RoiNet65 0.575)，&gt;= 0.60 为 76/157 (48.4%, RoiNet65 0.746)。
+    /// display=all 仍保留观察。
+    /// </summary>
+    public const decimal MinBdCuratedNetEv65 = 0.60m;
+
+    /// <summary>
     /// 默认精选赔率硬上限（2026-12-31 生产全量去重：Odds >= 10 合计 71 中 1 / 命中率 1.4% / ROI ~0.14，
     /// 模型在高赔段虚高约 3 倍；display=all 仍保留观察）。
     /// </summary>
@@ -39,7 +46,8 @@ public static class BoardCuratedDisplay
     // 全量去重跌至 25 中 2 / ROI 0.580，从默认精选移出止血（display=all 仍保留观察）。
     private static readonly HashSet<string> CuratedBlockedBqCodes = new(StringComparer.Ordinal) { "1-0" };
 
-    private static readonly HashSet<decimal> AllowedBdHandicaps = new() { 0m, -1m, 1m };
+    // 2027-01-01 生产全量去重：Hcp = +1 在各 gap 分桶均偏弱（13/36 = 36.1%, RoiNet65 0.604），从默认精选移出（display=all 仍保留观察）。
+    private static readonly HashSet<decimal> AllowedBdHandicaps = new() { 0m, -1m };
 
     public static bool IsCuratedLeagueBlocked(string? leagueName)
         => RecommendationLeagueScope.IsBlockedForRecommendation(leagueName);
@@ -227,18 +235,28 @@ public static class BoardCuratedDisplay
         return new CuratedFilterResult<MilkCuratedInput>(shown, excluded);
     }
 
+    /// <summary>北单精选实付净期望（p × odds × 0.65）；缺概率或赔率（&lt;= 1）时返回 null 不误拦旧数据。</summary>
+    public static decimal? BdNetEv65(BdSpfPick pick)
+    {
+        var prob = pick.HandicapProbability ?? pick.HandicapModelProb;
+        var odds = pick.HandicapOdds ?? pick.Odds;
+        if (prob is not decimal p || p <= 0m || odds is not decimal o || o <= 1m) return null;
+        return (p / 100m) * o * FinalPriceMath.BdPayoutFactor;
+    }
+
     /// <summary>
-    /// 北单精选模型−市场分层（2026-12-27 修复：区分正负号，不再奖励负 edge）：
-    /// 0 = 双概率齐全且 0 &lt;= gap &lt;= 5pp（模型不低于市场且偏差可控）；
-    /// 1 = gap &gt; 5pp（且 &lt; 15pp）或缺双概率；
-    /// 2 = -15pp &lt; gap &lt; 0（模型低于市场，负 edge 置后）。
+    /// 北单精选模型−市场分层（2027-01-01 生产全量去重实证重排）：
+    /// 0 = 双概率齐全且 5pp &lt;= gap &lt; 15pp（Hcp IN (0,-1) 为 22/34 = 64.7%, RoiBoard 1.834, RoiNet65 1.036）；
+    /// 1 = 双概率齐全且 0 &lt;= gap &lt; 5pp（Hcp IN (0,-1) 为 12/26 = 46.2%, RoiBoard 1.035, RoiNet65 0.659）；
+    /// 2 = 缺双概率；
+    /// 3 = -15pp &lt; gap &lt; 0（模型低于市场，负 edge 置末位）。
     /// </summary>
     public static int BdModelMarketPreferTier(decimal? modelMarketGapPp)
     {
-        if (modelMarketGapPp is not decimal g) return 1;
-        if (g >= 0m && g <= BdModelMarketPreferMaxPp) return 0;
-        if (g > BdModelMarketPreferMaxPp) return 1;
-        return 2;
+        if (modelMarketGapPp is not decimal g) return 2;
+        if (g >= BdModelMarketPreferMaxPp) return 0;
+        if (g >= 0m) return 1;
+        return 3;
     }
 
     public static CuratedFilterResult<BdSpfPick> FilterBdSteady(IReadOnlyList<BdSpfPick> steady)
@@ -262,6 +280,10 @@ public static class BoardCuratedDisplay
             // 从精选剔除（display=all 仍保留观察）。
             if (gap is decimal gn && gn < 0m)
             { excluded.Add(Exclude(pick, "model-market-negative", "model-market-negative")); continue; }
+
+            var netEv65 = BdNetEv65(pick);
+            if (netEv65 is decimal ev && ev < MinBdCuratedNetEv65)
+            { excluded.Add(Exclude(pick, "bd-low-net-ev65", $"bd-low-net-ev65:{ev:0.###}")); continue; }
 
             var tier = BdModelMarketPreferTier(gap);
             var prob = pick.HandicapProbability ?? 0m;

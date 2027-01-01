@@ -549,7 +549,7 @@ public sealed class CollectionService
         {
             log?.Report($"无需采集必发（{from:MM-dd HH:mm}~{to:MM-dd HH:mm}，间隔 {recheckMinutes} 分钟）");
             await _sync.WriteAsync(logTask ?? "exchange", "500", "IDLE", 0, "无待采集赛事", ct);
-            return CollectionResult.Ok(0, "无待采集赛事");
+            return CollectionResult.Skipped("无待采集赛事");
         }
 
         log?.Report($"必发采集 {matches.Count} 场（{from:MM-dd HH:mm}~{to:MM-dd HH:mm}，间隔 {recheckMinutes} 分钟）");

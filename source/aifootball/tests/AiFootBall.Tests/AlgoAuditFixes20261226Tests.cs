@@ -327,9 +327,10 @@ public sealed class AlgoAuditFixes20261226Tests
     [Fact]
     public void Batch1_BoardCurated_BdTierPrefersPositiveEdge_AndDriftIgnoresFavorableDrop()
     {
-        Assert.Equal(0, BoardCuratedDisplay.BdModelMarketPreferTier(2.0m));
-        Assert.Equal(1, BoardCuratedDisplay.BdModelMarketPreferTier(8.0m));
-        Assert.Equal(2, BoardCuratedDisplay.BdModelMarketPreferTier(-2.0m));
+        Assert.Equal(0, BoardCuratedDisplay.BdModelMarketPreferTier(8.0m));
+        Assert.Equal(1, BoardCuratedDisplay.BdModelMarketPreferTier(2.0m));
+        Assert.Equal(2, BoardCuratedDisplay.BdModelMarketPreferTier(null));
+        Assert.Equal(3, BoardCuratedDisplay.BdModelMarketPreferTier(-2.0m));
 
         var drop = new MilkCuratedInput(
             JcPlayTypes.Jq, "英超", false, 3.3m, 4.65m, 3.3m, 23m, true, false, true, 0.74m, 0.76m, 1);

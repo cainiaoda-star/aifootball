@@ -1053,9 +1053,11 @@ public sealed class JobScheduler
                 break;
             }
 
+            // odds-sample 关闭期间，odds-backfill（每日 12:20）把窗口覆盖到未来 72 小时，
+            // 配合 OddsRepository 优先排未开赛的 BettingCard/竞彩场次，在既有 Limit=250 预算内先采赛前 EU/AH/OU。
             case "odds-backfill":
                 result = await _collection.CollectOddsAsync(
-                    new DateTime(2005, 1, 1), DateTime.Now.AddHours(2), true, job.Limit, null, null, ct);
+                    new DateTime(2005, 1, 1), DateTime.Now.AddHours(72), true, job.Limit, null, null, ct);
                 break;
 
             // 竞彩固定奖金四类玩法采样（让球胜平负/胜平负/比分/总进球/半全场），
