@@ -2356,6 +2356,8 @@ app.MapGet("/api/milk/picks", async (MilkPickRepository repo, MultiMarketFusionS
 // EU+AH+OU 多盘口 Logistic 残差融合只读影子对照（不改动任何正式推荐）。
 app.MapGet("/api/shadow/fusion", async (MultiMarketFusionShadowRepository shadowRepo, int? days, CancellationToken ct) =>
     Results.Ok(await shadowRepo.GetShadowReportAsync(days ?? 30, ct)));
+app.MapGet("/api/shadow/jq-ou", async (MultiMarketFusionShadowRepository shadowRepo, int? days, CancellationToken ct) =>
+    Results.Ok(await shadowRepo.GetJqOuShadowReportAsync(days ?? 60, ct)));
 
 // 撤榜明细（2026-11-09）：推荐页下方「撤榜展示区」的唯一数据源。
 // 刻意和 /api/milk/picks 分开：那边回答「现在能买什么」，这边回答「推过又收回的」。

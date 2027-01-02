@@ -186,7 +186,112 @@ public sealed class MultiMarketFusionShadowRepository
         };
     }
 
+    /// <summary>
+    /// 纯只读 JQ 大小球条件基线影子对照：统计近 N 天官方已发布 JQ 推荐的赛前 OU 覆盖、
+    /// 若按 <see cref="JqOuLineBaseline"/> 选主档有多少场会改判，以及已结算子集的表现（不改动正式推荐）。
+    /// </summary>
+    public async Task<JqOuShadowReport> GetJqOuShadowReportAsync(int days = 60, CancellationToken ct = default)
+    {
+        var n = Math.Clamp(days, 1, 180);
+        await using var conn = await _factory.OpenAsync(ct);
+        var rows = (await conn.QueryAsync<JqOuShadowRow>(new CommandDefinition(
+            @"WITH JQ AS (
+                  SELECT p.PickDate, p.MatchId, p.MatchNo, p.OptionCode, p.Odds, p.Hit, p.ActualScore,
+                         ROW_NUMBER() OVER (PARTITION BY p.PickDate, p.MatchId, p.OptionCode ORDER BY p.PickId ASC) AS rn
+                  FROM dbo.FbMilkPick p
+                  JOIN dbo.FbMilkRun r ON r.RunId = p.RunId AND r.Status = 'success'
+                  WHERE p.PlayType = 'JQ' AND p.Voided = 0
+                    AND p.PickDate >= DATEADD(day, -@n, CAST(SYSDATETIME() AS DATE))
+              ),
+              OU AS (
+                  SELECT o.MatchId, o.TotalLine,
+                         ROW_NUMBER() OVER (PARTITION BY o.MatchId ORDER BY o.CapturedAt DESC) AS rn
+                  FROM dbo.FbOdds o
+                  JOIN dbo.FbMatch m ON m.MatchId = o.MatchId
+                  WHERE o.OddsType = 'OU' AND o.CompanyId = 0 AND o.IsOpening = 0
+                    AND o.TotalLine IS NOT NULL AND o.CapturedAt <= m.MatchTime
+              )
+              SELECT j.PickDate, j.MatchId, j.MatchNo, j.OptionCode, j.Odds, j.Hit,
+                     m.HomeScore, m.AwayScore, ou.TotalLine
+              FROM JQ j
+              LEFT JOIN dbo.FbMatch m ON m.MatchId = j.MatchId
+              LEFT JOIN OU ou ON ou.MatchId = j.MatchId AND ou.rn = 1
+              WHERE j.rn = 1
+              ORDER BY j.PickDate DESC, j.MatchId DESC",
+            new { n }, cancellationToken: ct))).ToList();
+
+        var items = new List<JqOuShadowItem>(rows.Count);
+        int withOu = 0, wouldSwitch = 0, settledWithOu = 0, currHits = 0, condHits = 0;
+
+        foreach (var r in rows)
+        {
+            var bucket = JqOuLineBaseline.BucketName(r.TotalLine);
+            var condTop = JqOuLineBaseline.TopOptionCode(r.TotalLine);
+            var condPct = JqOuLineBaseline.Pct(r.TotalLine, r.OptionCode);
+            var hasOu = r.TotalLine is > 0m;
+            if (hasOu) withOu++;
+            var switched = hasOu && !string.Equals(r.OptionCode, condTop, StringComparison.Ordinal);
+            if (switched) wouldSwitch++;
+
+            bool? condHit = null;
+            if (hasOu && r.Hit is not null)
+            {
+                settledWithOu++;
+                if (r.Hit == true) currHits++;
+                if (r.HomeScore is int hs && r.AwayScore is int as_)
+                {
+                    var totalGoals = hs + as_;
+                    var topGoals = int.TryParse(condTop, out var tg) ? tg : -1;
+                    condHit = topGoals >= 7 ? totalGoals >= 7 : totalGoals == topGoals;
+                    if (condHit == true) condHits++;
+                }
+            }
+
+            items.Add(new JqOuShadowItem
+            {
+                PickDate = r.PickDate.ToString("yyyy-MM-dd"),
+                MatchId = r.MatchId,
+                MatchNo = r.MatchNo ?? "",
+                PickedCode = r.OptionCode,
+                Odds = r.Odds,
+                TotalLine = r.TotalLine,
+                OuBucket = bucket,
+                CondPct = condPct,
+                CondTopCode = condTop,
+                WouldSwitch = switched,
+                Hit = r.Hit,
+                CondTopHit = condHit
+            });
+        }
+
+        return new JqOuShadowReport
+        {
+            Days = n,
+            TotalPicks = rows.Count,
+            WithPreOu = withOu,
+            WouldSwitchCount = wouldSwitch,
+            SettledWithOu = settledWithOu,
+            CurrHitsWithOu = currHits,
+            CondTopHitsWithOu = condHits,
+            Note = "纯只读影子对照（不改动正式推荐）；2027-01-02 起新回补覆盖赛前 OU，攒够一个完整受注周后再评估是否切线上。",
+            RecentItems = items.Take(20).ToList()
+        };
+    }
+
     private static int ArgMax3(double a, double b, double c) => a >= b && a >= c ? 0 : (b >= c ? 1 : 2);
+
+    private sealed class JqOuShadowRow
+    {
+        public DateTime PickDate { get; set; }
+        public long MatchId { get; set; }
+        public string? MatchNo { get; set; }
+        public string OptionCode { get; set; } = "";
+        public decimal Odds { get; set; }
+        public bool? Hit { get; set; }
+        public int? HomeScore { get; set; }
+        public int? AwayScore { get; set; }
+        public decimal? TotalLine { get; set; }
+    }
 
     private sealed class JqOddsRow
     {
@@ -248,4 +353,33 @@ public sealed class FusionShadowReport
     public int FlipBaseHits { get; set; }
     public int FlipFusionHits { get; set; }
     public string Note { get; set; } = "";
+}
+
+public sealed class JqOuShadowReport
+{
+    public int Days { get; set; }
+    public int TotalPicks { get; set; }
+    public int WithPreOu { get; set; }
+    public int WouldSwitchCount { get; set; }
+    public int SettledWithOu { get; set; }
+    public int CurrHitsWithOu { get; set; }
+    public int CondTopHitsWithOu { get; set; }
+    public string Note { get; set; } = "";
+    public List<JqOuShadowItem> RecentItems { get; set; } = new();
+}
+
+public sealed class JqOuShadowItem
+{
+    public string PickDate { get; set; } = "";
+    public long MatchId { get; set; }
+    public string MatchNo { get; set; } = "";
+    public string PickedCode { get; set; } = "";
+    public decimal Odds { get; set; }
+    public decimal? TotalLine { get; set; }
+    public string OuBucket { get; set; } = "";
+    public decimal? CondPct { get; set; }
+    public string CondTopCode { get; set; } = "";
+    public bool WouldSwitch { get; set; }
+    public bool? Hit { get; set; }
+    public bool? CondTopHit { get; set; }
 }

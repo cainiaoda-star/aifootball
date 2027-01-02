@@ -196,7 +196,11 @@ public static class OptionBaseline
     /// 竞彩总进球 8 档全库实测概率（%），2023-08 起 269091 场。
     /// 索引即档位：0~6 球 + 7 球及以上（7+ 由 7/8/9/10/11/12/13/14/15/16 球累加，合计 3.86%）。
     /// </summary>
-    private static readonly decimal[] JqAll = { 7.35m, 17.06m, 22.31m, 21.13m, 14.77m, 8.93m, 4.58m, 3.86m };
+    private static readonly decimal[] JqAll = JqOuLineBaseline.JqAll;
+
+    /// <summary>纯影子对照入口：按赛前 500 OU 盘口查总进球条件基线（缺盘口回退 <see cref="JqAll"/>）。</summary>
+    public static decimal? JqByOuLine(decimal? totalLine, string optionCode)
+        => JqOuLineBaseline.Pct(totalLine, optionCode);
 
     /// <summary>
     /// 取某联赛某玩法某档位的实测概率（百分数）。返回 null = 该档位没有基线，
