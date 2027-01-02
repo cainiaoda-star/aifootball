@@ -291,10 +291,20 @@ public static class BoardCuratedDisplay
         }
 
         var usedMatches = new HashSet<long>();
+        var usedNoKeys = new HashSet<string>(StringComparer.Ordinal);
         foreach (var c in candidates.OrderBy(x => x.Tier).ThenByDescending(x => x.Prob).ThenBy(x => x.InputIndex))
         {
-            if (c.Item.MatchId > 0 && !usedMatches.Add(c.Item.MatchId))
-            { excluded.Add(Exclude(c.Item, "same-match", "same-match-curated")); continue; }
+            if (c.Item.MatchId > 0)
+            {
+                if (!usedMatches.Add(c.Item.MatchId))
+                { excluded.Add(Exclude(c.Item, "same-match", "same-match-curated")); continue; }
+            }
+            else if (!string.IsNullOrWhiteSpace(c.Item.MatchNo))
+            {
+                var key = $"{c.Item.MatchNo.Trim()}|{c.Item.MatchTime:yyyyMMddHHmm}";
+                if (!usedNoKeys.Add(key))
+                { excluded.Add(Exclude(c.Item, "same-match", "same-match-curated")); continue; }
+            }
             shown.Add(c.Item);
         }
 

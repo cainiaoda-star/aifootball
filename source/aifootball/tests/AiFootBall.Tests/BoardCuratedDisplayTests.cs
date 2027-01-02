@@ -292,6 +292,40 @@ public sealed class BoardCuratedDisplayTests
         Assert.Contains(result.Excluded, e => e.ReasonCode == "bd-low-net-ev65" && e.Item.MatchNo == "low");
     }
 
+    [Fact]
+    public void FilterBd_BoundaryChecks_Gap5_Gap15_NetEv60_HandicapOdds_MatchIdZeroDedup()
+    {
+        // gap == 5m -> Tier 0
+        Assert.Equal(0, BoardCuratedDisplay.BdModelMarketPreferTier(5m));
+        Assert.Equal(1, BoardCuratedDisplay.BdModelMarketPreferTier(4.99m));
+
+        // gap == 15m -> hard blocked
+        var gap15 = BdPick(0, "\u82f1\u8d85", model: 55, market: 40, prob: 55, no: "g15");
+        Assert.Contains(BoardCuratedDisplay.FilterBdSteady(new[] { gap15 }).Excluded, e => e.ReasonCode == "model-market");
+
+        // NetEv65 threshold + HandicapOdds preferred over Odds
+        var exactHigh = BdPick(0, "\u82f1\u8d85", model: 50, market: 48, prob: 50, no: "ev_ok");
+        exactHigh.HandicapOdds = 1.847m; // 0.50 * 1.847 * 0.65 = 0.600275 >= 0.60
+        exactHigh.Odds = 1.20m;          // HandicapOdds must win over Odds
+        Assert.Single(BoardCuratedDisplay.FilterBdSteady(new[] { exactHigh }).Shown);
+        Assert.True(BoardCuratedDisplay.BdNetEv65(exactHigh) >= BoardCuratedDisplay.MinBdCuratedNetEv65);
+
+        var justBelow = BdPick(0, "\u82f1\u8d85", model: 50, market: 48, prob: 50, no: "ev_low");
+        justBelow.HandicapOdds = 1.846m; // 0.50 * 1.846 * 0.65 = 0.59995 < 0.60
+        justBelow.Odds = 3.00m;          // HandicapOdds must win over Odds
+        Assert.Contains(BoardCuratedDisplay.FilterBdSteady(new[] { justBelow }).Excluded, e => e.ReasonCode == "bd-low-net-ev65");
+
+        // MatchId == 0 deduplicated by MatchNo + MatchTime
+        var t = new DateTime(2027, 1, 2, 22, 50, 0);
+        var z1 = BdPick(0, "\u82f1\u8d85", model: 45, market: 40, prob: 60, no: "12");
+        z1.MatchId = 0; z1.MatchTime = t;
+        var z2 = BdPick(-1, "\u82f1\u8d85", model: 45, market: 40, prob: 58, no: "12");
+        z2.MatchId = 0; z2.MatchTime = t;
+        var zRes = BoardCuratedDisplay.FilterBdSteady(new[] { z1, z2 });
+        Assert.Single(zRes.Shown);
+        Assert.Contains(zRes.Excluded, e => e.ReasonCode == "same-match");
+    }
+
     [Theory]
     [InlineData(0, '3', "\u80dc", "\u8ba9\u80dc")]
     [InlineData(0, '1', "\u5e73\u5c40", "\u8ba9\u5e73")]

@@ -27,10 +27,12 @@ public sealed class MultiMarketFusionShadowRepository
         await using var conn = await _factory.OpenAsync(ct);
         var rows = await conn.QueryAsync<JqOddsRow>(new CommandDefinition(
             @"WITH L AS (
-                  SELECT MatchId, OptionCode, Odds,
-                         ROW_NUMBER() OVER (PARTITION BY MatchId, OptionCode ORDER BY CapturedAt DESC, Id DESC) AS rn
-                  FROM dbo.FbJcOddsHistory
-                  WHERE PlayType = 'JQ' AND Odds > 1 AND MatchId IN @ids
+                  SELECT h.MatchId, h.OptionCode, h.Odds,
+                         ROW_NUMBER() OVER (PARTITION BY h.MatchId, h.OptionCode ORDER BY h.CapturedAt DESC, h.Id DESC) AS rn
+                  FROM dbo.FbJcOddsHistory h
+                  JOIN dbo.FbMatch m ON m.MatchId = h.MatchId
+                  WHERE h.PlayType = 'JQ' AND h.Odds > 1 AND h.MatchId IN @ids
+                    AND m.MatchTime IS NOT NULL AND h.CapturedAt <= m.MatchTime
               )
               SELECT MatchId, OptionCode, Odds FROM L WHERE rn = 1",
             new { ids }, cancellationToken: ct));

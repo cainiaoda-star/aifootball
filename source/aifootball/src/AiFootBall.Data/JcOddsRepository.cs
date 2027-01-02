@@ -296,16 +296,16 @@ DELETE FROM dbo.FbMatchTrend WHERE MatchId IN @ids;
            ROW_NUMBER() OVER (PARTITION BY h.MatchId, h.PlayType, h.OptionCode ORDER BY h.CapturedAt)      AS rf,
            ROW_NUMBER() OVER (PARTITION BY h.MatchId, h.PlayType, h.OptionCode ORDER BY h.CapturedAt DESC) AS rl
     FROM dbo.FbJcOddsHistory h
-    LEFT JOIN dbo.FbMatch m ON m.MatchId = h.MatchId
-    WHERE h.MatchId IN @ids AND h.Odds > 1 AND (m.MatchTime IS NULL OR h.CapturedAt <= m.MatchTime)
+    JOIN dbo.FbMatch m ON m.MatchId = h.MatchId
+    WHERE h.MatchId IN @ids AND h.Odds > 1 AND m.MatchTime IS NOT NULL AND h.CapturedAt <= m.MatchTime
 ), f AS (SELECT * FROM s WHERE rf = 1),
    l AS (SELECT * FROM s WHERE rl = 1),
    agg AS (
     SELECT h.MatchId, h.PlayType, MIN(h.CapturedAt) AS FirstAt, MAX(h.CapturedAt) AS LastAt,
            COUNT(DISTINCT h.CapturedAt) AS Rounds, COUNT(DISTINCT h.OptionCode) AS Options
     FROM dbo.FbJcOddsHistory h
-    LEFT JOIN dbo.FbMatch m ON m.MatchId = h.MatchId
-    WHERE h.MatchId IN @ids AND h.Odds > 1 AND (m.MatchTime IS NULL OR h.CapturedAt <= m.MatchTime)
+    JOIN dbo.FbMatch m ON m.MatchId = h.MatchId
+    WHERE h.MatchId IN @ids AND h.Odds > 1 AND m.MatchTime IS NOT NULL AND h.CapturedAt <= m.MatchTime
     GROUP BY h.MatchId, h.PlayType
    ),
    ft AS (SELECT MatchId, PlayType, OptionCode, OptionName, Odds FROM (
@@ -330,7 +330,7 @@ DELETE FROM dbo.FbMatchTrend WHERE MatchId IN @ids;
                  SUM(CASE WHEN ChangePct < 0 THEN 1 ELSE 0 END) AS DownCount,
                  MIN(MoveAt) AS FirstMoveAt, MAX(MoveAt) AS LastMoveAt,
                  SUM(CASE WHEN MinutesToKick IS NOT NULL AND MinutesToKick <= 180 THEN 1 ELSE 0 END) AS LateMoves
-          FROM dbo.FbOddsMove WHERE MatchId IN @ids AND (MatchTime IS NULL OR MoveAt <= MatchTime) GROUP BY MatchId, PlayType),
+          FROM dbo.FbOddsMove WHERE MatchId IN @ids AND MatchTime IS NOT NULL AND MoveAt <= MatchTime GROUP BY MatchId, PlayType),
    p AS (
     SELECT a.MatchId, a.PlayType, a.FirstAt, a.LastAt, a.Rounds, a.Options,
            ft.OptionCode AS FCode, ft.OptionName AS FName, ft.Odds AS FOdds,
@@ -542,9 +542,9 @@ FROM ins;";
                 @"WITH t AS (
                       SELECT h.MatchId, h.PlayType, h.OptionCode, MAX(h.CapturedAt) AS lastAt
                       FROM dbo.FbJcOddsHistory h
-                      LEFT JOIN dbo.FbMatch m ON m.MatchId = h.MatchId
+                      JOIN dbo.FbMatch m ON m.MatchId = h.MatchId
                       WHERE h.MatchId IN @mids AND h.CapturedAt < @before
-                        AND h.Odds > 1 AND (m.MatchTime IS NULL OR h.CapturedAt <= m.MatchTime)
+                        AND h.Odds > 1 AND m.MatchTime IS NOT NULL AND h.CapturedAt <= m.MatchTime
                       GROUP BY h.MatchId, h.PlayType, h.OptionCode
                   )
                   SELECT h.MatchId, h.PlayType, h.OptionCode, h.Odds, h.CapturedAt
@@ -586,7 +586,7 @@ FROM ins;";
                          DATEDIFF(minute, @at, m.MatchTime)
                   FROM dbo.FbMatch m
                   WHERE m.MatchId = @mid
-                    AND (m.MatchTime IS NULL OR @at <= m.MatchTime)
+                    AND m.MatchTime IS NOT NULL AND @at <= m.MatchTime
                     AND NOT EXISTS (SELECT 1 FROM dbo.FbOddsMove d
                                     WHERE d.MatchId = @mid AND d.PlayType = @pt
                                       AND d.OptionCode = @code AND d.MoveAt = @at)",
@@ -612,8 +612,8 @@ FROM ins;";
         var anchor = await conn.QueryFirstOrDefaultAsync<(long? MatchId, DateTime CapturedAt)?>(new CommandDefinition(
             @"SELECT TOP 1 h.MatchId, h.CapturedAt
               FROM dbo.FbJcOddsHistory h
-              LEFT JOIN dbo.FbMatch m ON m.MatchId = h.MatchId
-              WHERE h.MatchNo = @no AND h.Odds > 1 AND (m.MatchTime IS NULL OR h.CapturedAt <= m.MatchTime)
+              JOIN dbo.FbMatch m ON m.MatchId = h.MatchId
+              WHERE h.MatchNo = @no AND h.Odds > 1 AND m.MatchTime IS NOT NULL AND h.CapturedAt <= m.MatchTime
               ORDER BY h.CapturedAt DESC", new { no = matchNo }, cancellationToken: ct));
         if (anchor is null) return null;
 
@@ -623,8 +623,8 @@ FROM ins;";
         var times = (await conn.QueryAsync<DateTime>(new CommandDefinition(
             $@"SELECT DISTINCT TOP 2 h.CapturedAt
                FROM dbo.FbJcOddsHistory h
-               LEFT JOIN dbo.FbMatch m ON m.MatchId = h.MatchId
-               WHERE {scopeSql} AND h.Odds > 1 AND (m.MatchTime IS NULL OR h.CapturedAt <= m.MatchTime)
+               JOIN dbo.FbMatch m ON m.MatchId = h.MatchId
+               WHERE {scopeSql} AND h.Odds > 1 AND m.MatchTime IS NOT NULL AND h.CapturedAt <= m.MatchTime
                ORDER BY h.CapturedAt DESC",
             new { no = matchNo, mid = anchor.Value.MatchId, anchorAt = anchor.Value.CapturedAt }, cancellationToken: ct))).ToList();
         if (times.Count == 0) return null;
@@ -636,8 +636,8 @@ FROM ins;";
         var latest = await conn.QueryAsync<JcOddsHistoryPoint>(new CommandDefinition(
             $@"SELECT h.*
                FROM dbo.FbJcOddsHistory h
-               LEFT JOIN dbo.FbMatch m ON m.MatchId = h.MatchId
-               WHERE {scopeSql} AND h.CapturedAt = @at AND h.Odds > 1 AND (m.MatchTime IS NULL OR h.CapturedAt <= m.MatchTime)",
+               JOIN dbo.FbMatch m ON m.MatchId = h.MatchId
+               WHERE {scopeSql} AND h.CapturedAt = @at AND h.Odds > 1 AND m.MatchTime IS NOT NULL AND h.CapturedAt <= m.MatchTime",
             new { no = matchNo, mid = anchor.Value.MatchId, anchorAt = anchor.Value.CapturedAt, at = latestAt }, cancellationToken: ct));
 
         // 上一次采样的选项（算涨跌）
@@ -647,8 +647,8 @@ FROM ins;";
             var prev = await conn.QueryAsync<JcOddsHistoryPoint>(new CommandDefinition(
                 $@"SELECT h.*
                    FROM dbo.FbJcOddsHistory h
-                   LEFT JOIN dbo.FbMatch m ON m.MatchId = h.MatchId
-                   WHERE {scopeSql} AND h.CapturedAt = @at AND h.Odds > 1 AND (m.MatchTime IS NULL OR h.CapturedAt <= m.MatchTime)",
+                   JOIN dbo.FbMatch m ON m.MatchId = h.MatchId
+                   WHERE {scopeSql} AND h.CapturedAt = @at AND h.Odds > 1 AND m.MatchTime IS NOT NULL AND h.CapturedAt <= m.MatchTime",
                 new { no = matchNo, mid = anchor.Value.MatchId, anchorAt = anchor.Value.CapturedAt, at = prevAt }, cancellationToken: ct));
             foreach (var p in prev)
                 prevMap[$"{p.PlayType}|{p.OptionCode}"] = p.Odds;
