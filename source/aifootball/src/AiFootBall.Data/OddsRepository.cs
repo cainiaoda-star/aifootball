@@ -208,9 +208,9 @@ WHERE m.MatchTime >= @From AND m.MatchTime < @To
        OR m.OddsCheckedAt IS NULL
        OR (m.OddsStatus IN (0, 2) AND m.OddsCheckedAt < DATEADD(HOUR, -20, SYSDATETIME())))
 ORDER BY
-  -- 未开赛的受注场次（BettingCard / 竞彩）最优先，确保每日回补先拿到赛前 EU/AH/OU；
-  -- 其次历史竞彩 / BettingCard，其余垫底。
-  CASE WHEN m.MatchTime >= DATEADD(HOUR, -1, SYSDATETIME())
+  -- 未开赛（留 10 分钟安全缓冲）的受注场次（BettingCard / 竞彩）最优先，确保每日回补先拿到赛前 EU/AH/OU，
+  -- 避免刚开赛场次被排进队首写成赛后盘；其次历史竞彩 / BettingCard，其余垫底。
+  CASE WHEN m.MatchTime >= DATEADD(MINUTE, 10, SYSDATETIME())
             AND (EXISTS (SELECT 1 FROM dbo.BettingCard c WHERE c.MatchId = m.MatchId)
                  OR EXISTS (SELECT 1 FROM dbo.FbJcOddsHistory j WHERE j.MatchId = m.MatchId)) THEN 0
        WHEN EXISTS (SELECT 1 FROM dbo.FbJcOddsHistory j WHERE j.MatchId = m.MatchId) THEN 1

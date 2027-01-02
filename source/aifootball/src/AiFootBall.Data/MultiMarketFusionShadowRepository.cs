@@ -76,7 +76,7 @@ public sealed class MultiMarketFusionShadowRepository
                     AVG(CASE WHEN o.IsOpening=0 THEN CAST(o.KellyLoss AS float) END) AS EuKa,
                     COUNT(DISTINCT CASE WHEN o.IsOpening=0 THEN o.CompanyId END) AS EuN
                   FROM dbo.FbOdds o JOIN FM ON FM.MatchId = o.MatchId
-                  WHERE o.OddsType='EU' AND (o.IsOpening=1 OR o.CapturedAt <= FM.MatchTime)
+                  WHERE o.OddsType='EU' AND o.CapturedAt <= FM.MatchTime
                   GROUP BY o.MatchId
               ),
               AH AS (
@@ -91,7 +91,7 @@ public sealed class MultiMarketFusionShadowRepository
                     STDEV(CASE WHEN o.IsOpening=0 THEN CAST(o.HomeWater AS float) END) AS AhStdHw,
                     COUNT(DISTINCT CASE WHEN o.IsOpening=0 THEN o.CompanyId END) AS AhN
                   FROM dbo.FbOdds o JOIN FM ON FM.MatchId = o.MatchId
-                  WHERE o.OddsType='AH' AND (o.IsOpening=1 OR o.CapturedAt <= FM.MatchTime)
+                  WHERE o.OddsType='AH' AND o.CapturedAt <= FM.MatchTime
                   GROUP BY o.MatchId
               ),
               OU AS (
@@ -106,7 +106,7 @@ public sealed class MultiMarketFusionShadowRepository
                     STDEV(CASE WHEN o.IsOpening=0 THEN CAST(o.OverWater AS float) END) AS OuStdOw,
                     COUNT(DISTINCT CASE WHEN o.IsOpening=0 THEN o.CompanyId END) AS OuN
                   FROM dbo.FbOdds o JOIN FM ON FM.MatchId = o.MatchId
-                  WHERE o.OddsType='OU' AND (o.IsOpening=1 OR o.CapturedAt <= FM.MatchTime)
+                  WHERE o.OddsType='OU' AND o.CapturedAt <= FM.MatchTime
                   GROUP BY o.MatchId
               )
               SELECT fm.MatchId, fm.MatchTime, fm.HomeScore, fm.AwayScore,
