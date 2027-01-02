@@ -22,11 +22,14 @@ public class JobIntervalTests
         var root = FitTraceTests.SourceRoot();
         var jobs = File.ReadAllText(Path.Combine(root, "src", "AiFootBall.Api", "jobs.json"));
         Assert.Contains("\"Name\": \"save-recommendations\"", jobs, StringComparison.Ordinal);
+        Assert.Contains("\"Name\": \"save-steady-picks\"", jobs, StringComparison.Ordinal);
         Assert.Contains("\"IntervalMinutes\": 40", jobs, StringComparison.Ordinal);
         Assert.DoesNotContain("40 8,11,16,20", jobs, StringComparison.Ordinal);
+        Assert.DoesNotContain("50 8,11,16,20", jobs, StringComparison.Ordinal);
         Assert.DoesNotContain("milk-retry-check", jobs, StringComparison.Ordinal);
         var scheduler = File.ReadAllText(Path.Combine(root, "src", "AiFootBall.Sources", "JobScheduler.cs"));
         Assert.Contains("RecollectDailyCardsAsync", scheduler, StringComparison.Ordinal);
         Assert.Contains("MilkBatchGate.DailyTask", scheduler, StringComparison.Ordinal);
+        Assert.Contains("稳胆保存失败，重跑一次", scheduler, StringComparison.Ordinal);
     }
 }

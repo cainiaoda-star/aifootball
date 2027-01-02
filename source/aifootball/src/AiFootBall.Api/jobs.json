@@ -143,7 +143,9 @@
       },
       {
         "Name": "save-steady-picks",
-        "Cron": "50 8,11,16,20 * * *",
+        "Cron": "0 0 * * *",
+        "IntervalMinutes": 40,
+        "IntervalOffsetMinutes": 0,
         "Type": "save-steady-picks",
         "Enabled": true
       },

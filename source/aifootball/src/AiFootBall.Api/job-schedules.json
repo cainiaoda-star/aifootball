@@ -99,7 +99,7 @@
   },
   {
     "name": "save-steady-picks",
-    "cron": "50 8,11,16,20 * * *",
+    "cron": "0 0 * * *",
     "enabled": true,
     "hours": 24,
     "recheckMinutes": 25

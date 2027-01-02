@@ -134,7 +134,7 @@ public sealed class JobScheduler
         ["bd-spf-settle"] = TimeSpan.FromMinutes(10),
         // 2026-11-09 加：稳胆出榜要跑一遍竞彩卡片管线（和 save-recommendations 同源），给 30 分钟；
         // 结算只读写本库，10 分钟足够，多给纯属兜底。
-        ["save-steady-picks"] = TimeSpan.FromMinutes(30),
+        ["save-steady-picks"] = TimeSpan.FromMinutes(60),
         ["steady-settle"] = TimeSpan.FromMinutes(10),
         // 2026-11-10 加：终版价回填只读写本库（两条按索引 seek 的 UPDATE），秒级完成。
         ["finalize-prices"] = TimeSpan.FromMinutes(10),
@@ -1350,26 +1350,15 @@ public sealed class JobScheduler
                     result = CollectionResult.Fail("稳胆依赖未注入");
                     break;
                 }
-                var steady = await _recommendation.BuildSteadyAsync(null, ct);
-                await _steady.EnsureTableAsync(ct);
-                // 一张都没出时不要执行 DELETE：否则一次「快照还没到」的早跑会把当天已发的注清空。
-                // 稳胆的规则是「赔率最低的三场」，早跑和晚跑可能完全不同，清空代价很大。
-                //
-                // 2026-11-10 修：按**注单自己的受注日**分组落库，不再一律用 DateTime.Today。
-                // 20:50 那轮页面已经切到次日期号，原来的写法会把「周三」的注存成「周二」，
-                // 而 SaveDayAsync 会先删当天的未结算行 —— 等于用次日的注覆盖当天的注。
-                var saved = 0;
-                foreach (var g in steady.Picks.GroupBy(p => p.PickDate ?? DateTime.Today))
-                    saved += await _steady.SaveDayAsync(g.Key, g.ToList(), ct);
-                var st = await _steady.GetStatsAsync(30, ct);
-                var dates = string.Join("/", steady.Picks.Select(p => p.PickDate ?? DateTime.Today)
-                    .Distinct().OrderBy(x => x).Select(x => x.ToString("MM-dd")));
-                result = CollectionResult.Ok(saved, steady.Picks.Count == 0
-                    ? $"稳胆：今日无符合条件场次（候选 {steady.Candidates}、名单外 {steady.Excluded}、"
-                      + $"超赔率上限 {steady.OverOdds}）；近 30 天 {st.Settled} 注 {st.Hits} 中（{st.HitPct:0.0}%）"
-                    : $"稳胆：{steady.Picks.Count} 注已落库（受注日 {dates}；候选 {steady.Candidates}，"
-                      + $"被每日上限截掉 {steady.CutByRank}）；近 30 天 {st.Settled} 注 {st.Hits} 中"
-                      + $"（{st.HitPct:0.0}%），回报 {st.Roi:0.000}");
+                try
+                {
+                    result = await SaveSteadyOnceAsync(ct);
+                }
+                catch (Exception ex) when (ex is not OperationCanceledException)
+                {
+                    _log?.Invoke($"[{DateTime.Now:HH:mm:ss}] 稳胆保存失败，重跑一次：{ex.Message}");
+                    result = await SaveSteadyOnceAsync(ct);
+                }
                 break;
             }
 
@@ -1696,5 +1685,27 @@ public sealed class JobScheduler
             }
             return CollectionResult.Fail(ex.Message);
         }
+    }
+
+    /// <summary>稳胆出榜并落库。一张都没出时不删当天已发的注。</summary>
+    private async Task<CollectionResult> SaveSteadyOnceAsync(CancellationToken ct)
+    {
+        if (_recommendation is null || _steady is null)
+            return CollectionResult.Fail("稳胆依赖未注入");
+        var steady = await _recommendation.BuildSteadyAsync(null, ct);
+        await _steady.EnsureTableAsync(ct);
+        // 2026-11-10：按注单自己的受注日分组落库，不再一律用 DateTime.Today。
+        var saved = 0;
+        foreach (var g in steady.Picks.GroupBy(p => p.PickDate ?? DateTime.Today))
+            saved += await _steady.SaveDayAsync(g.Key, g.ToList(), ct);
+        var st = await _steady.GetStatsAsync(30, ct);
+        var dates = string.Join("/", steady.Picks.Select(p => p.PickDate ?? DateTime.Today)
+            .Distinct().OrderBy(x => x).Select(x => x.ToString("MM-dd")));
+        return CollectionResult.Ok(saved, steady.Picks.Count == 0
+            ? $"稳胆：今日无符合条件场次（候选 {steady.Candidates}、名单外 {steady.Excluded}、"
+              + $"超赔率上限 {steady.OverOdds}）；近 30 天 {st.Settled} 注 {st.Hits} 中（{st.HitPct:0.0}%）"
+            : $"稳胆：{steady.Picks.Count} 注已落库（受注日 {dates}；候选 {steady.Candidates}，"
+              + $"被每日上限截掉 {steady.CutByRank}）；近 30 天 {st.Settled} 注 {st.Hits} 中"
+              + $"（{st.HitPct:0.0}%），回报 {st.Roi:0.000}");
     }
 }
