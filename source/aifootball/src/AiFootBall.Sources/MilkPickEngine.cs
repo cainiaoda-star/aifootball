@@ -1130,6 +1130,9 @@ public static class MilkPickEngine
     /// <inheritdoc cref="MinScoreProbability"/>
     public const decimal MinGoalProbability = 10.0m;
 
+    /// <summary>胜平负（SPF）进入大奶主榜的最低概率（%），与精选地板 CuratedMinSpfNspfModelPct 对齐。</summary>
+    public const decimal MinSpfProbability = 55.0m;
+
     /// <summary>按玩法取门槛命中率。新增玩法忘了配会返回 0（不设闸），编译期不报错，别漏。</summary>
     public static decimal ProbabilityFloor(string playType) => playType switch
     {
@@ -1137,6 +1140,7 @@ public static class MilkPickEngine
         JcPlayTypes.Bq => MinHalfFullProbability,
         JcPlayTypes.Jq => MinGoalProbability,
         JcPlayTypes.Nspf => MinNspfProbability,
+        JcPlayTypes.Spf => MinSpfProbability,
         _ => 0m
     };
 
@@ -1752,10 +1756,31 @@ public static class MilkPickEngine
                 matchPicks.Add(Blended(Option(pt, r), p, pt.Odds, jqOver, pt.PlayType, jqNorm));
             }
 
-            // 2026-12-26（P0-2 / A2）：移除原 SPF 候选生成器（Odds >= 4.0m 与 blended >= 55m 数学互斥，
-            // 在 MarketWeightSpf = 0.7m 下即便纯模型 100% 混合上限仅 45.36%，属不可达死代码）。
-            // SPF 暂不进大奶榜；仍保留上方市场快照与后续方向闸/存档所需数据。
+            // 2027-01-02 修复：恢复高把握 SPF（胜平负）候选生成，去掉原数学互斥的 Odds >= 4.0m 死规则。
+            // 只看概率 >= MinSpfProbability (55%) 的方向，再走统一安全闸与价值闸（保留市场快照供后续方向闸/存档）。
             var spfOver = SnapshotComplete(points, JcPlayTypes.Spf) ? StandardOverRound(JcPlayTypes.Spf) : 0m;
+            var spfNorm = BlendNormalizer(points, JcPlayTypes.Spf, spfOver);
+            if (spfOver > 0m)
+            {
+                var pHomeSpf = grid.Where(c => c.Home > c.Away).Sum(c => c.P) / mass;
+                var pDrawSpf = grid.Where(c => c.Home == c.Away).Sum(c => c.P) / mass;
+                var pAwaySpf = grid.Where(c => c.Home < c.Away).Sum(c => c.P) / mass;
+                foreach (var pt in points.Where(p => p.PlayType == JcPlayTypes.Spf))
+                {
+                    var pSpf = pt.OptionCode switch
+                    {
+                        "3" => (decimal)pHomeSpf,
+                        "1" => (decimal)pDrawSpf,
+                        "0" => (decimal)pAwaySpf,
+                        _ => 0m
+                    };
+                    if (pSpf <= 0m || pt.Odds <= 1.01m) continue;
+                    var spfPick = Blended(Option(pt, r), pSpf, pt.Odds, spfOver, pt.PlayType, spfNorm);
+                    if (spfPick.ModelProbability < MinSpfProbability) continue;
+                    if (!PassesSafetyGate(spfPick) || !PassesValueGate(spfPick)) continue;
+                    matchPicks.Add(spfPick);
+                }
+            }
 
             // 半全场：上半场（λ×0.45）+ 下半场（λ×0.55）两段泊松合并，得到「半场结果 × 全场结果」的联合分布。
             // 早前把半场概率和全场概率直接相乘是错的——两者高度相关，那样算会把「负胜」这种
@@ -2793,8 +2818,9 @@ public static class MilkPickEngine
         // NSPF 保持 1：它在 PlayOrder 中排在 JQ 之前，放开到 2 会把同场 JQ 挤出 PerMatchMaxPicks=3 名额。
         [JcPlayTypes.Bq] = 0,
         [JcPlayTypes.Nspf] = 1,
-        [JcPlayTypes.Jq] = 0
-        // SPF 暂不进大奶榜（2026-12-26 P0-2 / A2）；比分不在这张表里（2026-11-16）。
+        [JcPlayTypes.Jq] = 0,
+        [JcPlayTypes.Spf] = 0
+        // 比分不在这张表里（2026-11-16）。
     };
 
     /* ---------------- 同一场的一致性 ---------------- */

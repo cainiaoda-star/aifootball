@@ -84,4 +84,40 @@ public sealed class JqOuLineBaselineTests
         Assert.Equal(26.74m, JqOuLineBaseline.Pct(2.50m, "2"));
         Assert.Equal(26.57m, JqOuLineBaseline.Pct(3.00m, "3"));
     }
+
+    [Fact]
+    public void SpfHighConfidence_IsGeneratedWithoutOldOdds4DeadRule()
+    {
+        var samples = new List<ScoreSample>();
+        for (var i = 0; i < 20; i++)
+        {
+            samples.Add(new ScoreSample { LeagueName = "英超", HomeTeam = "强主", AwayTeam = "弱" + i, HomeScore = 3, AwayScore = 0 });
+            samples.Add(new ScoreSample { LeagueName = "英超", HomeTeam = "弱客", AwayTeam = "强" + i, HomeScore = 0, AwayScore = 3 });
+        }
+        var model = ScorelineModel.Fit(samples);
+        var rec = new MatchRecommendation
+        {
+            Board = Boards.Jc,
+            MatchNo = "周六099",
+            MatchId = 999001,
+            LeagueName = "英超",
+            HomeTeam = "强主",
+            AwayTeam = "弱客",
+            MatchTime = DateTime.Today.AddHours(20),
+            TotalLine = 2.5m
+        };
+        var odds = new Dictionary<long, List<JcOddsHistoryPoint>>
+        {
+            [999001] = new()
+            {
+                new() { MatchId = 999001, PlayType = JcPlayTypes.Spf, OptionCode = "3", OptionName = "胜", Odds = 1.65m },
+                new() { MatchId = 999001, PlayType = JcPlayTypes.Spf, OptionCode = "1", OptionName = "平", Odds = 3.80m },
+                new() { MatchId = 999001, PlayType = JcPlayTypes.Spf, OptionCode = "0", OptionName = "负", Odds = 4.20m }
+            }
+        };
+        var picks = MilkPickEngine.Build(new[] { rec }, odds, model);
+        var spf = picks.FirstOrDefault(p => p.PlayType == JcPlayTypes.Spf && p.OptionCode == "3");
+        Assert.NotNull(spf);
+        Assert.True(spf!.ModelProbability >= 55m);
+    }
 }
