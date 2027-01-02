@@ -2,7 +2,7 @@ namespace AiFootBall.Core.Models;
 
 /// <summary>
 /// 既有三对补档：09:10 采集对 09:20 保存，17:30 对 17:40，19:00 对 19:10。
-/// 默认全部关闭。不成对就阻断。不新增时刻，也不改 <see cref="MilkBatchGate.CardSlots"/>。
+/// 默认全部关闭。不成对就阻断。不新增时刻。闸门时点以 <see cref="MilkBatchGate.CardSlots"/> 为准。
 /// </summary>
 public static class ExtraSlotPlan
 {
@@ -68,27 +68,44 @@ public static class ExtraSlotPlan
     }
 
     /// <summary>
-    /// 17:40 若没有 17:30 的新批次，16:30 的采集仍落在同一个出榜槽里，现有闸门会放行。
-    /// 这是「只开保存」必须由方案阻断的原因，不是闸门缺陷。
+    /// 17:40 的出榜槽是 17:10。16:30 的采集落在上一档，闸门拒绝。
+    /// 17:30 的采集仍落在 17:10 这一档，闸门放行。补档默认关闭，不靠放宽闸门。
     /// </summary>
     public static bool GateStillAllowsEarlierCaptureInSameSlot()
     {
         var day = new DateTime(2026, 11, 19);
-        var cap = day.AddHours(16).AddMinutes(30);
+        var earlier = day.AddHours(16).AddMinutes(30);
         var runAt = day.AddHours(17).AddMinutes(40);
-        var result = MilkBatchGate.Check(new MilkGateInput
+        var rejected = MilkBatchGate.Check(new MilkGateInput
         {
             RunAt = runAt,
-            Cap = cap,
+            Cap = earlier,
             Complete = true,
             Rec = new CardsSyncRec
             {
                 TaskName = MilkBatchGate.DailyTask,
-                FinishedAt = cap,
+                FinishedAt = earlier,
                 RowsAffected = 12,
                 Message = "ok"
             }
         });
-        return result.Published && result.Slot == day.AddHours(16).AddMinutes(30);
+        var paired = day.AddHours(17).AddMinutes(30);
+        var allowed = MilkBatchGate.Check(new MilkGateInput
+        {
+            RunAt = runAt,
+            Cap = paired,
+            Complete = true,
+            Rec = new CardsSyncRec
+            {
+                TaskName = MilkBatchGate.DailyTask,
+                FinishedAt = paired,
+                RowsAffected = 12,
+                Message = "ok"
+            }
+        });
+        return !rejected.Published
+            && rejected.Verdict == "no-capture-this-slot"
+            && allowed.Published
+            && allowed.Slot == MilkBatchGate.SlotOf(runAt);
     }
 }

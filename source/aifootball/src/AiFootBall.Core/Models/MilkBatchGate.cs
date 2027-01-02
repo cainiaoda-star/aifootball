@@ -152,10 +152,25 @@ public static class MilkBatchGate
     /// <summary>与 <c>JcSaleHours.Open</c> 同一时刻。Core 不引用 Sources，这里单独写死 09:00。</summary>
     public static readonly TimeOnly SaleOpen = new(9, 0);
 
-    public static readonly TimeOnly[] CardSlots =
+    /// <summary>推荐发布间隔（分钟）。从当天 00:00 起每 40 分钟一档。</summary>
+    public const int PublishEveryMinutes = 40;
+
+    /// <summary>受注采集比对应保存提前的分钟数。00:40 保存对应 00:30 采集。</summary>
+    public const int CardLeadMinutes = 10;
+
+    /// <summary>当天第一档采集相对 00:00 的分钟偏移。00:00 保存对应上一天 23:50。</summary>
+    public const int CardOffsetMinutes = PublishEveryMinutes - CardLeadMinutes;
+
+    /// <summary>当天受注采集时点：00:30 起每 40 分钟一档，直到 23:50。</summary>
+    public static readonly TimeOnly[] CardSlots = BuildCardSlots();
+
+    private static TimeOnly[] BuildCardSlots()
     {
-        new(8, 30), new(11, 30), new(16, 30), new(20, 30)
-    };
+        var slots = new TimeOnly[24 * 60 / PublishEveryMinutes];
+        for (var i = 0; i < slots.Length; i++)
+            slots[i] = TimeOnly.FromTimeSpan(TimeSpan.FromMinutes(CardOffsetMinutes + i * PublishEveryMinutes));
+        return slots;
+    }
 
     public const string DailyTask = "job:cards-daily";
     public const string ManualTask = "cards:manual";
@@ -171,8 +186,8 @@ public static class MilkBatchGate
             if (at <= runAt && (best is null || at > best))
                 best = at;
         }
-        // 早于当日第一个 slot：退到昨日 20:30
-        return best ?? day.AddDays(-1).Add(new TimeOnly(20, 30).ToTimeSpan());
+        // 早于当日第一个 slot：退到昨日最后一档采集（23:50）
+        return best ?? day.AddDays(-1).Add(CardSlots[^1].ToTimeSpan());
     }
 
     public static bool TimesClose(DateTime a, DateTime b)

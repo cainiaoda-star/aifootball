@@ -30,8 +30,14 @@ public sealed class CollectorOptions
 public sealed class ScheduledJob
 {
     public string Name { get; set; } = "";
-    /// <summary>标准 5 段 cron：分 时 日 月 周</summary>
+    /// <summary>标准 5 段 cron：分 时 日 月 周。IntervalMinutes 大于 0 时，触发时刻以间隔为准。</summary>
     public string Cron { get; set; } = "";
+
+    /// <summary>大于 0 时按这个分钟间隔触发，不再用 cron 计算下次时间。</summary>
+    public int IntervalMinutes { get; set; }
+
+    /// <summary>间隔起点相对当天 00:00 的分钟偏移。必须小于 IntervalMinutes。</summary>
+    public int IntervalOffsetMinutes { get; set; }
     /// <summary>lotto / football / odds-upcoming / odds-sample / odds-sample-late / odds-backfill / exchange</summary>
     public string Type { get; set; } = "";
     public bool Enabled { get; set; } = true;

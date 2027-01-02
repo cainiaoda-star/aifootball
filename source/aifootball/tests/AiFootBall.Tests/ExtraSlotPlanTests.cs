@@ -9,17 +9,20 @@ public class ExtraSlotPlanTests
     [Fact]
     public void Default_Off_Template_Matches_The_Three_Pairs_And_The_Gate()
     {
-        Assert.Equal(
-            new[] { new TimeOnly(8, 30), new TimeOnly(11, 30), new TimeOnly(16, 30), new TimeOnly(20, 30) },
-            MilkBatchGate.CardSlots);
+        Assert.Equal(36, MilkBatchGate.CardSlots.Length);
+        Assert.Contains(new TimeOnly(8, 30), MilkBatchGate.CardSlots);
+        Assert.Contains(new TimeOnly(16, 30), MilkBatchGate.CardSlots);
+        Assert.Contains(new TimeOnly(20, 30), MilkBatchGate.CardSlots);
 
         var entries = Load();
         Assert.Empty(ExtraSlotPlan.Blockers(entries));
         Assert.All(entries, e => Assert.False(e.Enabled));
         foreach (var pair in ExtraSlotPlan.Pairs)
         {
-            Assert.True(ExtraSlotPlan.GateAllowsPairedCapture(pair.Collect, pair.Save));
-            Assert.Equal(MilkBatchGate.SlotOf(new DateTime(2026, 11, 19).Add(pair.Save.ToTimeSpan())).TimeOfDay, ExpectedSlot(pair.Save));
+            var slot = MilkBatchGate.SlotOf(new DateTime(2026, 11, 19).Add(pair.Save.ToTimeSpan())).TimeOfDay;
+            Assert.Equal(ExpectedSlot(pair.Save), slot);
+            // 19:00 落在 19:10 这一档之前，现有 40 分钟闸门不放行。补档仍默认关闭。
+            Assert.Equal(pair.Collect >= TimeOnly.FromTimeSpan(slot), ExtraSlotPlan.GateAllowsPairedCapture(pair.Collect, pair.Save));
         }
         Assert.True(ExtraSlotPlan.GateStillAllowsEarlierCaptureInSameSlot());
 
@@ -43,8 +46,9 @@ public class ExtraSlotPlanTests
 
     private static TimeSpan ExpectedSlot(TimeOnly save)
     {
-        if (save == new TimeOnly(9, 20)) return new TimeSpan(8, 30, 0);
-        return new TimeSpan(16, 30, 0);
+        if (save == new TimeOnly(9, 20)) return new TimeSpan(9, 10, 0);
+        if (save == new TimeOnly(17, 40)) return new TimeSpan(17, 10, 0);
+        return new TimeSpan(19, 10, 0);
     }
 
     private static List<ExtraSlotPlan.Entry> Load()

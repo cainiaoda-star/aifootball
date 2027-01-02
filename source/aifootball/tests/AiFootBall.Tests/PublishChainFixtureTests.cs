@@ -482,8 +482,9 @@ public class PublishChainFixtureTests
 
         now = t0.AddMinutes(30);
         var stop = await svc.RecommendAllAndSaveAsync();
-        Assert.Equal("unrefreshed", stop.Outcome);
-        Assert.Contains("已重试一次", stop.Message);
+        // 16:40 起 30 分钟后是 17:10，出榜槽已换成 17:10。16:40 的采集不在这一档里。
+        Assert.Equal("gate-reject", stop.Outcome);
+        Assert.Contains("no-capture-this-slot", stop.Message);
         Assert.Equal(2, saves);
         Assert.Equal(0, boom.Calls);
     }

@@ -261,8 +261,12 @@ public class MilkBatchGateTests
     public void SlotOf_Picks_Latest_Cards_Slot_On_Or_Before_RunAt()
     {
         Assert.Equal(Day(16, 30), MilkBatchGate.SlotOf(Day(16, 40)));
-        Assert.Equal(Day(11, 30), MilkBatchGate.SlotOf(Day(12, 0)));
+        Assert.Equal(Day(11, 50), MilkBatchGate.SlotOf(Day(12, 0)));
         Assert.Equal(Day(8, 30), MilkBatchGate.SlotOf(Day(9, 0)));
+        Assert.Equal(new DateTime(2026, 11, 13, 23, 50, 0), MilkBatchGate.SlotOf(Day(0, 0)));
+        Assert.Equal(36, MilkBatchGate.CardSlots.Length);
+        Assert.Equal(new TimeOnly(0, 30), MilkBatchGate.CardSlots[0]);
+        Assert.Equal(new TimeOnly(23, 50), MilkBatchGate.CardSlots[^1]);
     }
 
     [Fact]

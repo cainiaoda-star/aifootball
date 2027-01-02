@@ -113,19 +113,25 @@
       },
       {
         "Name": "cards-daily",
-        "Cron": "30 8,11,16,20 * * *",
+        "Cron": "30 0 * * *",
+        "IntervalMinutes": 40,
+        "IntervalOffsetMinutes": 30,
         "Type": "cards",
         "Enabled": true
       },
       {
         "Name": "save-recommendations",
-        "Cron": "40 8,11,16,20 * * *",
+        "Cron": "0 0 * * *",
+        "IntervalMinutes": 40,
+        "IntervalOffsetMinutes": 0,
         "Type": "save-recommendations",
         "Enabled": true
       },
       {
         "Name": "bd-spf-pick",
-        "Cron": "40 8,11,16,20 * * *",
+        "Cron": "0 0 * * *",
+        "IntervalMinutes": 40,
+        "IntervalOffsetMinutes": 0,
         "Type": "bd-spf-pick",
         "Enabled": true
       },

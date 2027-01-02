@@ -113,7 +113,7 @@ public sealed class JobScheduler
         ["cards"] = TimeSpan.FromMinutes(30),
         ["football"] = TimeSpan.FromMinutes(60),
         ["odds-backfill"] = TimeSpan.FromMinutes(90),
-        ["save-recommendations"] = TimeSpan.FromMinutes(30),
+        ["save-recommendations"] = TimeSpan.FromMinutes(60),
         ["refresh-near-kickoff"] = TimeSpan.FromMinutes(30),
         ["milk-retry-check"] = TimeSpan.FromMinutes(30),
         ["turn-guard"] = TimeSpan.FromMinutes(10),
@@ -183,7 +183,7 @@ public sealed class JobScheduler
             //
             // 错过就不补，等下一个周期。日任务等明天，2 分钟任务最多等 2 分钟——
             // 补跑的价值远小于「把正在跑的采样挤掉」的代价。
-            var next = schedule.GetNextOccurrence(DateTime.Now);
+            var next = NextAfter(job, schedule, DateTime.Now);
             if (next < DateTime.Now) next = DateTime.Now.AddSeconds(5);
 
             _entries.Add(new Entry
@@ -204,6 +204,8 @@ public sealed class JobScheduler
     {
         name = e.Job.Name,
         cron = e.Job.Cron,
+        intervalMinutes = e.Job.IntervalMinutes,
+        intervalOffsetMinutes = e.Job.IntervalOffsetMinutes,
         type = e.Job.Type,
         enabled = e.Job.Enabled,
         hours = e.Job.Hours,
@@ -301,7 +303,7 @@ public sealed class JobScheduler
 
         _log?.Invoke($"调度器已启动（{_entries.Count} 个作业）：");
         foreach (var e in _entries)
-            _log?.Invoke($"  {e.Job.Name,-18} {e.Job.Cron,-16} 下次 {e.Next:yyyy-MM-dd HH:mm}");
+            _log?.Invoke($"  {e.Job.Name,-18} {ScheduleText(e.Job),-16} 下次 {e.Next:yyyy-MM-dd HH:mm}");
 
         // 脱离串行队列的任务句柄。放着不 await，只在每轮清理已完成的。
         var detached = new List<Task>();
@@ -353,7 +355,7 @@ public sealed class JobScheduler
                         + (executing
                             ? "原因=执行中超过上限未返回，已强制释放运行标志；没有跳过队名核对，没有发榜"
                             : "原因=排队仍未轮到执行，已取消本次排队；通道拥堵，不是队名核对失败");
-                    entry.Next = entry.Schedule.GetNextOccurrence(now);
+                    entry.Next = NextAfter(entry.Job, entry.Schedule, now);
                     reclaimed.Add(executing
                         ? $"{entry.Job.Name}（执行卡住 {elapsed.TotalMinutes:0} 分钟）"
                         : $"{entry.Job.Name}（排队 {elapsed.TotalMinutes:0} 分钟未轮到）");
@@ -365,7 +367,7 @@ public sealed class JobScheduler
                 due = _entries.Where(x => x.Job.Enabled && !x.Running && DateTime.Now >= x.Next).ToList();
                 foreach (var entry in due)
                 {
-                    entry.Next = entry.Schedule.GetNextOccurrence(DateTime.Now);
+                    entry.Next = NextAfter(entry.Job, entry.Schedule, DateTime.Now);
                     entry.Running = true;
                     // 只记入队时刻。真正开始执行由 EnqueueAsync 在拿到通道后补上。
                     entry.QueuedAt = DateTime.Now;
@@ -822,8 +824,8 @@ public sealed class JobScheduler
             if (hours is >= 0) entry.Job.Hours = hours.Value;
             if (recheckMinutes is >= 1) entry.Job.RecheckMinutes = recheckMinutes.Value;
             entry.Schedule = schedule;
-            entry.Next = enabled ? schedule.GetNextOccurrence(DateTime.Now) : DateTime.MaxValue;
-            _log?.Invoke($"作业 {entry.Job.Name} 已改期：{entry.Job.Cron}，下次 {(enabled ? entry.Next.ToString("yyyy-MM-dd HH:mm") : "已停用")}");
+            entry.Next = enabled ? NextAfter(entry.Job, schedule, DateTime.Now) : DateTime.MaxValue;
+            _log?.Invoke($"作业 {entry.Job.Name} 已改期：{ScheduleText(entry.Job)}，下次 {(enabled ? entry.Next.ToString("yyyy-MM-dd HH:mm") : "已停用")}");
             return (true, enabled ? $"下次 {entry.Next:yyyy-MM-dd HH:mm}" : "已停用");
         }
     }
@@ -1475,6 +1477,17 @@ public sealed class JobScheduler
                 }
                 // 采集仍在这个方法里。全档盘口备好后进入 JingcaiOfficialSave.Execute，和隔离验收是同一编排。候选关闭时不落库。
                 var save = await _recommendation.RecommendAllAndSaveAsync(ct);
+                if (!save.Published && save.Verdict != "cross-day-skip")
+                {
+                    _log?.Invoke($"[{DateTime.Now:HH:mm:ss}] 保存失败，重采受注并重跑一次：{save.Message}");
+                    var retryCards = await RecollectDailyCardsAsync(ct);
+                    if (!retryCards.Success)
+                    {
+                        result = CollectionResult.Fail(0, "保存失败后重采未成功：" + retryCards.Message + "；首次：" + save.Message);
+                        break;
+                    }
+                    save = await _recommendation.RecommendAllAndSaveAsync(ct);
+                }
                 var boardNote = save.BoardPublishedAt is DateTime at
                     ? $"；当前榜面发布时间 {at:yyyy-MM-dd HH:mm:ss}"
                     : (save.BoardStatusError is not null
@@ -1641,5 +1654,47 @@ public sealed class JobScheduler
 
         _log?.Invoke($"[{DateTime.Now:HH:mm:ss}] 作业 {job.Name} 结束：{result.Message}");
         return result;
+    }
+
+    private static DateTime NextAfter(ScheduledJob job, CrontabSchedule schedule, DateTime after)
+    {
+        if (job.IntervalMinutes > 0
+            && job.IntervalOffsetMinutes >= 0
+            && job.IntervalOffsetMinutes < job.IntervalMinutes)
+            return JobInterval.Next(after, job.IntervalMinutes, job.IntervalOffsetMinutes);
+        return schedule.GetNextOccurrence(after);
+    }
+
+    private static string ScheduleText(ScheduledJob job)
+        => job.IntervalMinutes > 0
+            ? $"每{job.IntervalMinutes}分钟+{job.IntervalOffsetMinutes}"
+            : job.Cron;
+
+    /// <summary>保存失败后重采受注，并写成 job:cards-daily，闸门才认这次采集。</summary>
+    private async Task<CollectionResult> RecollectDailyCardsAsync(CancellationToken ct)
+    {
+        if (_recommendation is null) return CollectionResult.Fail("推荐服务未注入");
+        var started = DateTime.Now;
+        try
+        {
+            var cards = await _recommendation.CollectCardsAsync(ct);
+            var status = cards.SyncSuccess ? "SUCCESS" : "FAILED";
+            await _sync.WriteAsync(MilkBatchGate.DailyTask, "cards", status, cards.TotalRows, cards.SyncMessage, ct, started);
+            return cards.SyncSuccess
+                ? CollectionResult.Ok(cards.TotalRows, cards.SyncMessage)
+                : CollectionResult.Fail(cards.TotalRows, cards.SyncMessage);
+        }
+        catch (Exception ex)
+        {
+            try
+            {
+                await _sync.WriteAsync(MilkBatchGate.DailyTask, "cards", "FAILED", 0, ex.Message, CancellationToken.None, started);
+            }
+            catch (Exception logEx)
+            {
+                _log?.Invoke("保存失败后的重采日志写入失败：" + logEx.Message);
+            }
+            return CollectionResult.Fail(ex.Message);
+        }
     }
 }

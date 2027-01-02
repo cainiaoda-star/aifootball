@@ -15,7 +15,7 @@
   },
   {
     "name": "cards-daily",
-    "cron": "30 8,11,16,20 * * *",
+    "cron": "30 0 * * *",
     "enabled": true,
     "hours": 24,
     "recheckMinutes": 25
@@ -78,14 +78,14 @@
   },
   {
     "name": "save-recommendations",
-    "cron": "40 8,11,16,20 * * *",
+    "cron": "0 0 * * *",
     "enabled": true,
     "hours": 24,
     "recheckMinutes": 25
   },
   {
     "name": "bd-spf-pick",
-    "cron": "40 8,11,16,20 * * *",
+    "cron": "0 0 * * *",
     "enabled": true,
     "hours": 24,
     "recheckMinutes": 25
