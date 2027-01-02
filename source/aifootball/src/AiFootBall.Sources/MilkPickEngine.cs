@@ -2742,24 +2742,23 @@ public static class MilkPickEngine
                     .ThenByDescending(x => x.ModelProbability);
                 if (g.Key == JcPlayTypes.Bf) return ordered;
                 if (g.Key == JcPlayTypes.Jq) return RankJqGlobalCapDecoupled(ordered);
-                var cap = MaxPerPlay.TryGetValue(g.Key, out var configured) ? configured : 4;
-                return ordered.Take(cap);
+                var cap = MaxPerPlay.TryGetValue(g.Key, out var configured) ? configured : 0;
+                return cap > 0 ? ordered.Take(cap) : ordered;
             });
 
     /// <summary>
-    /// 有 SPF 场占 JQ 全局 2 注；无 SPF 豁免场另出每场最佳 JQ，不占名额（方案 A + SQL2025Test 周二003）。
+    /// 2027-01-02：取消 JQ 全局 2 注写死上限（MaxPerPlay[JQ]=0 表示不限，符合闸门的全量放出），
+    /// 按实证期望值（BaselineEv ?? Ev）降序排列；无 SPF 豁免观察场同样按每场最佳保留。
     /// </summary>
     internal static IEnumerable<MilkPick> RankJqGlobalCapDecoupled(IEnumerable<MilkPick> orderedJq)
     {
         var list = orderedJq.ToList();
-        var jqCap = MaxPerPlay.TryGetValue(JcPlayTypes.Jq, out var configured) ? configured : 2;
-        // 2027-01-02 修复：不再按裸 ModelProbability（80% 权重≈最低赔）排序，避免 2球@3.00-3.10 天天垄断前 2 名；
-        // 改按实证期望值（BaselineEv ?? Ev）降序，再用 ModelProbability 作次键。
-        var capped = list
+        var jqCap = MaxPerPlay.TryGetValue(JcPlayTypes.Jq, out var configured) ? configured : 0;
+        var regular = list
             .Where(p => !ReadsSpfWaiverObservatory(p))
             .OrderByDescending(x => x.BaselineEv ?? x.Ev)
-            .ThenByDescending(x => x.ModelProbability)
-            .Take(jqCap);
+            .ThenByDescending(x => x.ModelProbability);
+        var capped = jqCap > 0 ? regular.Take(jqCap) : regular;
         var observatory = list
             .Where(p => ReadsSpfWaiverObservatory(p))
             .GroupBy(p => p.MatchId)
@@ -2789,13 +2788,12 @@ public static class MilkPickEngine
 
     private static readonly Dictionary<string, int> MaxPerPlay = new()
     {
-        // 2026-11-11 双选：2 → 4。每场最多两注（<see cref="PerMatchMaxPicks"/>），
-        // 这个全局名额必须比「场数 × 2」大，否则同一场的第二档会被全局切片切掉、双选形同虚设。
-        [JcPlayTypes.Bq] = 4,
-        // 名义配额 1（历史值），实际恒为 0 注 —— 引擎无 NSPF 生成器，见上。
+        // 2027-01-02：BQ / JQ 改为 0 = 不设全局名额上限，符合安全/价值/实证基线闸门的全部放出，
+        // 只保留每场上限（MaxPerMatchPerPlay=2, PerMatchMaxPicks=3）防同场重复下注。
+        // NSPF 保持 1：它在 PlayOrder 中排在 JQ 之前，放开到 2 会把同场 JQ 挤出 PerMatchMaxPicks=3 名额。
+        [JcPlayTypes.Bq] = 0,
         [JcPlayTypes.Nspf] = 1,
-        // 2026-11-11 由 2 降 1（只取最热那档）；同日晚因双选回到 2，允许同场两档并出。
-        [JcPlayTypes.Jq] = 2
+        [JcPlayTypes.Jq] = 0
         // SPF 暂不进大奶榜（2026-12-26 P0-2 / A2）；比分不在这张表里（2026-11-16）。
     };
 

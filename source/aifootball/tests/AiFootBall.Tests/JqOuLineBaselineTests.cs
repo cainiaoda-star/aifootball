@@ -58,7 +58,8 @@ public sealed class JqOuLineBaselineTests
         var oneHighEv = new MilkPick { MatchId = 4, PlayType = JcPlayTypes.Jq, OptionCode = "1", Odds = 4.80m, ModelProbability = 17.50m, BaselineEv = 0.819m, Ev = 0.840m };
 
         var kept = MilkPickEngine.RankJqGlobalCapDecoupled(new[] { twoLowEv, twoLowEv2, threeHighEv, oneHighEv }).ToList();
-        Assert.Equal(new long?[] { 3, 4 }, kept.Select(p => p.MatchId).ToArray());
+        // 2027-01-02：取消全局 2 注硬上限，4 场符合条件全部放出，按 BaselineEv 降序排列。
+        Assert.Equal(new long?[] { 3, 4, 1, 2 }, kept.Select(p => p.MatchId).ToArray());
     }
 
     [Fact]
