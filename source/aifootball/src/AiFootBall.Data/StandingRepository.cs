@@ -224,6 +224,61 @@ public sealed class StandingRepository
         return map;
     }
 
+    /// <summary>
+    /// 用最新一期 <c>dbo.FbTeamStanding</c> 当期积分榜快照，为未来区间内尚未完场（无赛果）的比赛
+    /// 预先补写 <c>dbo.FbMatchRank</c>（仅写未开赛场次，不覆盖已完场/已回算的精确赛前排名）。
+    /// </summary>
+    public async Task<int> SaveUpcomingPreRanksAsync(DateTime from, DateTime to, CancellationToken ct = default)
+    {
+        await using var conn = await _factory.OpenAsync(ct);
+        await EnsureAsync(conn, ct);
+
+        return await conn.ExecuteAsync(new CommandDefinition(
+            @"WITH latest AS (
+                  SELECT MAX(AsOfDate) AS MaxDate FROM dbo.FbTeamStanding
+              ),
+              st AS (
+                  SELECT s.LeagueName, s.SeasonStart, s.TeamName, s.Rank, s.Played, s.Points,
+                         (s.GoalsFor - s.GoalsAgainst) AS Gd, s.TeamCount,
+                         ROW_NUMBER() OVER (PARTITION BY s.LeagueName, s.TeamName ORDER BY s.SeasonStart DESC) AS rn
+                  FROM dbo.FbTeamStanding s
+                  JOIN latest l ON s.AsOfDate = l.MaxDate
+              ),
+              upcoming AS (
+                  SELECT m.MatchId, m.LeagueName, h.SeasonStart,
+                         CASE WHEN h.TeamCount >= a.TeamCount THEN h.TeamCount ELSE a.TeamCount END AS TeamCount,
+                         h.Rank AS HomeRankPre, a.Rank AS AwayRankPre,
+                         h.Points AS HomePtsPre, a.Points AS AwayPtsPre,
+                         h.Gd AS HomeGdPre, a.Gd AS AwayGdPre,
+                         h.Played AS HomePlayedPre, a.Played AS AwayPlayedPre
+                  FROM dbo.FbMatch m
+                  JOIN st h ON h.LeagueName = m.LeagueName AND h.TeamName = m.HomeTeamName AND h.rn = 1
+                  JOIN st a ON a.LeagueName = m.LeagueName AND a.TeamName = m.AwayTeamName AND a.rn = 1
+                  WHERE m.MatchTime >= @from AND m.MatchTime < @to
+                    AND (m.HomeScore IS NULL OR m.AwayScore IS NULL)
+                    AND m.MatchTime > SYSDATETIME()
+              )
+              MERGE dbo.FbMatchRank AS t
+              USING upcoming AS s ON t.MatchId = s.MatchId
+              WHEN MATCHED AND (t.HomeRankPre <> s.HomeRankPre OR t.AwayRankPre <> s.AwayRankPre
+                                OR t.HomePlayedPre <> s.HomePlayedPre OR t.AwayPlayedPre <> s.AwayPlayedPre)
+                THEN UPDATE SET
+                    LeagueName = s.LeagueName, SeasonStart = s.SeasonStart, TeamCount = s.TeamCount,
+                    HomeRankPre = s.HomeRankPre, AwayRankPre = s.AwayRankPre,
+                    HomePtsPre = s.HomePtsPre, AwayPtsPre = s.AwayPtsPre,
+                    HomeGdPre = s.HomeGdPre, AwayGdPre = s.AwayGdPre,
+                    HomePlayedPre = s.HomePlayedPre, AwayPlayedPre = s.AwayPlayedPre,
+                    UpdatedAt = SYSDATETIME()
+              WHEN NOT MATCHED THEN INSERT
+                  (MatchId, LeagueName, SeasonNo, SeasonStart, TeamCount,
+                   HomeRankPre, AwayRankPre, HomePtsPre, AwayPtsPre,
+                   HomeGdPre, AwayGdPre, HomePlayedPre, AwayPlayedPre, UpdatedAt)
+                  VALUES (s.MatchId, s.LeagueName, 0, s.SeasonStart, s.TeamCount,
+                          s.HomeRankPre, s.AwayRankPre, s.HomePtsPre, s.AwayPtsPre,
+                          s.HomeGdPre, s.AwayGdPre, s.HomePlayedPre, s.AwayPlayedPre, SYSDATETIME());",
+            new { from, to }, cancellationToken: ct));
+    }
+
     /// <summary>取某天保存的当期积分榜。</summary>
     public async Task<List<StandingRow>> GetSnapshotAsync(DateTime asOfDate, string? leagueName = null, CancellationToken ct = default)
     {

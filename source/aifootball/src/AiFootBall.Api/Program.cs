@@ -636,6 +636,12 @@ app.MapGet("/api/football/lineup/{matchId:long}", async (long matchId, LineupRep
         missing = rows.Where(p => p.Role == "missing").ToList()
     });
 });
+app.MapPost("/api/standings/upcoming-ranks", async (StandingRepository repo, int? days, CancellationToken ct) =>
+{
+    var d = Math.Clamp(days ?? 4, 1, 14);
+    var written = await repo.SaveUpcomingPreRanksAsync(DateTime.Today, DateTime.Today.AddDays(d), ct);
+    return Results.Ok(new { days = d, written });
+});
 app.MapPost("/api/football/lineup/collect", async (
     LineupRepository repo, SyncLogRepository syncLog, int? limit, double? hoursAhead, int? recheckMinutes, CancellationToken ct) =>
 {
