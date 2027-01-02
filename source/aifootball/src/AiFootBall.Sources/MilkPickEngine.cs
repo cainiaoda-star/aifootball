@@ -2732,18 +2732,19 @@ public static class MilkPickEngine
     {
         var list = orderedJq.ToList();
         var jqCap = MaxPerPlay.TryGetValue(JcPlayTypes.Jq, out var configured) ? configured : 2;
-        // 全局 2 注仍只作用在「非观察豁免」池；方案 A 观察场额外每场最佳 JQ，不占名额。
+        // 2027-01-02 修复：不再按裸 ModelProbability（80% 权重≈最低赔）排序，避免 2球@3.00-3.10 天天垄断前 2 名；
+        // 改按实证期望值（BaselineEv ?? Ev）降序，再用 ModelProbability 作次键。
         var capped = list
             .Where(p => !ReadsSpfWaiverObservatory(p))
-            .OrderByDescending(x => x.ModelProbability)
-            .ThenByDescending(x => x.Ev)
+            .OrderByDescending(x => x.BaselineEv ?? x.Ev)
+            .ThenByDescending(x => x.ModelProbability)
             .Take(jqCap);
         var observatory = list
             .Where(p => ReadsSpfWaiverObservatory(p))
             .GroupBy(p => p.MatchId)
             .Select(grp => grp
-                .OrderByDescending(x => x.ModelProbability)
-                .ThenByDescending(x => x.Ev)
+                .OrderByDescending(x => x.BaselineEv ?? x.Ev)
+                .ThenByDescending(x => x.ModelProbability)
                 .First());
         return capped.Concat(observatory);
     }

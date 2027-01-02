@@ -48,4 +48,16 @@ public sealed class JqOuLineBaselineTests
         Assert.Equal(new long?[] { 3, 4, 5 }, res.Shown.Select(x => x.MatchId).ToArray());
         Assert.Equal(2, res.Excluded.Count(e => e.ReasonCode == "jq-high-ou-flat"));
     }
+
+    [Fact]
+    public void RankJqGlobalCapDecoupled_PrefersBaselineEvOverLowOdds2GoalProb()
+    {
+        var twoLowEv = new MilkPick { MatchId = 1, PlayType = JcPlayTypes.Jq, OptionCode = "2", Odds = 3.10m, ModelProbability = 26.26m, BaselineEv = 0.692m, Ev = 0.814m };
+        var twoLowEv2 = new MilkPick { MatchId = 2, PlayType = JcPlayTypes.Jq, OptionCode = "2", Odds = 3.05m, ModelProbability = 25.90m, BaselineEv = 0.680m, Ev = 0.790m };
+        var threeHighEv = new MilkPick { MatchId = 3, PlayType = JcPlayTypes.Jq, OptionCode = "3", Odds = 4.05m, ModelProbability = 20.16m, BaselineEv = 0.856m, Ev = 0.816m };
+        var oneHighEv = new MilkPick { MatchId = 4, PlayType = JcPlayTypes.Jq, OptionCode = "1", Odds = 4.80m, ModelProbability = 17.50m, BaselineEv = 0.819m, Ev = 0.840m };
+
+        var kept = MilkPickEngine.RankJqGlobalCapDecoupled(new[] { twoLowEv, twoLowEv2, threeHighEv, oneHighEv }).ToList();
+        Assert.Equal(new long?[] { 3, 4 }, kept.Select(p => p.MatchId).ToArray());
+    }
 }
