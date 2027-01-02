@@ -36,15 +36,15 @@ USING (
 ) AS s
    ON t.MatchId = s.MatchId AND t.CompanyId = s.CompanyId
   AND t.OddsType = s.OddsType AND t.IsOpening = s.IsOpening
--- 2027-01-02 修复 V1：开赛后禁止覆盖已存在的 FbOdds 行（含 IsOpening=0 即时盘与 IsOpening=1 初盘），
--- 防止赛后回补把赛前快照顶成赛后采集时间；历史缺失行仍允许首次 INSERT 并以真实 CapturedAt 留痕。
-WHEN MATCHED AND (s._MatchTime IS NULL OR SYSDATETIME() < s._MatchTime) THEN UPDATE SET
+-- 2027-01-02 收紧 V1：仅允许未开赛场次（MatchTime 非空且早于开赛）更新或首次写入 FbOdds，
+-- 彻底杜绝开赛后覆盖赛前盘或首次写入赛后盘冒充赛前采集。
+WHEN MATCHED AND s._MatchTime IS NOT NULL AND SYSDATETIME() < s._MatchTime THEN UPDATE SET
     Company = s.Company, HomeWin = s.HomeWin, Draw = s.Draw, AwayWin = s.AwayWin,
     ReturnRate = s.ReturnRate, KellyWin = s.KellyWin, KellyDraw = s.KellyDraw, KellyLoss = s.KellyLoss,
     Handicap = s.Handicap, HomeWater = s.HomeWater, AwayWater = s.AwayWater,
     TotalLine = s.TotalLine, OverWater = s.OverWater, UnderWater = s.UnderWater,
     CapturedAt = SYSDATETIME()
-WHEN NOT MATCHED THEN INSERT
+WHEN NOT MATCHED AND s._MatchTime IS NOT NULL AND SYSDATETIME() < s._MatchTime THEN INSERT
     (MatchId, CompanyId, Company, OddsType, IsOpening,
      HomeWin, Draw, AwayWin, ReturnRate, KellyWin, KellyDraw, KellyLoss,
      Handicap, HomeWater, AwayWater, TotalLine, OverWater, UnderWater, CapturedAt)
@@ -211,8 +211,9 @@ FROM dbo.FbMatch m
 LEFT JOIN dbo.FbLeague l ON l.LeagueId = m.LeagueId
 WHERE m.MatchTime >= @From AND m.MatchTime < @To
   AND (@OnlyMissing = 0
-       OR m.OddsCheckedAt IS NULL
-       OR (m.OddsStatus IN (0, 2) AND m.OddsCheckedAt < DATEADD(HOUR, -20, SYSDATETIME())))
+       OR (m.MatchTime >= DATEADD(MINUTE, 10, SYSDATETIME())
+           AND (m.OddsCheckedAt IS NULL
+                OR (m.OddsStatus IN (0, 2) AND m.OddsCheckedAt < DATEADD(HOUR, -20, SYSDATETIME())))))
 ORDER BY
   -- 未开赛（留 10 分钟安全缓冲）的受注场次（BettingCard / 竞彩）最优先，确保每日回补先拿到赛前 EU/AH/OU，
   -- 避免刚开赛场次被排进队首写成赛后盘；其次历史竞彩 / BettingCard，其余垫底。

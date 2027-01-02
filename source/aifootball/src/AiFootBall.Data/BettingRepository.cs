@@ -725,13 +725,13 @@ public sealed class BettingRepository
         {
             var rows = await conn.QueryAsync<AhOuWaterRow>(new CommandDefinition(
                 $@"SELECT o.MatchId,
-                         MAX(CASE WHEN o.OddsType = 'AH' AND o.IsOpening = 0{freshClose} AND (m.MatchTime IS NULL OR o.CapturedAt <= m.MatchTime) THEN o.HomeWater END) AS AhHomeWater,
-                         MAX(CASE WHEN o.OddsType = 'AH' AND o.IsOpening = 0{freshClose} AND (m.MatchTime IS NULL OR o.CapturedAt <= m.MatchTime) THEN o.AwayWater END) AS AhAwayWater,
-                         MAX(CASE WHEN o.OddsType = 'OU' AND o.IsOpening = 0{freshClose} AND (m.MatchTime IS NULL OR o.CapturedAt <= m.MatchTime) THEN o.TotalLine END) AS OuLine,
-                         MAX(CASE WHEN o.OddsType = 'OU' AND o.IsOpening = 0{freshClose} AND (m.MatchTime IS NULL OR o.CapturedAt <= m.MatchTime) THEN o.OverWater END) AS OuOverWater,
-                         MAX(CASE WHEN o.OddsType = 'OU' AND o.IsOpening = 0{freshClose} AND (m.MatchTime IS NULL OR o.CapturedAt <= m.MatchTime) THEN o.UnderWater END) AS OuUnderWater
+                         MAX(CASE WHEN o.OddsType = 'AH' AND o.IsOpening = 0{freshClose} AND m.MatchTime IS NOT NULL AND o.CapturedAt <= m.MatchTime THEN o.HomeWater END) AS AhHomeWater,
+                         MAX(CASE WHEN o.OddsType = 'AH' AND o.IsOpening = 0{freshClose} AND m.MatchTime IS NOT NULL AND o.CapturedAt <= m.MatchTime THEN o.AwayWater END) AS AhAwayWater,
+                         MAX(CASE WHEN o.OddsType = 'OU' AND o.IsOpening = 0{freshClose} AND m.MatchTime IS NOT NULL AND o.CapturedAt <= m.MatchTime THEN o.TotalLine END) AS OuLine,
+                         MAX(CASE WHEN o.OddsType = 'OU' AND o.IsOpening = 0{freshClose} AND m.MatchTime IS NOT NULL AND o.CapturedAt <= m.MatchTime THEN o.OverWater END) AS OuOverWater,
+                         MAX(CASE WHEN o.OddsType = 'OU' AND o.IsOpening = 0{freshClose} AND m.MatchTime IS NOT NULL AND o.CapturedAt <= m.MatchTime THEN o.UnderWater END) AS OuUnderWater
                   FROM dbo.FbOdds o
-                  LEFT JOIN dbo.FbMatch m ON m.MatchId = o.MatchId
+                  JOIN dbo.FbMatch m ON m.MatchId = o.MatchId
                   WHERE o.MatchId IN @ids AND o.CompanyId = 0 AND o.OddsType IN ('AH','OU')
                   GROUP BY o.MatchId",
                 new { ids = chunk }, cancellationToken: ct));

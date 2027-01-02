@@ -76,7 +76,10 @@ public static class BdSpfPickRowDisplay
             PnlIdxAway = r.PnlIdxAway,
             Kind = r.Kind == "reverse" ? "reverse" : "steady",
             Confidence = r.Confidence ?? 0,
-            Reason = r.Reason ?? ""
+            Reason = r.Reason ?? "",
+            ActualScore = r.ActualScore,
+            Hit = r.Hit,
+            SettledAt = r.SettledAt
         };
         ApplyDisplayLabels(pick);
         return pick;

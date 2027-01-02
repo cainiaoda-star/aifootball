@@ -24,9 +24,9 @@ public sealed class AnalysisRepository
             new { f = from, t = to });
 
         var oddsMovement = (await conn.QueryAsync(@"
-WITH today AS (SELECT MatchId, ResultSpf FROM dbo.FbMatch WHERE Status=3 AND MatchTime>=@f AND MatchTime<@t),
-o AS (SELECT MatchId, AVG(HomeWin) h FROM dbo.FbOdds WHERE OddsType='EU' AND IsOpening=1 AND CompanyId=0 GROUP BY MatchId),
-c AS (SELECT MatchId, AVG(HomeWin) h FROM dbo.FbOdds WHERE OddsType='EU' AND IsOpening=0 AND CompanyId=0 GROUP BY MatchId)
+WITH today AS (SELECT MatchId, MatchTime, ResultSpf FROM dbo.FbMatch WHERE Status=3 AND MatchTime>=@f AND MatchTime<@t),
+o AS (SELECT f.MatchId, AVG(f.HomeWin) h FROM dbo.FbOdds f JOIN today t ON t.MatchId=f.MatchId WHERE f.OddsType='EU' AND f.IsOpening=1 AND f.CompanyId=0 AND f.CapturedAt<=t.MatchTime GROUP BY f.MatchId),
+c AS (SELECT f.MatchId, AVG(f.HomeWin) h FROM dbo.FbOdds f JOIN today t ON t.MatchId=f.MatchId WHERE f.OddsType='EU' AND f.IsOpening=0 AND f.CompanyId=0 AND f.CapturedAt<=t.MatchTime GROUP BY f.MatchId)
 SELECT
   CASE WHEN c.h - o.h <= -0.20 THEN N'大降' WHEN c.h - o.h < -0.05 THEN N'小降'
        WHEN c.h - o.h BETWEEN -0.05 AND 0.05 THEN N'持平' ELSE N'上升' END AS grp,
@@ -52,8 +52,8 @@ GROUP BY CASE WHEN e.RatioHome >= 60 THEN N'主胜大热' WHEN e.RatioAway >= 60
 ORDER BY n DESC", new { f = from, t = to })).ToList();
 
         var asian = (await conn.QueryAsync(@"
-WITH today AS (SELECT MatchId, ResultSpf FROM dbo.FbMatch WHERE Status=3 AND MatchTime>=@f AND MatchTime<@t),
-a AS (SELECT MatchId, AVG(Handicap) h FROM dbo.FbOdds WHERE OddsType='AH' AND IsOpening=0 AND CompanyId=0 GROUP BY MatchId)
+WITH today AS (SELECT MatchId, MatchTime, ResultSpf FROM dbo.FbMatch WHERE Status=3 AND MatchTime>=@f AND MatchTime<@t),
+a AS (SELECT f.MatchId, AVG(f.Handicap) h FROM dbo.FbOdds f JOIN today t ON t.MatchId=f.MatchId WHERE f.OddsType='AH' AND f.IsOpening=0 AND f.CompanyId=0 AND f.CapturedAt<=t.MatchTime GROUP BY f.MatchId)
 SELECT
   CASE WHEN a.h <= -0.75 THEN N'主让0.75+' WHEN a.h < 0 THEN N'主让0.25-0.5' ELSE N'客让/平手' END AS grp,
   COUNT(*) AS n,
@@ -64,8 +64,8 @@ GROUP BY CASE WHEN a.h <= -0.75 THEN N'主让0.75+' WHEN a.h < 0 THEN N'主让0.
 ORDER BY n DESC", new { f = from, t = to })).ToList();
 
         var totals = (await conn.QueryAsync(@"
-WITH today AS (SELECT MatchId, HomeScore, AwayScore FROM dbo.FbMatch WHERE Status=3 AND MatchTime>=@f AND MatchTime<@t),
-o AS (SELECT MatchId, AVG(TotalLine) tl FROM dbo.FbOdds WHERE OddsType='OU' AND IsOpening=0 AND CompanyId=0 GROUP BY MatchId)
+WITH today AS (SELECT MatchId, MatchTime, CAST(HomeScore AS INT) AS HomeScore, CAST(AwayScore AS INT) AS AwayScore FROM dbo.FbMatch WHERE Status=3 AND MatchTime>=@f AND MatchTime<@t),
+o AS (SELECT f.MatchId, AVG(f.TotalLine) tl FROM dbo.FbOdds f JOIN today t ON t.MatchId=f.MatchId WHERE f.OddsType='OU' AND f.IsOpening=0 AND f.CompanyId=0 AND f.CapturedAt<=t.MatchTime GROUP BY f.MatchId)
 SELECT
   CASE WHEN o.tl >= 2.5 THEN N'盘口大' ELSE N'盘口小' END AS grp,
   COUNT(*) AS n,

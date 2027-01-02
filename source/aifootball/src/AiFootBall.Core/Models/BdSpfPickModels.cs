@@ -63,6 +63,10 @@ public sealed class BdSpfPick
     /// <summary>把握度分（0~100，串关排序用，越高越稳）。</summary>
     public int Confidence { get; set; }
     public string Reason { get; set; } = "";
+    /// <summary>结算结果（日视图回传，未结算为 null）。</summary>
+    public string? ActualScore { get; set; }
+    public bool? Hit { get; set; }
+    public DateTime? SettledAt { get; set; }
 }
 
 /// <summary>
