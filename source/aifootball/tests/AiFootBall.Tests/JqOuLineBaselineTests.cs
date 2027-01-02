@@ -120,4 +120,38 @@ public sealed class JqOuLineBaselineTests
         Assert.NotNull(spf);
         Assert.True(spf!.ModelProbability >= 55m);
     }
+
+    [Fact]
+    public void BqForwardLowOdds_Under3_AreBlocked()
+    {
+        var samples = new List<ScoreSample>();
+        for (var i = 0; i < 20; i++)
+        {
+            samples.Add(new ScoreSample { LeagueName = "英超", HomeTeam = "强主", AwayTeam = "弱" + i, HomeScore = 3, AwayScore = 0 });
+            samples.Add(new ScoreSample { LeagueName = "英超", HomeTeam = "弱客", AwayTeam = "强" + i, HomeScore = 0, AwayScore = 3 });
+        }
+        var model = ScorelineModel.Fit(samples);
+        var rec = new MatchRecommendation
+        {
+            Board = Boards.Jc,
+            MatchNo = "周六098",
+            MatchId = 999002,
+            LeagueName = "英超",
+            HomeTeam = "强主",
+            AwayTeam = "弱客",
+            MatchTime = DateTime.Today.AddHours(20),
+            TotalLine = 2.5m
+        };
+        var odds = new Dictionary<long, List<JcOddsHistoryPoint>>
+        {
+            [999002] = new()
+            {
+                new() { MatchId = 999002, PlayType = JcPlayTypes.Bq, OptionCode = "3-3", OptionName = "胜胜", Odds = 2.40m },
+                new() { MatchId = 999002, PlayType = JcPlayTypes.Bq, OptionCode = "0-0", OptionName = "负负", Odds = 2.80m },
+                new() { MatchId = 999002, PlayType = JcPlayTypes.Bq, OptionCode = "1-1", OptionName = "平平", Odds = 6.00m }
+            }
+        };
+        var picks = MilkPickEngine.Build(new[] { rec }, odds, model);
+        Assert.DoesNotContain(picks, p => p.PlayType == JcPlayTypes.Bq && p.OptionCode is "3-3" or "0-0" && p.Odds < 3.0m);
+    }
 }

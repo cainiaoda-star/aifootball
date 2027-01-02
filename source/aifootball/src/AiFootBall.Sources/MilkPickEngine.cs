@@ -1835,6 +1835,8 @@ public static class MilkPickEngine
                     // 与完整性判断同一个域：生产 BQ 出现过 `平/胜`/`平/负`/`平/平` 三条脏码，
                     // 它们没有对应的联合分布格子，进候选只会取到 SideIndex('平') 的兜底值。
                     if (!JcPlayDomain.Contains(JcPlayTypes.Bq, pt.OptionCode)) continue;
+                    // 2027-01-02 用户明确规则：半全场不推「胜胜(3-3)/负负(0-0) 且赔率 < 3.0」的低赔档。
+                    if (pt.OptionCode is "3-3" or "0-0" && pt.Odds < 3.0m) continue;
                     var p = joint[SideIndex(pt.OptionCode[0]), SideIndex(pt.OptionCode[2])];
                     var bqPick = Option(pt, r);
                     // 友谊赛反转档全库仅 2.7%（39.5万场实测，联赛 11.1%、杯赛 15.1%），
