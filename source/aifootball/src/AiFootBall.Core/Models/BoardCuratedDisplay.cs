@@ -30,8 +30,12 @@ public static class BoardCuratedDisplay
 
     /// <summary>
     /// 竞彩胜平负进入精选的模型概率下限（%）。Skye 2026-12-23 已确认用于精选。
+    /// 2027-01-02：北单让球精选同步使用同一 55% 硬地板。
     /// </summary>
     public const decimal CuratedMinSpfNspfModelPct = 55m;
+
+    /// <summary>北单让球精选模型概率下限（%）。与竞彩胜平负同一 55% 硬地板。</summary>
+    public const decimal MinBdCuratedModelPct = CuratedMinSpfNspfModelPct;
 
     /// <summary>
     /// 让球胜平负（NSPF，返奖率 87.8% 最高）独立精选下限（%）。
@@ -295,6 +299,12 @@ public static class BoardCuratedDisplay
             var netEv65 = BdNetEv65(pick);
             if (netEv65 is decimal ev && ev < MinBdCuratedNetEv65)
             { excluded.Add(Exclude(pick, "bd-low-net-ev65", $"bd-low-net-ev65:{ev:0.###}")); continue; }
+
+            // 2027-01-02：北单让球精选恢复 55% 硬地板。缺概率按低于地板处理。
+            // 比分/半全场/总进球不走本过滤器，也不套用 55%。
+            var modelProb = pick.HandicapProbability ?? pick.HandicapModelProb;
+            if (modelProb is not decimal hp || hp < MinBdCuratedModelPct)
+            { excluded.Add(Exclude(pick, "below-floor", "below-curated-floor")); continue; }
 
             var tier = BdModelMarketPreferTier(gap);
             var prob = pick.HandicapProbability ?? 0m;

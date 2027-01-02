@@ -175,7 +175,7 @@ public sealed class BoardCuratedDisplayTests
     [InlineData(-1)]
     public void FilterBd_AllowsShallowHandicaps(decimal hcp)
     {
-        var pick = BdPick(hcp, "\u82f1\u8d85", 40, 36, 50);
+        var pick = BdPick(hcp, "\u82f1\u8d85", 40, 36, 56);
         Assert.Single(BoardCuratedDisplay.FilterBdSteady(new[] { pick }).Shown);
     }
 
@@ -204,7 +204,7 @@ public sealed class BoardCuratedDisplayTests
     {
         var blockedPos = BdPick(-1, "\u82f1\u8d85", model: 50, market: 34, prob: 70, no: "pos16");
         var blockedNeg = BdPick(-1, "\u82f1\u8d85", model: 30, market: 46, prob: 70, no: "neg16");
-        var ok = BdPick(-1, "\u82f1\u8d85", model: 40, market: 36, prob: 50, no: "ok");
+        var ok = BdPick(-1, "\u82f1\u8d85", model: 40, market: 36, prob: 56, no: "ok");
         var result = BoardCuratedDisplay.FilterBdSteady(new[] { blockedPos, blockedNeg, ok });
         Assert.Single(result.Shown);
         Assert.Equal("ok", result.Shown[0].MatchNo);
@@ -271,8 +271,9 @@ public sealed class BoardCuratedDisplayTests
         within4.MatchId = 4;
 
         var result = BoardCuratedDisplay.FilterBdSteady(new[] { within1, within2, within3, within4, gap8High });
-        Assert.Equal(5, result.Shown.Count);
-        Assert.Equal(new[] { "gap8", "w1", "w2", "w3", "w4" }, result.Shown.Select(p => p.MatchNo).ToArray());
+        Assert.Equal(3, result.Shown.Count);
+        Assert.Equal(new[] { "gap8", "w1", "w2" }, result.Shown.Select(p => p.MatchNo).ToArray());
+        Assert.Equal(2, result.Excluded.Count(e => e.ReasonCode == "below-floor"));
         Assert.DoesNotContain(result.Excluded, e => e.ReasonCode == "cap");
     }
 
@@ -281,9 +282,9 @@ public sealed class BoardCuratedDisplayTests
     {
         var low = BdPick(0, "\u82f1\u8d85", model: 45, market: 42, prob: 45, no: "low");
         low.HandicapOdds = 1.90m; // 0.45 * 1.90 * 0.65 = 0.55575 < 0.60
-        var ok = BdPick(0, "\u82f1\u8d85", model: 50, market: 46, prob: 50, no: "ok");
-        ok.HandicapOdds = 2.00m; // 0.50 * 2.00 * 0.65 = 0.65 >= 0.60
-        var noOdds = BdPick(0, "\u82f1\u8d85", model: 45, market: 42, prob: 45, no: "noOdds");
+        var ok = BdPick(0, "\u82f1\u8d85", model: 56, market: 52, prob: 56, no: "ok");
+        ok.HandicapOdds = 2.00m; // 0.56 * 2.00 * 0.65 = 0.728 >= 0.60
+        var noOdds = BdPick(0, "\u82f1\u8d85", model: 56, market: 52, prob: 56, no: "noOdds");
         noOdds.HandicapOdds = null;
         noOdds.Odds = null;
 
@@ -304,14 +305,14 @@ public sealed class BoardCuratedDisplayTests
         Assert.Contains(BoardCuratedDisplay.FilterBdSteady(new[] { gap15 }).Excluded, e => e.ReasonCode == "model-market");
 
         // NetEv65 threshold + HandicapOdds preferred over Odds
-        var exactHigh = BdPick(0, "\u82f1\u8d85", model: 50, market: 48, prob: 50, no: "ev_ok");
-        exactHigh.HandicapOdds = 1.847m; // 0.50 * 1.847 * 0.65 = 0.600275 >= 0.60
+        var exactHigh = BdPick(0, "\u82f1\u8d85", model: 55, market: 52, prob: 55, no: "ev_ok");
+        exactHigh.HandicapOdds = 1.679m; // 0.55 * 1.679 * 0.65 = 0.6002425 >= 0.60
         exactHigh.Odds = 1.20m;          // HandicapOdds must win over Odds
         Assert.Single(BoardCuratedDisplay.FilterBdSteady(new[] { exactHigh }).Shown);
         Assert.True(BoardCuratedDisplay.BdNetEv65(exactHigh) >= BoardCuratedDisplay.MinBdCuratedNetEv65);
 
-        var justBelow = BdPick(0, "\u82f1\u8d85", model: 50, market: 48, prob: 50, no: "ev_low");
-        justBelow.HandicapOdds = 1.846m; // 0.50 * 1.846 * 0.65 = 0.59995 < 0.60
+        var justBelow = BdPick(0, "\u82f1\u8d85", model: 55, market: 52, prob: 55, no: "ev_low");
+        justBelow.HandicapOdds = 1.678m; // 0.55 * 1.678 * 0.65 = 0.599885 < 0.60
         justBelow.Odds = 3.00m;          // HandicapOdds must win over Odds
         Assert.Contains(BoardCuratedDisplay.FilterBdSteady(new[] { justBelow }).Excluded, e => e.ReasonCode == "bd-low-net-ev65");
 
@@ -369,6 +370,60 @@ public sealed class BoardCuratedDisplayTests
         Assert.Equal(2, result.Shown.Count);
         Assert.Equal(JcPlayTypes.Jq, result.Shown[0].PlayType);
         Assert.Equal(JcPlayTypes.Bq, result.Shown[1].PlayType);
+    }
+
+    [Fact]
+    public void FilterBd_ExcludesBelow55ModelProbability_KeepsExistingGates()
+    {
+        var below = BdPick(0, "\u82f1\u8d85", model: 54.9m, market: 50m, prob: 54.9m, no: "below");
+        below.MatchId = 11;
+        var atFloor = BdPick(-1, "\u82f1\u8d85", model: 55m, market: 50m, prob: 55m, no: "floor");
+        atFloor.MatchId = 12;
+        var missing = BdPick(0, "\u82f1\u8d85", model: 60m, market: 55m, prob: 60m, no: "missing");
+        missing.MatchId = 13;
+        missing.HandicapProbability = null;
+        missing.HandicapModelProb = null;
+        var plusOneHigh = BdPick(1m, "\u82f1\u8d85", model: 70m, market: 64m, prob: 70m, no: "plus1");
+        plusOneHigh.MatchId = 14;
+        var lowNetEv = BdPick(0, "\u82f1\u8d85", model: 56m, market: 52m, prob: 56m, no: "ev");
+        lowNetEv.MatchId = 15;
+        lowNetEv.HandicapOdds = 1.60m; // 0.56 * 1.60 * 0.65 = 0.5824 < 0.60
+
+        var result = BoardCuratedDisplay.FilterBdSteady(new[] { below, atFloor, missing, plusOneHigh, lowNetEv });
+        Assert.Single(result.Shown);
+        Assert.Equal("floor", result.Shown[0].MatchNo);
+        Assert.Contains(result.Excluded, e => e.ReasonCode == "below-floor" && e.Item.MatchNo == "below");
+        Assert.Contains(result.Excluded, e => e.ReasonCode == "below-floor" && e.Item.MatchNo == "missing");
+        Assert.Contains(result.Excluded, e => e.ReasonCode == "handicap" && e.Item.MatchNo == "plus1");
+        Assert.Contains(result.Excluded, e => e.ReasonCode == "bd-low-net-ev65" && e.Item.MatchNo == "ev");
+        Assert.Equal(55m, BoardCuratedDisplay.MinBdCuratedModelPct);
+    }
+
+    [Fact]
+    public void FilterMilk_KeepsSpf55Floor_AndLeavesScoreHalfFullGoalsFloors()
+    {
+        Assert.Equal(55m, BoardCuratedDisplay.CuratedProbabilityFloor(JcPlayTypes.Spf));
+        Assert.Equal(22.0m, BoardCuratedDisplay.CuratedProbabilityFloor(JcPlayTypes.Nspf));
+        Assert.Equal(5.0m, BoardCuratedDisplay.CuratedProbabilityFloor(JcPlayTypes.Bf));
+        Assert.Equal(12.0m, BoardCuratedDisplay.CuratedProbabilityFloor(JcPlayTypes.Bq));
+        Assert.Equal(10.0m, BoardCuratedDisplay.CuratedProbabilityFloor(JcPlayTypes.Jq));
+
+        var spfBelow = new MilkCuratedInput(JcPlayTypes.Spf, "\u82f1\u8d85", false, 1.80m, null, null, 54.9m, true, false, true, 0.90m, 0.99m, MatchId: 21, OptionCode: "3");
+        var spfFloor = new MilkCuratedInput(JcPlayTypes.Spf, "\u82f1\u8d85", false, 1.70m, null, null, 55m, true, false, true, 0.90m, 0.935m, MatchId: 22, OptionCode: "3");
+        var jq = new MilkCuratedInput(JcPlayTypes.Jq, "\u82f1\u8d85", false, 3.40m, null, null, 10m, true, false, true, 0.85m, 0.34m, MatchId: 23, OptionCode: "2");
+        var bq = new MilkCuratedInput(JcPlayTypes.Bq, "\u82f1\u8d85", false, 5.50m, null, null, 12m, true, false, true, 0.85m, 0.66m, MatchId: 24, OptionCode: "1-1");
+        var bf = new MilkCuratedInput(JcPlayTypes.Bf, "\u82f1\u8d85", false, 8.00m, null, null, 8.5m, true, false, true, 0.85m, 0.68m, MatchId: 25, OptionCode: "1:0");
+        var nspf = new MilkCuratedInput(JcPlayTypes.Nspf, "\u82f1\u8d85", false, 3.20m, null, null, 22m, true, false, true, 0.85m, 0.704m, MatchId: 26, OptionCode: "3");
+
+        var result = BoardCuratedDisplay.FilterMilk(new[] { spfBelow, spfFloor, jq, bq, bf, nspf });
+        Assert.Contains(result.Shown, x => x.MatchId == 22 && x.PlayType == JcPlayTypes.Spf);
+        Assert.Contains(result.Shown, x => x.PlayType == JcPlayTypes.Jq && x.ModelProbability == 10m);
+        Assert.Contains(result.Shown, x => x.PlayType == JcPlayTypes.Bq && x.ModelProbability == 12m);
+        Assert.Contains(result.Shown, x => x.PlayType == JcPlayTypes.Nspf && x.ModelProbability == 22m);
+        Assert.DoesNotContain(result.Shown, x => x.PlayType == JcPlayTypes.Bf);
+        Assert.Contains(result.Excluded, e => e.ReasonCode == "below-floor" && e.Item.MatchId == 21);
+        Assert.Contains(result.Excluded, e => e.ReasonCode == "bf-excluded-curated");
+        Assert.DoesNotContain(result.Excluded, e => e.ReasonCode == "below-floor" && e.Item.PlayType is JcPlayTypes.Jq or JcPlayTypes.Bq or JcPlayTypes.Bf);
     }
 
     [Fact]
