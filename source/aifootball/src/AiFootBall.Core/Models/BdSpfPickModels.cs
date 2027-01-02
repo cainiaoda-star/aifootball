@@ -67,6 +67,8 @@ public sealed class BdSpfPick
     public string? ActualScore { get; set; }
     public bool? Hit { get; set; }
     public DateTime? SettledAt { get; set; }
+    /// <summary>高反转联赛/中盘口防雷黄灯提示（纯展示，不硬删）。</summary>
+    public string? ReversalRiskTag { get; set; }
 }
 
 /// <summary>

@@ -79,7 +79,8 @@ public static class BdSpfPickRowDisplay
             Reason = r.Reason ?? "",
             ActualScore = r.ActualScore,
             Hit = r.Hit,
-            SettledAt = r.SettledAt
+            SettledAt = r.SettledAt,
+            ReversalRiskTag = ReversalRiskProfile.EvaluateRiskTag(r.LeagueName, null, null)
         };
         ApplyDisplayLabels(pick);
         return pick;
