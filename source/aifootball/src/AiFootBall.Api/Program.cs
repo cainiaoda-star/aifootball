@@ -63,6 +63,7 @@ builder.Services.AddSingleton<LottoD3SettlementService>();
 builder.Services.AddSingleton<LottoRecommendationService>();
 builder.Services.AddSingleton<FootballRepository>();
 builder.Services.AddSingleton<OddsRepository>();
+builder.Services.AddSingleton<LineupRepository>();
 builder.Services.AddSingleton<MultiMarketFusionShadowRepository>();
 builder.Services.AddSingleton<ExchangeRepository>();
 builder.Services.AddSingleton<TrajectoryRepository>();
@@ -623,6 +624,47 @@ app.MapGet("/api/football/league-stats", async (string? from, string? to, Footba
 /* ---------------- 赔率 ---------------- */
 
 // 覆盖情况
+app.MapGet("/api/football/lineup/{matchId:long}", async (long matchId, LineupRepository repo, CancellationToken ct) =>
+{
+    var rows = await repo.GetByMatchAsync(matchId, ct);
+    return Results.Ok(new
+    {
+        matchId,
+        count = rows.Count,
+        starters = rows.Where(p => p.Role == "starter").ToList(),
+        subs = rows.Where(p => p.Role == "sub").ToList(),
+        missing = rows.Where(p => p.Role == "missing").ToList()
+    });
+});
+app.MapPost("/api/football/lineup/collect", async (
+    LineupRepository repo, SyncLogRepository syncLog, int? limit, double? hoursAhead, int? recheckMinutes, CancellationToken ct) =>
+{
+    var ids = await repo.GetUpcomingMatchIdsAsync(hoursAhead ?? 24, recheckMinutes ?? 120, limit ?? 30, ct);
+    if (ids.Count == 0)
+        return Results.Ok(new { checkedMatches = 0, savedMatches = 0, savedRows = 0, note = "无待采阵容场次" });
+
+    using var handler = new HttpClientHandler { AutomaticDecompression = System.Net.DecompressionMethods.All };
+    using var http = new HttpClient(handler) { Timeout = TimeSpan.FromSeconds(15) };
+    var source = new FiveHundredLineupSource(http);
+
+    int savedMatches = 0, savedRows = 0, failed = 0;
+    for (var i = 0; i < ids.Count; i++)
+    {
+        ct.ThrowIfCancellationRequested();
+        var r = await source.FetchAsync(ids[i], ct);
+        if (!string.IsNullOrEmpty(r.Error)) failed++;
+        else if (r.Found)
+        {
+            var n = await repo.ReplacePreKickAsync(r, ct);
+            if (n > 0) { savedMatches++; savedRows += n; }
+        }
+        if (i + 1 < ids.Count) await Task.Delay(1800, ct);
+    }
+
+    var msg = $"阵容/伤停采集：{ids.Count} 场（有数据 {savedMatches} / 失败 {failed}），写入 {savedRows} 行";
+    await syncLog.WriteAsync("lineup", "500", failed == ids.Count && ids.Count > 0 ? "FAILED" : "SUCCESS", savedRows, msg, ct);
+    return Results.Ok(new { checkedMatches = ids.Count, savedMatches, savedRows, failed, message = msg });
+});
 app.MapGet("/api/football/odds-coverage", async (OddsRepository repo) =>
     Results.Ok(await repo.GetCoverageAsync()));
 
