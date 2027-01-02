@@ -168,37 +168,7 @@ public static class OptionBaseline
 
     };
 
-    /// <summary>
-    /// 未知联赛 / 半场数据可疑联赛的顺风三档兜底：全库 269091 场的九档实测
-    /// （胜胜 27.4 / 平平 17.0 / 负负 18.2，合计 62.6%）。
-    /// </summary>
-    private static readonly decimal[] BqForwardDefault = { 26.43m, 15.08m, 17.53m };
-
-    /// <summary>
-    /// 竞彩比分 31 档全库实测概率（%，2023-08 起 269091 场）。
-    /// 键与竞彩 OptionCode 完全一致（冒号分隔），不做格式转换。
-    ///
-    /// 「其它」三档是**差额**，不是直接统计出来的：胜其它 = 主胜率 43.511% − 已列主胜档合计 41.281% = 2.230%。
-    /// 改这张表时三项必须跟着重算，否则 31 档合计不再等于 100%（现在合计 99.99，四舍五入误差）。
-    /// </summary>
-    private static readonly Dictionary<string, decimal> BfAll = new(StringComparer.Ordinal)
-    {
-        ["0:0"] = 7.35m, ["0:1"] = 7.54m, ["0:2"] = 4.70m, ["0:3"] = 2.51m, ["0:4"] = 1.17m, ["0:5"] = 0.55m,
-        ["1:0"] = 9.52m, ["1:1"] = 10.95m, ["1:2"] = 6.62m, ["1:3"] = 2.88m, ["1:4"] = 1.18m, ["1:5"] = 0.46m,
-        ["2:0"] = 6.66m, ["2:1"] = 8.05m, ["2:2"] = 4.82m, ["2:3"] = 2.06m, ["2:4"] = 0.71m, ["2:5"] = 0.23m,
-        ["3:0"] = 3.95m, ["3:1"] = 3.93m, ["3:2"] = 2.49m, ["3:3"] = 1.04m,
-        ["4:0"] = 1.96m, ["4:1"] = 1.75m, ["4:2"] = 0.96m,
-        ["5:0"] = 0.90m, ["5:1"] = 0.75m, ["5:2"] = 0.36m,
-        ["胜其它"] = 2.23m, ["平其它"] = 0.14m, ["负其它"] = 1.58m
-    };
-
-    /// <summary>
-    /// 竞彩总进球 8 档全库实测概率（%），2023-08 起 269091 场。
-    /// 索引即档位：0~6 球 + 7 球及以上（7+ 由 7/8/9/10/11/12/13/14/15/16 球累加，合计 3.86%）。
-    /// </summary>
-    private static readonly decimal[] JqAll = JqOuLineBaseline.JqAll;
-
-    /// <summary>纯影子对照入口：按赛前 500 OU 盘口查总进球条件基线（缺盘口回退 <see cref="JqAll"/>）。</summary>
+    /// <summary>纯影子对照入口：按赛前 500 OU 盘口查总进球条件基线。</summary>
     public static decimal? JqByOuLine(decimal? totalLine, string optionCode)
         => JqOuLineBaseline.Pct(totalLine, optionCode);
 
@@ -219,7 +189,9 @@ public static class OptionBaseline
             case JcPlayTypes.Bq:
                 return BqPct(league, optionCode, homeOdds, awayOdds);
             case JcPlayTypes.Bf:
-                return BfAll.TryGetValue(optionCode, out var bf) ? bf : null;
+                // 2027-01-02 移除全库固定均值 BfAll（269,091 场边际平均，既不看大小球盘口也不看强弱赔率）。
+                // 比分未条件化前返回 null，避免拿全库均值（如 0:0=7.35% / 1:1=10.95%）误导筛查与打标。
+                return null;
             case JcPlayTypes.Jq:
                 // 2027-01-02 移除全库固定均值 JqAll（2球 22.31% / 3球 21.13%）。
                 // 只认赛前大小球盘口（totalLine > 0）的条件分布；无盘口返回 null，不回退 2球均值。
@@ -260,7 +232,8 @@ public static class OptionBaseline
 
         var name = LeagueNames.Resolve(league);
         if (name.Length > 0 && BqForward.TryGetValue(name, out var row)) return row[i];
-        return BqForwardDefault[i];
+        // 2027-01-02 移除 BqForwardDefault 全库均值兜底：赔率和联赛表都缺时返回 null。
+        return null;
     }
 
     // ---- 半全场顺风三档的赔率条件化基线（2026-11-08 建，同日第二版：换成真半场数据） ----

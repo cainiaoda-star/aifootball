@@ -60,4 +60,13 @@ public sealed class JqOuLineBaselineTests
         var kept = MilkPickEngine.RankJqGlobalCapDecoupled(new[] { twoLowEv, twoLowEv2, threeHighEv, oneHighEv }).ToList();
         Assert.Equal(new long?[] { 3, 4 }, kept.Select(p => p.MatchId).ToArray());
     }
+
+    [Fact]
+    public void OptionBaseline_DropsGlobalBfAllAndBqForwardDefault()
+    {
+        Assert.Null(OptionBaseline.Pct("英超", JcPlayTypes.Bf, "1:1", 1.40m, 4.50m, 2.50m));
+        Assert.Null(OptionBaseline.Pct("英超", JcPlayTypes.Bf, "0:0", 2.60m, 2.60m, 2.00m));
+        Assert.Null(OptionBaseline.Pct("不存在的测试联赛", JcPlayTypes.Bq, "3-3", null, null));
+        Assert.NotNull(OptionBaseline.Pct("英超", JcPlayTypes.Bq, "3-3", 1.40m, 4.50m));
+    }
 }

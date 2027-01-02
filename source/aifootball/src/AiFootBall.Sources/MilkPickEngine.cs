@@ -2248,6 +2248,8 @@ public static class MilkPickEngine
             // 实现口径：**同玩法优先取满两档**（真正的双选）——BQ 有两档合格就出 BQ 两档，
             // 只有一档才跨到下一个玩法。所以一场可能出现「BQ 胜胜 + BQ 平平」这种互斥对，
             // 也可能「BQ 平平 + JQ 2 球」这种相关对，两种都不重复扣水。
+            // 2027-01-02 修复：perMatch 分支同样先回填 OU 条件化基线，并让 JQ 按 BaselineEv ?? Ev 排，与全局榜一致。
+            MarkBaseline(capped, odds, totalLines);
             var perMatchPicks = capped
                 .GroupBy(x => x.MatchId)
                 .SelectMany(g =>
@@ -2265,6 +2267,7 @@ public static class MilkPickEngine
                         .Where(pg => pg.Key != JcPlayTypes.Bf)
                         .SelectMany(pg => pg
                             .OrderBy(x => HalfFullTier(x))
+                            .ThenByDescending(x => x.PlayType == JcPlayTypes.Jq ? (x.BaselineEv ?? x.Ev) : x.ModelProbability)
                             .ThenByDescending(x => x.ModelProbability)
                             .ThenByDescending(x => x.Ev)
                             .Take(MaxPerMatchPerPlay))
@@ -2274,7 +2277,6 @@ public static class MilkPickEngine
                 .ToList();
 
             funnel.Final = perMatchPicks.Count;
-            MarkBaseline(perMatchPicks, odds, totalLines);
             return new MilkBuildResult { Picks = perMatchPicks, Gates = gates, ShowRows = showRows, Funnel = funnel, ProbSnapshots = snapshots, Inputs = inputs, SlateExemptions = slateExempts, Rejections = rejections };
         }
 
