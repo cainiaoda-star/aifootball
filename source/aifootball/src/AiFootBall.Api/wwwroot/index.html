@@ -918,6 +918,15 @@
         </div>
         <span class="date" id="dateLabel"></span>
         <button class="refresh" id="refreshBtn">刷新推荐</button>
+        <label class="filter" title="自动重新加载页面榜单（不重复触发采集，避免限流）。可选每 8 分钟或跟随 40 分钟采集周期。">
+          自动刷新
+          <select id="autoRefreshSel" style="margin-left:4px;background:var(--card,#1e2430);color:inherit;border:1px solid #3a4252;border-radius:4px;padding:2px 6px;font-size:12px;">
+            <option value="0">关闭</option>
+            <option value="8">8分钟</option>
+            <option value="40">40分钟(随采集)</option>
+          </select>
+          <span id="autoRefreshCountdown" style="margin-left:6px;opacity:.75;font-size:12px;"></span>
+        </label>
         <label class="filter" title="猜胜平负/让球：只留预计命中率 ≥60% 的场；大奶榜：只留模型概率 ≥12% 的注。原来的文字写「EV≥1」，但代码一直是按概率筛的，而且 EV 在竞彩里永远到不了 1（天花板=返奖率），已改成与实际一致的说明。"><input id="strongOnly" type="checkbox" /> 只看高命中率（≥60% / 大奶 ≥12%）</label>
         <label class="filter" title="默认展示精选：竞彩/北单通过质量门槛的场次全部展示（不限场数）。勾选后读 API 全量榜（库内数据不变）。"><input id="showAllPicks" type="checkbox" /> 查看全部（含已过滤项）</label>
         <span class="date" id="refreshStatus"></span>
@@ -1129,6 +1138,73 @@ $('#refreshBtn').onclick = () => {
       await loadRecommendations();
     });
 };
+
+// 页面自动刷新（2027-01-02 加）：只重新拉取榜单与状态横幅，不重复 POST /api/recommend/collect。
+(function initAutoRefresh(){
+  const sel = $('#autoRefreshSel');
+  const cdEl = $('#autoRefreshCountdown');
+  if(!sel) return;
+  const KEY = 'af_auto_refresh_min';
+  const saved = localStorage.getItem(KEY);
+  sel.value = (saved === '0' || saved === '8' || saved === '40') ? saved : '8';
+
+  let remainSec = 0;
+  let refreshing = false;
+
+  function resetTimer(){
+    const min = Number(sel.value) || 0;
+    remainSec = min > 0 ? min * 60 : 0;
+    renderCountdown();
+  }
+
+  function renderCountdown(){
+    if(!cdEl) return;
+    if(remainSec <= 0){ cdEl.textContent = ''; return; }
+    if(recommendDate !== localYmd(new Date())){ cdEl.textContent = '(历史日暂停)'; return; }
+    const m = Math.floor(remainSec / 60);
+    const s = remainSec % 60;
+    cdEl.textContent = `(${String(m).padStart(2,'0')}:${String(s).padStart(2,'0')})`;
+  }
+
+  async function doSilentRefresh(){
+    if(refreshing || document.hidden) return;
+    if(recommendDate !== localYmd(new Date())) return;
+    refreshing = true;
+    try{
+      if(cdEl) cdEl.textContent = '(刷新中…)';
+      await loadRecommendations();
+      await loadBoardStatusBanner();
+      const rs = $('#refreshStatus');
+      if(rs && !rs.textContent.startsWith('采集')) rs.textContent = '已自动刷新 ' + new Date().toLocaleTimeString();
+    }catch(_){
+    }finally{
+      refreshing = false;
+      resetTimer();
+    }
+  }
+
+  sel.onchange = () => {
+    localStorage.setItem(KEY, sel.value);
+    resetTimer();
+  };
+
+  window.__resetAutoRefreshTimer = resetTimer;
+  resetTimer();
+
+  setInterval(() => {
+    const min = Number(sel.value) || 0;
+    if(min <= 0 || document.hidden || recommendDate !== localYmd(new Date())){
+      renderCountdown();
+      return;
+    }
+    remainSec -= 1;
+    if(remainSec <= 0){
+      doSilentRefresh();
+    } else {
+      renderCountdown();
+    }
+  }, 1000);
+})();
 
 async function loadBoardStatusBanner(){
   const el = $('#boardStatusBanner');
