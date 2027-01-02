@@ -16,6 +16,13 @@ public static class BoardCuratedDisplay
     public const decimal MinBdCuratedNetEv65 = 0.60m;
 
     /// <summary>
+    /// 竞彩总进球（JQ）精选默认过滤的大球摊平盘口线（500 赛前 OU 终盘 >= 3.25）。
+    /// 2025-01-01 ~ 2027-01-02 实测（n=5,255）：&lt;3.25 峰值 25.7%~26.7%，而 &gt;=3.25 最高单格仅 19.1%（4+ 占 50%~58%）。
+    /// display=all 与 FbMilkPick 后台仍全量保留记账对照。
+    /// </summary>
+    public const decimal MaxJqCuratedOuLine = 3.25m;
+
+    /// <summary>
     /// 默认精选赔率硬上限（2026-12-31 生产全量去重：Odds >= 10 合计 71 中 1 / 命中率 1.4% / ROI ~0.14，
     /// 模型在高赔段虚高约 3 倍；display=all 仍保留观察）。
     /// </summary>
@@ -198,6 +205,10 @@ public static class BoardCuratedDisplay
             var effectiveOdds = Math.Max(item.BoardOdds, item.LatestSnapshotOdds ?? 0m);
             if (effectiveOdds >= MaxCuratedOdds)
             { excluded.Add((i, "high-odds", $"odds>={MaxCuratedOdds:0.##}")); continue; }
+            // 2027-01-02 用户拍板：页面精选采用最新 OU 条件过滤（display=all 仍保留后台记账对照）。
+            if (string.Equals(item.PlayType, JcPlayTypes.Jq, StringComparison.OrdinalIgnoreCase)
+                && item.PreKickOuLine is decimal ou && ou >= MaxJqCuratedOuLine)
+            { excluded.Add((i, "jq-high-ou-flat", $"jq-high-ou-flat:{ou:0.##}")); continue; }
 
             // 2026-12-27 调整 P2-B：不把 HasBaselineTier 作为第一主键（避免无基线的 BF/NSPF 被低分 JQ/BQ 硬压饿死），
             // 仅在 CuratedRankScore 相同时优先实证基线注。
@@ -344,7 +355,8 @@ public readonly record struct MilkCuratedInput(
     decimal? BaselineEv = null,
     decimal ModelEv = 0m,
     long? MatchId = null,
-    string OptionCode = "");
+    string OptionCode = "",
+    decimal? PreKickOuLine = null);
 
 public sealed class CuratedFilterResult<T>
 {

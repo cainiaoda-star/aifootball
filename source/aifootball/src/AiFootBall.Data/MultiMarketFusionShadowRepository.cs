@@ -46,6 +46,36 @@ public sealed class MultiMarketFusionShadowRepository
         return result;
     }
 
+    /// <summary>批量读取指定场次最新的赛前 500 大小球盘口（CompanyId=0, IsOpening=0, CapturedAt &lt;= MatchTime）。</summary>
+    public async Task<Dictionary<long, decimal>> GetPreKickOuLinesByMatchAsync(
+        IReadOnlyCollection<long> matchIds, CancellationToken ct = default)
+    {
+        var result = new Dictionary<long, decimal>();
+        if (matchIds.Count == 0) return result;
+
+        var ids = matchIds.Where(id => id > 0).Distinct().ToArray();
+        if (ids.Length == 0) return result;
+
+        await using var conn = await _factory.OpenAsync(ct);
+        foreach (var chunk in ids.Chunk(1000))
+        {
+            var rows = await conn.QueryAsync<(long MatchId, decimal TotalLine)>(new CommandDefinition(
+                @"WITH OU AS (
+                      SELECT o.MatchId, o.TotalLine,
+                             ROW_NUMBER() OVER (PARTITION BY o.MatchId ORDER BY o.CapturedAt DESC) AS rn
+                      FROM dbo.FbOdds o
+                      JOIN dbo.FbMatch m ON m.MatchId = o.MatchId
+                      WHERE o.OddsType = 'OU' AND o.CompanyId = 0 AND o.IsOpening = 0
+                        AND o.TotalLine IS NOT NULL AND m.MatchTime IS NOT NULL
+                        AND o.CapturedAt <= m.MatchTime AND o.MatchId IN @ids
+                  )
+                  SELECT MatchId, TotalLine FROM OU WHERE rn = 1",
+                new { ids = chunk }, cancellationToken: ct));
+            foreach (var r in rows) result[r.MatchId] = r.TotalLine;
+        }
+        return result;
+    }
+
     /// <summary>
     /// 只读影子对照：在近 N 天已完场且具备完整 EU+AH+OU（初盘+即时）盘口的比赛上，
     /// 对比 EU 收盘市场 vs <see cref="MultiMarketFusionModel"/> 的 LogLoss、Brier 与命中率。
@@ -222,6 +252,7 @@ public sealed class MultiMarketFusionShadowRepository
 
         var items = new List<JqOuShadowItem>(rows.Count);
         int withOu = 0, wouldSwitch = 0, settledWithOu = 0, currHits = 0, condHits = 0;
+        int settledFlat = 0, hitsFlat = 0, settledSharp = 0, hitsSharp = 0;
 
         foreach (var r in rows)
         {
@@ -238,6 +269,16 @@ public sealed class MultiMarketFusionShadowRepository
             {
                 settledWithOu++;
                 if (r.Hit == true) currHits++;
+                if (r.TotalLine!.Value >= BoardCuratedDisplay.MaxJqCuratedOuLine)
+                {
+                    settledFlat++;
+                    if (r.Hit == true) hitsFlat++;
+                }
+                else
+                {
+                    settledSharp++;
+                    if (r.Hit == true) hitsSharp++;
+                }
                 if (r.HomeScore is int hs && r.AwayScore is int as_)
                 {
                     var totalGoals = hs + as_;
@@ -273,7 +314,11 @@ public sealed class MultiMarketFusionShadowRepository
             SettledWithOu = settledWithOu,
             CurrHitsWithOu = currHits,
             CondTopHitsWithOu = condHits,
-            Note = "纯只读影子对照（不改动正式推荐）；2027-01-02 起新回补覆盖赛前 OU，攒够一个完整受注周后再评估是否切线上。",
+            SettledFlatOu = settledFlat,
+            HitsFlatOu = hitsFlat,
+            SettledSharpOu = settledSharp,
+            HitsSharpOu = hitsSharp,
+            Note = "后台全量记账对照：display=curated 已默认过滤 OU>=3.25 大球摊平局，display=all 仍保留全量。",
             RecentItems = items.Take(20).ToList()
         };
     }
@@ -364,6 +409,10 @@ public sealed class JqOuShadowReport
     public int SettledWithOu { get; set; }
     public int CurrHitsWithOu { get; set; }
     public int CondTopHitsWithOu { get; set; }
+    public int SettledFlatOu { get; set; }
+    public int HitsFlatOu { get; set; }
+    public int SettledSharpOu { get; set; }
+    public int HitsSharpOu { get; set; }
     public string Note { get; set; } = "";
     public List<JqOuShadowItem> RecentItems { get; set; } = new();
 }

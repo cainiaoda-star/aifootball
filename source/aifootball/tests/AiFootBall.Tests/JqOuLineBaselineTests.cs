@@ -34,4 +34,18 @@ public sealed class JqOuLineBaselineTests
         Assert.Null(OptionBaseline.JqByOuLine(2.50m, "invalid"));
         Assert.Null(OptionBaseline.JqByOuLine(2.50m, "-1"));
     }
+
+    [Fact]
+    public void FilterMilk_ExcludesFlatHighOuJqFromCurated_KeepsSharpAndNull()
+    {
+        var flat378 = new MilkCuratedInput(JcPlayTypes.Jq, "西甲", false, 4.05m, null, null, 20.16m, true, false, true, 0.856m, 0.816m, 1, "3", PreKickOuLine: 3.78m);
+        var flat325 = new MilkCuratedInput(JcPlayTypes.Jq, "英超", false, 3.50m, null, null, 22.65m, true, false, true, 0.740m, 0.793m, 2, "3", PreKickOuLine: 3.25m);
+        var sharp324 = new MilkCuratedInput(JcPlayTypes.Jq, "英超", false, 3.40m, null, null, 23.00m, true, false, true, 0.750m, 0.782m, 3, "3", PreKickOuLine: 3.24m);
+        var sharp232 = new MilkCuratedInput(JcPlayTypes.Jq, "西甲", false, 3.10m, null, null, 25.51m, true, false, true, 0.692m, 0.791m, 4, "2", PreKickOuLine: 2.32m);
+        var missing = new MilkCuratedInput(JcPlayTypes.Jq, "意甲", false, 3.05m, null, null, 26.26m, true, false, true, 0.680m, 0.801m, 5, "2", PreKickOuLine: null);
+
+        var res = BoardCuratedDisplay.FilterMilk(new[] { flat378, flat325, sharp324, sharp232, missing });
+        Assert.Equal(new long?[] { 3, 4, 5 }, res.Shown.Select(x => x.MatchId).ToArray());
+        Assert.Equal(2, res.Excluded.Count(e => e.ReasonCode == "jq-high-ou-flat"));
+    }
 }

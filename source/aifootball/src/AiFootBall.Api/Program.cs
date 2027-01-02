@@ -2331,7 +2331,16 @@ app.MapGet("/api/milk/picks", async (MilkPickRepository repo, MultiMarketFusionS
     if (!DisplayModeIsCurated(request, defaultCurated: false))
         return Results.Ok(list);
 
-    var inputs = list.Select(MilkPickRowDisplay.ToCuratedInput).ToList();
+    var jqIdsForOu = list.Where(r => string.Equals(r.PlayType, JcPlayTypes.Jq, StringComparison.OrdinalIgnoreCase) && r.MatchId > 0)
+        .Select(r => r.MatchId).Distinct().ToArray();
+    var ouMap = jqIdsForOu.Length > 0
+        ? await shadowRepo.GetPreKickOuLinesByMatchAsync(jqIdsForOu, ct)
+        : new Dictionary<long, decimal>();
+    var inputs = list.Select(r =>
+    {
+        var ci = MilkPickRowDisplay.ToCuratedInput(r);
+        return ouMap.TryGetValue(r.MatchId, out var tl) ? ci with { PreKickOuLine = tl } : ci;
+    }).ToList();
     var (shownIdx, excludedIdx) = BoardCuratedDisplay.FilterMilkWithIndices(inputs);
     var shown = shownIdx.Select(i => list[i]).ToList();
     var includeFiltered = DisplayIncludeFiltered(request);
