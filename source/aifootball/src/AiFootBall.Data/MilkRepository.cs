@@ -74,12 +74,14 @@ SELECT f.MatchId, f.MatchTime, f.LeagueName, f.HomeTeamName AS HomeTeam, f.AwayT
        CAST(NULL AS NVARCHAR(8)) AS Board, CAST(NULL AS NVARCHAR(20)) AS MatchNo
 FROM dbo.FbMatch f
 LEFT JOIN (
-    SELECT MatchId,
-           MAX(CASE WHEN IsOpening = 0 THEN HomeWin END) AS HomeWin,
-           MAX(CASE WHEN IsOpening = 0 THEN AwayWin END) AS AwayWin
-    FROM dbo.FbOdds
-    WHERE OddsType = 'EU' AND CompanyId = 0
-    GROUP BY MatchId
+    SELECT o.MatchId,
+           MAX(CASE WHEN o.IsOpening = 0 THEN o.HomeWin END) AS HomeWin,
+           MAX(CASE WHEN o.IsOpening = 0 THEN o.AwayWin END) AS AwayWin
+    FROM dbo.FbOdds o
+    JOIN dbo.FbMatch fm ON fm.MatchId = o.MatchId
+    WHERE o.OddsType = 'EU' AND o.CompanyId = 0
+      AND fm.MatchTime IS NOT NULL AND o.CapturedAt <= fm.MatchTime
+    GROUP BY o.MatchId
 ) eu ON eu.MatchId = f.MatchId
 LEFT JOIN (
     SELECT MatchId, RatioHome, RatioAway
@@ -109,12 +111,14 @@ FROM (
 ) bc
 JOIN dbo.FbMatch f ON f.MatchId = bc.MatchId
 LEFT JOIN (
-    SELECT MatchId,
-           MAX(CASE WHEN IsOpening = 0 THEN HomeWin END) AS HomeWin,
-           MAX(CASE WHEN IsOpening = 0 THEN AwayWin END) AS AwayWin
-    FROM dbo.FbOdds
-    WHERE OddsType = 'EU' AND CompanyId = 0
-    GROUP BY MatchId
+    SELECT o.MatchId,
+           MAX(CASE WHEN o.IsOpening = 0 THEN o.HomeWin END) AS HomeWin,
+           MAX(CASE WHEN o.IsOpening = 0 THEN o.AwayWin END) AS AwayWin
+    FROM dbo.FbOdds o
+    JOIN dbo.FbMatch fm ON fm.MatchId = o.MatchId
+    WHERE o.OddsType = 'EU' AND o.CompanyId = 0
+      AND fm.MatchTime IS NOT NULL AND o.CapturedAt <= fm.MatchTime
+    GROUP BY o.MatchId
 ) eu ON eu.MatchId = f.MatchId
 LEFT JOIN (
     SELECT MatchId, RatioHome, RatioAway

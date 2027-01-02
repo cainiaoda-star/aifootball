@@ -29,10 +29,16 @@ CREATE TABLE #OddsMark (MatchId BIGINT NOT NULL PRIMARY KEY, OddsStatus TINYINT 
 
     private const string MergeOddsSql = @"
 MERGE dbo.FbOdds AS t
-USING #OddsStage AS s
+USING (
+    SELECT s.*, m.MatchTime AS _MatchTime
+    FROM #OddsStage s
+    LEFT JOIN dbo.FbMatch m ON m.MatchId = s.MatchId
+) AS s
    ON t.MatchId = s.MatchId AND t.CompanyId = s.CompanyId
   AND t.OddsType = s.OddsType AND t.IsOpening = s.IsOpening
-WHEN MATCHED THEN UPDATE SET
+-- 2027-01-02 修复 V1：开赛后禁止覆盖已存在的 FbOdds 行（含 IsOpening=0 即时盘与 IsOpening=1 初盘），
+-- 防止赛后回补把赛前快照顶成赛后采集时间；历史缺失行仍允许首次 INSERT 并以真实 CapturedAt 留痕。
+WHEN MATCHED AND (s._MatchTime IS NULL OR SYSDATETIME() < s._MatchTime) THEN UPDATE SET
     Company = s.Company, HomeWin = s.HomeWin, Draw = s.Draw, AwayWin = s.AwayWin,
     ReturnRate = s.ReturnRate, KellyWin = s.KellyWin, KellyDraw = s.KellyDraw, KellyLoss = s.KellyLoss,
     Handicap = s.Handicap, HomeWater = s.HomeWater, AwayWater = s.AwayWater,

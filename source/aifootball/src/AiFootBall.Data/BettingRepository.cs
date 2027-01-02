@@ -545,12 +545,12 @@ public sealed class BettingRepository
         {
             var rows = await conn.QueryAsync<EuDeltaRow>(new CommandDefinition(
                 $@"SELECT o.MatchId,
-                         MAX(CASE WHEN o.IsOpening = 0{freshClose} AND (m.MatchTime IS NULL OR o.CapturedAt <= m.MatchTime) THEN o.HomeWin END)
-                       - MAX(CASE WHEN o.IsOpening = 1 THEN o.HomeWin END) AS HomeDelta,
-                         MAX(CASE WHEN o.IsOpening = 0{freshClose} AND (m.MatchTime IS NULL OR o.CapturedAt <= m.MatchTime) THEN o.Draw END)
-                       - MAX(CASE WHEN o.IsOpening = 1 THEN o.Draw END) AS DrawDelta
+                         MAX(CASE WHEN o.IsOpening = 0{freshClose} AND m.MatchTime IS NOT NULL AND o.CapturedAt <= m.MatchTime THEN o.HomeWin END)
+                       - MAX(CASE WHEN o.IsOpening = 1 AND m.MatchTime IS NOT NULL AND o.CapturedAt <= m.MatchTime THEN o.HomeWin END) AS HomeDelta,
+                         MAX(CASE WHEN o.IsOpening = 0{freshClose} AND m.MatchTime IS NOT NULL AND o.CapturedAt <= m.MatchTime THEN o.Draw END)
+                       - MAX(CASE WHEN o.IsOpening = 1 AND m.MatchTime IS NOT NULL AND o.CapturedAt <= m.MatchTime THEN o.Draw END) AS DrawDelta
                   FROM dbo.FbOdds o
-                  LEFT JOIN dbo.FbMatch m ON m.MatchId = o.MatchId
+                  JOIN dbo.FbMatch m ON m.MatchId = o.MatchId
                   WHERE o.MatchId IN @ids AND o.OddsType = 'EU' AND o.CompanyId = 0
                   GROUP BY o.MatchId",
                 new { ids = chunk }, cancellationToken: ct));
@@ -572,13 +572,14 @@ public sealed class BettingRepository
         foreach (var chunk in Chunk(ids))
         {
             var rows = await conn.QueryAsync<ClosingEuRow>(new CommandDefinition(
-                $@"SELECT MatchId,
-                         MAX(CASE WHEN IsOpening = 1 THEN HomeWin END) AS HomeWin,
-                         MAX(CASE WHEN IsOpening = 1 THEN Draw END) AS Draw,
-                         MAX(CASE WHEN IsOpening = 1 THEN AwayWin END) AS AwayWin
-                  FROM dbo.FbOdds
-                  WHERE MatchId IN @ids AND OddsType = 'EU' AND CompanyId = 0
-                  GROUP BY MatchId",
+                $@"SELECT o.MatchId,
+                         MAX(CASE WHEN o.IsOpening = 1 AND m.MatchTime IS NOT NULL AND o.CapturedAt <= m.MatchTime THEN o.HomeWin END) AS HomeWin,
+                         MAX(CASE WHEN o.IsOpening = 1 AND m.MatchTime IS NOT NULL AND o.CapturedAt <= m.MatchTime THEN o.Draw END) AS Draw,
+                         MAX(CASE WHEN o.IsOpening = 1 AND m.MatchTime IS NOT NULL AND o.CapturedAt <= m.MatchTime THEN o.AwayWin END) AS AwayWin
+                  FROM dbo.FbOdds o
+                  JOIN dbo.FbMatch m ON m.MatchId = o.MatchId
+                  WHERE o.MatchId IN @ids AND o.OddsType = 'EU' AND o.CompanyId = 0
+                  GROUP BY o.MatchId",
                 new { ids = chunk }, cancellationToken: ct));
             foreach (var row in rows)
                 result[row.MatchId] = (row.HomeWin, row.Draw, row.AwayWin);
@@ -697,10 +698,10 @@ public sealed class BettingRepository
         {
             var rows = await conn.QueryAsync<AsianMoveRow>(new CommandDefinition(
                 $@"SELECT o.MatchId,
-                         MAX(CASE WHEN o.IsOpening = 1 THEN o.Handicap END) AS OpenHcp,
-                         MAX(CASE WHEN o.IsOpening = 0{freshClose} AND (m.MatchTime IS NULL OR o.CapturedAt <= m.MatchTime) THEN o.Handicap END) AS CloseHcp
+                         MAX(CASE WHEN o.IsOpening = 1 AND m.MatchTime IS NOT NULL AND o.CapturedAt <= m.MatchTime THEN o.Handicap END) AS OpenHcp,
+                         MAX(CASE WHEN o.IsOpening = 0{freshClose} AND m.MatchTime IS NOT NULL AND o.CapturedAt <= m.MatchTime THEN o.Handicap END) AS CloseHcp
                   FROM dbo.FbOdds o
-                  LEFT JOIN dbo.FbMatch m ON m.MatchId = o.MatchId
+                  JOIN dbo.FbMatch m ON m.MatchId = o.MatchId
                   WHERE o.MatchId IN @ids AND o.OddsType = 'AH' AND o.CompanyId = 0
                   GROUP BY o.MatchId",
                 new { ids = chunk }, cancellationToken: ct));
@@ -1225,10 +1226,10 @@ public sealed class BettingRepository
                       SELECT o.MatchId, o.TotalLine,
                              ROW_NUMBER() OVER (PARTITION BY o.MatchId ORDER BY o.CapturedAt DESC) AS rn
                       FROM dbo.FbOdds o
-                      LEFT JOIN dbo.FbMatch m ON m.MatchId = o.MatchId
+                      JOIN dbo.FbMatch m ON m.MatchId = o.MatchId
                       WHERE o.MatchId IN @ids AND o.OddsType = 'OU' AND o.IsOpening = 0
                         AND o.CompanyId = 0 AND o.TotalLine IS NOT NULL
-                        AND (m.MatchTime IS NULL OR o.CapturedAt <= m.MatchTime)
+                        AND m.MatchTime IS NOT NULL AND o.CapturedAt <= m.MatchTime
                   ) t
                   WHERE rn = 1",
                 new { ids = chunk }, cancellationToken: ct));
