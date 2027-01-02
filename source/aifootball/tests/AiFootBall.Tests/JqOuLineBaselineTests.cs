@@ -70,4 +70,18 @@ public sealed class JqOuLineBaselineTests
         Assert.Null(OptionBaseline.Pct("不存在的测试联赛", JcPlayTypes.Bq, "3-3", null, null));
         Assert.NotNull(OptionBaseline.Pct("英超", JcPlayTypes.Bq, "3-3", 1.40m, 4.50m));
     }
+
+    [Fact]
+    public void InterpolatedPct_EliminatesHardCliffAt275()
+    {
+        var g2_274 = JqOuLineBaseline.Pct(2.74m, "2")!.Value;
+        var g2_276 = JqOuLineBaseline.Pct(2.76m, "2")!.Value;
+        var g3_274 = JqOuLineBaseline.Pct(2.74m, "3")!.Value;
+        var g3_276 = JqOuLineBaseline.Pct(2.76m, "3")!.Value;
+        Assert.True(Math.Abs(g2_274 - g2_276) < 0.5m, $"2-goal cliff too large: {g2_274} vs {g2_276}");
+        Assert.True(Math.Abs(g3_274 - g3_276) < 0.5m, $"3-goal cliff too large: {g3_274} vs {g3_276}");
+        // At 2.50 / 3.00 centers, exact empirical values are preserved.
+        Assert.Equal(26.74m, JqOuLineBaseline.Pct(2.50m, "2"));
+        Assert.Equal(26.57m, JqOuLineBaseline.Pct(3.00m, "3"));
+    }
 }

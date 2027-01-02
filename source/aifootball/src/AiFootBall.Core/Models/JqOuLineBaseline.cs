@@ -34,16 +34,47 @@ public static class JqOuLineBaseline
         _ => JqAll
     };
 
+    // 四个实测分档中心点（2025-01-01 ~ 2027-01-02 赛前 OU 终盘, n=5,255）
+    private static readonly decimal[] Centers = { 2.00m, 2.50m, 3.00m, 3.50m };
+    private static readonly decimal[][] Tables = { Lt225, B225To275, B275To325, Ge325 };
+
+    /// <summary>
+    /// 按赛前大小球盘口线性插值计算 8 档总进球分布（%）。
+    /// 2027-01-02 修复：消除 2.25 / 2.75 / 3.25 边界硬跳变断崖（例如 2.69 vs 2.75 原跳变 7.3pp）。
+    /// 缺盘口（null 或 ≤0）时回退 <see cref="JqAll"/>（仅用于影子对照，主线已在 OptionBaseline 拦为 null）。
+    /// </summary>
+    public static decimal[] InterpolatedTable(decimal? totalLine)
+    {
+        if (totalLine is not decimal l || l <= 0m) return JqAll;
+        if (l <= Centers[0]) return Tables[0];
+        if (l >= Centers[^1]) return Tables[^1];
+
+        for (var seg = 0; seg < Centers.Length - 1; seg++)
+        {
+            var c0 = Centers[seg];
+            var c1 = Centers[seg + 1];
+            if (l > c1) continue;
+            var t = (l - c0) / (c1 - c0);
+            var a = Tables[seg];
+            var b = Tables[seg + 1];
+            var res = new decimal[a.Length];
+            for (var i = 0; i < a.Length; i++)
+                res[i] = decimal.Round(a[i] + (b[i] - a[i]) * t, 2, MidpointRounding.AwayFromZero);
+            return res;
+        }
+        return Tables[^1];
+    }
+
     public static decimal? Pct(decimal? totalLine, string optionCode)
     {
         if (!int.TryParse(optionCode, out var g) || g < 0) return null;
         var idx = g >= 7 ? 7 : g;
-        return TableFor(totalLine)[idx];
+        return InterpolatedTable(totalLine)[idx];
     }
 
     public static string TopOptionCode(decimal? totalLine)
     {
-        var table = TableFor(totalLine);
+        var table = InterpolatedTable(totalLine);
         var best = 0;
         for (var i = 1; i < table.Length; i++)
             if (table[i] > table[best]) best = i;
