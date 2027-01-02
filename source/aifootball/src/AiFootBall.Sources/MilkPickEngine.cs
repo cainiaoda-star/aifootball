@@ -624,10 +624,14 @@ public static class MilkPickEngine
     /// 该注按实测基线算的 EV 是否过下限。**无基线的注一律放行**——
     /// 宁可让它上榜并标注「无基线」，也不要拿「查不到」当「不合格」。
     /// </summary>
-    internal static bool PassesBaselineEv(MilkPick p, IReadOnlyDictionary<long, List<JcOddsHistoryPoint>>? odds = null)
+    internal static bool PassesBaselineEv(
+        MilkPick p,
+        IReadOnlyDictionary<long, List<JcOddsHistoryPoint>>? odds = null,
+        IReadOnlyDictionary<long, decimal?>? totalLines = null)
     {
         var (h, a) = SpfOddsOf(odds, p.MatchId);
-        var bp = OptionBaseline.Pct(p.LeagueName, p.PlayType, p.OptionCode, h, a);
+        var ou = TotalLineOf(totalLines, p.MatchId);
+        var bp = OptionBaseline.Pct(p.LeagueName, p.PlayType, p.OptionCode, h, a, ou);
         if (bp is not > 0m) return true;
         var realEv = bp.Value / 100m * p.Odds;
         var payback = Payout(p.PlayType);
@@ -637,10 +641,15 @@ public static class MilkPickEngine
         //    「EV 高于返奖率×1.05 就拦」是错的写法——它会误杀胜胜这种高概率档。
         if (realEv > payback * MaxBaselineEdgeRatio) return false;
 
-        // 半全场基线已条件化 → 门槛顶到返奖率本身；总进球/比分未条件化 → 仍留 15% 余量。
+        // 半全场/总进球已按各自核心条件分层（BQ 赔率、JQ 赛前大小球盘口），比分仍留 15% 余量。
         var floor = p.PlayType == JcPlayTypes.Bq ? MinBaselineEvRatioBq : MinBaselineEvRatio;
         return realEv >= payback * floor;
     }
+
+    private static decimal? TotalLineOf(IReadOnlyDictionary<long, decimal?>? totalLines, long? matchId)
+        => totalLines is not null && matchId is long mid && totalLines.TryGetValue(mid, out var tl) && tl is > 0m
+            ? tl
+            : null;
 
     /// <summary>
     /// 取该场 SPF 主胜/客胜赔率（竞彩价），用于半全场顺风三档的赔率条件化基线。
@@ -673,13 +682,16 @@ public static class MilkPickEngine
     /// 现在改为：凡 <see cref="OptionBaseline"/> 能算出概率的档位，一律回填概率与基线 EV。
     /// 算不出来的（胜平负/让球、未知档位）保持 NULL，前端必须显示「无基线」，不许静默。
     /// </summary>
-    public static void MarkBaseline(IEnumerable<MilkPick> picks,
-                                    IReadOnlyDictionary<long, List<JcOddsHistoryPoint>>? odds = null)
+    public static void MarkBaseline(
+        IEnumerable<MilkPick> picks,
+        IReadOnlyDictionary<long, List<JcOddsHistoryPoint>>? odds = null,
+        IReadOnlyDictionary<long, decimal?>? totalLines = null)
     {
         foreach (var p in picks)
         {
             var (h, a) = SpfOddsOf(odds, p.MatchId);
-            var bp = OptionBaseline.Pct(p.LeagueName, p.PlayType, p.OptionCode, h, a);
+            var ou = TotalLineOf(totalLines, p.MatchId);
+            var bp = OptionBaseline.Pct(p.LeagueName, p.PlayType, p.OptionCode, h, a, ou);
             if (bp is not > 0m) continue;
             p.BaselineProbability ??= bp;
             p.BaselineEv ??= decimal.Round(bp.Value / 100m * p.Odds, 3);
@@ -1443,6 +1455,10 @@ public static class MilkPickEngine
         // 完整分布存档（2026-11-12 加）：整批共用一个版本戳，落到每注和每一档上。
         // 一次计算只有一个模型、一套权重，所以戳也只有一个——每注各算一遍只会让它们有机会不一致。
         var versionTag = PickVersion(scores);
+        var totalLines = recs
+            .Where(r => r.MatchId is > 0 && r.TotalLine is > 0m)
+            .GroupBy(r => r.MatchId!.Value)
+            .ToDictionary(g => g.Key, g => g.First().TotalLine);
         var snapshots = new List<MilkProbSnapshot>();
         // 输入凭证（2026-11-13 加）：哪些场真正进了引擎。与快照同批落库，
         // 让「存档覆盖了没有」有一个不依赖下游结果的独立分母。
@@ -1897,7 +1913,7 @@ public static class MilkPickEngine
                         var sidePick = Blended(Option(nspfSide, r), pModel, nspfSide.Odds, nspfOver,
                             nspfSide.PlayType, BlendNormalizer(points, JcPlayTypes.Nspf, nspfOver));
                         if (!PassesSafetyGate(sidePick) || !PassesValueGate(sidePick)
-                            || !PassesBaselineEv(sidePick, odds))
+                            || !PassesBaselineEv(sidePick, odds, totalLines))
                             continue;
                         StampNspfHandicap(sidePick, r.Handicap);
                         matchPicks.Add(sidePick);
@@ -2124,7 +2140,7 @@ public static class MilkPickEngine
             .Where(x => UsesModelGates(x.PlayType)
                 ? PassesSafetyGate(x) && PassesValueGate(x)
                 : PassesMarketFloor(x))
-            .Where(x => PassesBaselineEv(x, odds))
+            .Where(x => PassesBaselineEv(x, odds, totalLines))
             .ToList();
         funnel.AfterEv = gated.Count;
 
@@ -2258,7 +2274,7 @@ public static class MilkPickEngine
                 .ToList();
 
             funnel.Final = perMatchPicks.Count;
-            MarkBaseline(perMatchPicks, odds);
+            MarkBaseline(perMatchPicks, odds, totalLines);
             return new MilkBuildResult { Picks = perMatchPicks, Gates = gates, ShowRows = showRows, Funnel = funnel, ProbSnapshots = snapshots, Inputs = inputs, SlateExemptions = slateExempts, Rejections = rejections };
         }
 
@@ -2273,6 +2289,9 @@ public static class MilkPickEngine
         //     而 Dixon-Coles 网格在强弱分明时峰值落在 2:0，模型概率与真实分布反向。
         //     同日 4 场落点（威尼斯2:1 / 柏太阳神2:1 / 珀斯2:1 / 鸟栖1:2）全部错过，
         //     根因就是「按模型概率取最高」把一个系统性低估的档位永远排在 2:0 后面。
+        // 2027-01-02 修复：必须在 RankGlobalByPlay 之前回填 OU 条件化基线，
+        // 否则 RankJqGlobalCapDecoupled 按 BaselineEv ?? Ev 排序时 BaselineEv 还是空的，只能退回裸 Ev。
+        MarkBaseline(capped, odds, totalLines);
         var ranked = RankGlobalByPlay(capped).ToList();
 
         // 「总进球 0 球」就是 0:0，和比分的 0:0 是同一注。同一场两个都列等于把同一注卖两次，
@@ -2532,7 +2551,7 @@ public static class MilkPickEngine
         // 只标不撤：用户要的是「把事实摆出来」，不是「用模型的不自信替用户做决定」。
         // 回填实测基线（2026-11-08 加）：让榜面每一注都能回答「按真实概率算，这注值多少」。
         // 必须排在 MarkLowConfidence 之前——那个方法靠 BaselineProbability 判断「模型是否比历史保守」。
-        MarkBaseline(picks, odds);
+        MarkBaseline(picks, odds, totalLines);
         MarkLowConfidence(picks);
         // 名义 EV 超本玩法返奖率的注打「模型高估」标（2026-11-08 加）：只标不撤。
         // 榜单上出现 EV 1.138 这种数字，等于在暗示「这注不亏」，而返奖率 0.797 已经把上限写死了。

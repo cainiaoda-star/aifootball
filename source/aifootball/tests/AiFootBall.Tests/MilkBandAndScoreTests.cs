@@ -178,7 +178,7 @@ public class MilkBandAndScoreTests
             {
                 [1] = new()
                 {
-                    Pt(1, JcPlayTypes.Jq, "2", 5.0m),
+                    Pt(1, JcPlayTypes.Jq, "2", 3.50m),
                     Pt(1, JcPlayTypes.Jq, "3", 3.45m),
                     Pt(1, JcPlayTypes.Jq, "5", 6.0m),
                     Pt(1, JcPlayTypes.Jq, "6", 11m),
@@ -194,7 +194,7 @@ public class MilkBandAndScoreTests
 
         var jq = picks.Where(p => p.PlayType == JcPlayTypes.Jq).Select(p => (p.OptionCode, p.Odds)).ToList();
         Assert.NotEmpty(jq);
-        Assert.Contains(("2", 5.0m), jq);
+        Assert.Contains(("2", 3.50m), jq);
         Assert.All(jq, p => Assert.True(MilkPickEngine.IsGoalCandidate(p.OptionCode)));
         Assert.True(MilkPickEngine.IsGoalCandidate("2"));
         Assert.True(MilkPickEngine.IsGoalCandidate("5"));
@@ -327,7 +327,7 @@ public class MilkBandAndScoreTests
                 [1] = new()
                 {
                     Pt(1, JcPlayTypes.Bq, "3-3", 3.50m),
-                    Pt(1, JcPlayTypes.Jq, "2", 5.0m),
+                    Pt(1, JcPlayTypes.Jq, "2", 3.50m),
                     Pt(1, JcPlayTypes.Jq, "3", 3.45m),
                     Pt(1, JcPlayTypes.Jq, "5", 6.0m),
                     Pt(1, JcPlayTypes.Jq, "6", 11m),
@@ -341,7 +341,7 @@ public class MilkBandAndScoreTests
         Assert.Contains(picks, p => p.PlayType == JcPlayTypes.Bq && p.OptionCode == "3-3");
         var jq = picks.Where(p => p.PlayType == JcPlayTypes.Jq).Select(p => (p.OptionCode, p.Odds)).ToList();
         Assert.NotEmpty(jq);
-        Assert.Contains(("2", 5.0m), jq);
+        Assert.Contains(("2", 3.50m), jq);
         Assert.All(jq, p => Assert.True(MilkPickEngine.IsGoalCandidate(p.OptionCode)));
         var nspf = picks.Where(p => p.PlayType == JcPlayTypes.Nspf).ToList();
         if (nspf.Count > 0)

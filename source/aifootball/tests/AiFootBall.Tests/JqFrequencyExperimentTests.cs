@@ -25,12 +25,19 @@ public class JqFrequencyExperimentTests
     }
 
     [Fact]
-    public void ProductionBaseline_IgnoresLeagueAndOdds_AndStaysGlobal()
+    public void ProductionBaseline_RequiresPreKickOuLine_AndDropsGlobal2GoalFallback()
     {
-        Assert.Equal(22.31m, OptionBaseline.Pct("英超", JcPlayTypes.Jq, "2", 1.40m, 4.50m));
-        Assert.Equal(22.31m, OptionBaseline.Pct("荷甲", JcPlayTypes.Jq, "2", 3.20m, 2.10m));
+        // 2027-01-02：已移除全库固定均值 2球(22.31%) / 3球(21.13%) 兜底；缺盘口返回 null。
+        Assert.Null(OptionBaseline.Pct("英超", JcPlayTypes.Jq, "2", 1.40m, 4.50m));
+        Assert.Null(OptionBaseline.Pct("荷甲", JcPlayTypes.Jq, "2", 3.20m, 2.10m));
 
-        var pick = new MilkPick
+        Assert.Equal(22.03m, OptionBaseline.Pct("英超", JcPlayTypes.Jq, "2", 1.40m, 4.50m, totalLine: 2.00m));
+        Assert.Equal(25.74m, OptionBaseline.Pct("英超", JcPlayTypes.Jq, "1", 1.40m, 4.50m, totalLine: 2.00m));
+        Assert.Equal(19.43m, OptionBaseline.Pct("荷甲", JcPlayTypes.Jq, "2", 3.20m, 2.10m, totalLine: 3.00m));
+        Assert.Equal(26.57m, OptionBaseline.Pct("荷甲", JcPlayTypes.Jq, "3", 3.20m, 2.10m, totalLine: 3.00m));
+        Assert.Equal(17.83m, OptionBaseline.Pct("荷甲", JcPlayTypes.Jq, "2", 3.20m, 2.10m, totalLine: 3.50m));
+
+        var noOu = new MilkPick
         {
             MatchId = 1,
             LeagueName = "英超",
@@ -38,9 +45,21 @@ public class JqFrequencyExperimentTests
             OptionCode = "2",
             Odds = 4.20m
         };
-        MilkPickEngine.MarkBaseline(new[] { pick });
-        Assert.Equal(22.31m, pick.BaselineProbability);
-        Assert.Equal(0.937m, pick.BaselineEv);
+        MilkPickEngine.MarkBaseline(new[] { noOu });
+        Assert.Null(noOu.BaselineProbability);
+        Assert.Null(noOu.BaselineEv);
+
+        var withOu = new MilkPick
+        {
+            MatchId = 2,
+            LeagueName = "英超",
+            PlayType = JcPlayTypes.Jq,
+            OptionCode = "3",
+            Odds = 4.00m
+        };
+        MilkPickEngine.MarkBaseline(new[] { withOu }, totalLines: new Dictionary<long, decimal?> { [2] = 3.00m });
+        Assert.Equal(26.57m, withOu.BaselineProbability);
+        Assert.Equal(1.063m, withOu.BaselineEv);
     }
 
     [Fact]

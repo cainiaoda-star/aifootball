@@ -206,10 +206,13 @@ public static class OptionBaseline
     /// 取某联赛某玩法某档位的实测概率（百分数）。返回 null = 该档位没有基线，
     /// 调用方必须把 <see cref="MilkPick.BaselineProbability"/> 留空，**不要填 0 或猜一个值**。
     ///
-    /// 三个玩法的口径不同（半全场联赛分层、比分/总进球全库），不要假设「同一个 league 参数处处生效」。
+    /// 三个玩法的口径不同：半全场联赛分层/欧赔条件化、比分全库、
+    /// 总进球（JQ）**必须走赛前大小球盘口条件化**（2027-01-02 移除全库 2球 22.31% / 3球 21.13% 固定均值兜底）。
+    /// 缺赛前大小球盘口时返回 null，不再拿全库 2球均值误导筛查、打标与排序。
     /// </summary>
     public static decimal? Pct(string? league, string playType, string optionCode,
-                               decimal? homeOdds = null, decimal? awayOdds = null)
+                               decimal? homeOdds = null, decimal? awayOdds = null,
+                               decimal? totalLine = null)
     {
         switch (playType)
         {
@@ -218,9 +221,10 @@ public static class OptionBaseline
             case JcPlayTypes.Bf:
                 return BfAll.TryGetValue(optionCode, out var bf) ? bf : null;
             case JcPlayTypes.Jq:
-                // 档位编码就是「球数」，7 表示 7 球及以上。
-                if (!int.TryParse(optionCode, out var g) || g < 0) return null;
-                return g >= 7 ? JqAll[7] : JqAll[g];
+                // 2027-01-02 移除全库固定均值 JqAll（2球 22.31% / 3球 21.13%）。
+                // 只认赛前大小球盘口（totalLine > 0）的条件分布；无盘口返回 null，不回退 2球均值。
+                if (totalLine is not > 0m) return null;
+                return JqOuLineBaseline.Pct(totalLine, optionCode);
             default:
                 // 胜平负/让球不落基线：这两个玩法的市场水位最薄（返奖率 0.878），
                 // 且方向已由方向闸单独处理，再叠一层「全库均值」只会制造噪声。
